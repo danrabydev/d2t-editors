@@ -1,0 +1,14 @@
+src/**
+**/*.map
+node_modules/**
+test/**
+pack.mjs
+tsconfig*.json
+.vscode-test/**
+dist-test/**
+package-lock.json
+logo.png
+**/*.ts
+vsix-files.txt
+tsconfig.json
+scripts/**

@@ -1,0 +1,31 @@
+name: Feature request
+description: Suggest an improvement to a d2t editor extension
+title: "[feature] "
+labels: []
+body:
+  - type: dropdown
+    id: editor
+    attributes:
+      label: Editor
+      description: Which editor extension this request is about, or all of them.
+      options:
+        - VS Code
+        - Obsidian
+        - JetBrains
+        - All editors
+    validations:
+      required: true
+  - type: textarea
+    id: request
+    attributes:
+      label: What you would like
+      description: The feature or improvement, and why it would help.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Examples, related issues, or anything else that would help.
+    validations:
+      required: false

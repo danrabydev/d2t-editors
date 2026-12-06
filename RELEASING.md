@@ -1,0 +1,55 @@
+# Releasing d2t
+
+Publishing runs from `release/<version>` branches in [danrabydev/d2t-editors](https://github.com/danrabydev/d2t-editors). CI runs on pull requests, on pushes to `main` and `release/**`, and on manual dispatch. A manual dispatch re-runs CI only. It does not publish.
+
+The Marketplace, Open VSX, and GitHub release jobs run only on a push to `refs/heads/release/*`, and only in the `release` environment.
+
+## Preview listing and pre-release builds
+
+Until 1.0.0, 0.x releases use **both**:
+
+- `"preview": true` in `editors/vscode/package.json` (a Preview badge on the listing).
+- The Marketplace / Open VSX **pre-release** flag, but only when the minor version is odd.
+
+The first publish is **0.3.0**: a preview listing plus a pre-release build (`--pre-release` on `vsce package`, `vsce publish`, and `ovsx publish`). Even 0.x minors (for example 0.4.0) still have `"preview": true` but publish as regular versions. **1.0.0** is the first full release: remove `"preview"` and do not pass `--pre-release`.
+
+The `package` job fails if the branch is not exactly `release/<version>` (matching both `package.json` files), if a 0.x release is missing `"preview": true`, if 1.0.0 or later still has it, or if a pre-release build's `engines.vscode` does not satisfy vsce's minimum (`>=1.63.0`; this extension uses `^1.85.0`).
+
+## Cut a release (example: 0.3.0)
+
+1. Open a release-prep pull request into `main`: set both `package.json` files to the same version, set or remove `"preview"` as the rules above require, and update `editors/vscode/CHANGELOG.md`. Merge it only after CI and review.
+2. Create the release branch from that `main` commit and push it with no extra commits:
+
+   ```bash
+   git checkout main
+   git pull
+   git checkout -b release/0.3.0
+   git push -u origin release/0.3.0
+   ```
+
+   Pushing `release/0.3.0` starts the workflow. The unit and VS Code matrices run first. `package` then builds the VSIX (with `--pre-release` for odd 0.x minors) and `SHA256SUMS`, and uploads them as the `vsix` artifact. It does not publish.
+3. The publish jobs wait on the `release` environment. After that check passes, `publish-marketplace` runs `vsce publish --oidc` (plus `--pre-release` when applicable). Open VSX runs only when the repository variable `PUBLISH_OPENVSX` is the string `true`.
+4. After Marketplace publish succeeds, and Open VSX succeeds or was skipped, `github-release` creates `v0.3.0` on this repository at that commit. The notes are the matching section of `editors/vscode/CHANGELOG.md`. Odd 0.x minors pass `--prerelease`. The VSIX and `SHA256SUMS` are attached. If the release already exists, the job uploads those assets with `--clobber` and updates the notes and target. `--clobber` deletes an existing asset of the same name before the new upload, so a failed upload of a replacement can leave that asset missing until the job is re-run.
+
+`v*` tags should stay immutable once a release is published. Do not retag or force-push a tag by hand. A ruleset that forbids moving `v*` tags will reject a re-run that points the tag at a different commit.
+
+If `vsce publish --oidc` fails on the first try, upload the VSIX by hand on the Marketplace management page as a pre-release (for odd 0.x minors). The workflow does not create the GitHub release unless Marketplace publish succeeds.
+
+## Owner setup
+
+Do these once on this repository before the first publish. Never put secret values in the repo or in this file.
+
+1. Create a GitHub Actions environment named `release`. Add a required reviewer. Set the deployment branch policy so only branches matching `release/*` can deploy. Each publish job is its own deployment, so the reviewer approves Marketplace, Open VSX (when that job runs), and the GitHub release separately.
+2. Re-point the Visual Studio Marketplace Trusted Publisher at this repository. The policy should be: repository owner `danrabydev`, repository `d2t-editors`, workflow file `release.yml`, environment `release`. Publish uses GitHub Actions OIDC (`id-token: write` on `publish-marketplace` only). No Marketplace token is stored.
+3. Decide about Open VSX. Leave it off until you want it: do not set `PUBLISH_OPENVSX` to `true`. When you do, set that repository variable to the string `true` and store `OVSX_PAT` as a secret on the `release` environment. The Open VSX job publishes the same VSIX.
+
+| Where | Name | Used for |
+| --- | --- | --- |
+| `release` environment | *(none for Marketplace)* | OIDC Trusted Publishing. |
+| `release` environment | `OVSX_PAT` | Open VSX token. Required only after `PUBLISH_OPENVSX` is `true`. |
+| Repository variable | `PUBLISH_OPENVSX` | Leave unset, or any value other than `true`, until Open VSX should publish. |
+| `github-release` job | `github.token` | Creates or updates the `v<version>` release on this repository. `contents: write` is set on that job only. |
+
+There is no cross-repository release job and no token for publishing to another repository.
+
+Protect `main` and `release/*` so changes go through pull requests and force-pushes are blocked, and restrict who can move or delete `v*` tags.

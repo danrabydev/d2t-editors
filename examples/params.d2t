@@ -1,0 +1,31 @@
+# [[name, arg, arg]] passes arguments. The body reads them as [[1]], [[2]], ...
+vars: {
+  d2-config: {
+    layout-engine: elk
+  }
+  templates: {
+    service: {
+      shape: hexagon
+    }
+    link: {
+      [[1]] -> [[2]]: "[[3]]" {
+        style.opacity: [[4]]
+        style.stroke: "[[5]]"
+      }
+    }
+  }
+}
+
+direction: right
+
+app,: Application {
+  api,app: API {
+    [[service]]
+  }
+  db,app: Database {
+    shape: cylinder
+    style.multiple: true
+  }
+}
+
+[[link,api,db,"reads",1,"#c4552a"]]

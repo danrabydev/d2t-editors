@@ -1,0 +1,26 @@
+# Changelog
+
+## 0.3.0
+
+First Marketplace publish: a preview listing and a pre-release build (odd minor). Install the pre-release from the Visual Studio Marketplace, or download the VSIX from the [d2t-editors releases](https://github.com/danrabydev/d2t-editors/releases) and use **Extensions: Install from VSIX…**. File issues at [d2t-editors](https://github.com/danrabydev/d2t-editors/issues).
+
+- Live preview: **d2t: Open Preview to the Side** renders the open `.d2t` with `d2` and refreshes as you type. Zoom, pan, Refresh, Save SVG, `vars: { d2-config }`, and theme following (including a fix so the theme kind comes from the color-theme change event).
+- `d2t.compileOn` now defaults to `off`: the extension writes no sibling `.d2` unless you set `save` or `change`, or run **d2t: Compile File**.
+- Snippets for `.d2t`, and the color, icon and class ones also in `.d2` (setting `d2t.snippetsForD2Files`, default on; d2t still does not claim the `d2` language). Colors, icons from the icons.d2lang.com index, classes, and template snippets (`.d2t` only). Details under 0.1.19 below.
+- An invalid or unrunnable `d2t.d2Path` offers **Install d2** and **Set d2 path**.
+- Release pipeline: CI on pull requests and on pushes to `main` and `release/**`. Package and publish run only from a push to `release/<version>`, in the `release` environment (Open VSX stays behind `PUBLISH_OPENVSX`). After a successful Marketplace publish, this repository's `v<version>` GitHub release is created or updated (`--clobber`) with the CHANGELOG notes, the VSIX, and `SHA256SUMS`. Odd 0.x minors are packaged and published with `--pre-release`.
+- The packaged extension includes `THIRD_PARTY_NOTICES.md`.
+- Source, issues, and packaged VSIX releases live in [danrabydev/d2t-editors](https://github.com/danrabydev/d2t-editors).
+
+## 0.1.19
+
+- Snippets for `.d2t`, and the color, icon and class ones also in `.d2` (setting `d2t.snippetsForD2Files`, default on; d2t still does not claim the `d2` language):
+  - Colors: `colorvar-`, `palettevar-`, `color-` and `all-color-vars`, for 14 colors in four shades (plain, dark, light, pale). The scheme is documented in the README.
+  - Icons: `icon-`, `iconclass-`, `all-icon-classes` and one `all-icon-classes-{catalog}` per catalog, generated from the icons.d2lang.com index (1523 icons) by `scripts/gen-snippets.ts`.
+  - Classes: `classes`, `class`, `nodeclass`.
+  - Templates, `.d2t` only: `templates`, `template`, `[[`, `param`, `edgeparam`, `import`, `linkclass`, `pattern-service`, `pattern-link`.
+
+## 0.1.18
+
+- Live preview: **d2t: Open Preview to the Side** renders the open `.d2t` with `d2` and refreshes as you type. Zoom, pan, Refresh, Save SVG, `vars: { d2-config }` and theme following.
+- `d2t.compileOn` now defaults to `off`: the extension writes no sibling `.d2` unless you set `save` or `change`, or run **d2t: Compile File**.

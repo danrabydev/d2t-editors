@@ -1,0 +1,35 @@
+# A template may contain another template.
+vars: {
+  d2-config: {
+    layout-engine: elk
+  }
+  templates: {
+    person: {
+      shape: person
+    }
+    queue: {
+      shape: queue
+    }
+    lane: {
+      [[person]]
+      style.stroke-dash: 4
+    }
+  }
+}
+
+direction: right
+
+shop,: "Shop" {
+  clerk,shop: "Clerk" {
+    [[lane]]
+  }
+  customer,shop: "Customer" {
+    [[person]]
+  }
+  orders,shop: "Orders" {
+    [[queue]]
+  }
+}
+
+customer -> clerk: asks
+clerk -> orders: writes

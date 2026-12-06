@@ -1,0 +1,21 @@
+vars: {
+  d2-config: {
+    layout-engine: elk
+  }
+}
+
+direction: right
+
+app,: "Application" {
+  api,app: "API" {
+    shape: hexagon
+  }
+  db,app: "Database" {
+    shape: cylinder
+    style.multiple: true
+  }
+}
+
+api -> db: queries {
+  style.stroke: "#c4552a"
+}

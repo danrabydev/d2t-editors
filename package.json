@@ -1,0 +1,26 @@
+{
+  "name": "d2t",
+  "version": "0.3.0",
+  "private": true,
+  "license": "SEE LICENSE IN LICENSE",
+  "homepage": "https://github.com/danrabydev/d2t-editors#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/danrabydev/d2t-editors.git"
+  },
+  "bugs": {
+    "url": "https://github.com/danrabydev/d2t-editors/issues"
+  },
+  "type": "module",
+  "description": "Preprocessor that turns stable-identity .d2t diagrams into ordinary D2.",
+  "bin": {
+    "d2t": "./bin/d2t.mjs"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "d2t": "node bin/d2t.mjs",
+    "test": "node --experimental-strip-types --test src/compiler.test.ts src/cli.test.ts editors/vscode/test/manifest.test.ts editors/vscode/test/d2.test.ts editors/vscode/test/policy.test.ts editors/vscode/test/preview.test.ts editors/vscode/test/snippets.test.ts editors/vscode/test/page.browser.test.ts"
+  }
+}

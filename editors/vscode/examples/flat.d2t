@@ -1,0 +1,9 @@
+# Declaration order does not matter. Parents may appear last.
+auth,api: Authentication
+users,api: Users
+db,app: Database
+api,app: API
+app,: Application
+
+auth -> users
+users -> db

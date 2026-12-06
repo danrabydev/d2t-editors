@@ -1,0 +1,12 @@
+# Templates only. Compiling a directory does not write templates.d2.
+vars: {
+  templates: {
+    service: {
+      shape: hexagon
+      style.fill: "#c4552a"
+    }
+    link: {
+      [[1]] -> [[2]]: "[[3]]"
+    }
+  }
+}

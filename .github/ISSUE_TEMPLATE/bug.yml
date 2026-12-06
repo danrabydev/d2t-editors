@@ -1,0 +1,50 @@
+name: Bug report
+description: Report a problem with a d2t editor extension
+title: "[bug] "
+labels: []
+body:
+  - type: dropdown
+    id: editor
+    attributes:
+      label: Editor
+      description: Which editor extension this report is about.
+      options:
+        - VS Code
+        - Obsidian
+        - JetBrains
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Extension version
+      description: For example, 0.3.0.
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you saw, including any error text.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: A short list of steps someone else can follow.
+    validations:
+      required: true
+  - type: textarea
+    id: editor-version
+    attributes:
+      label: Editor version
+      description: For example, VS Code 1.85.0, or the Obsidian or JetBrains build you are using.
+    validations:
+      required: false

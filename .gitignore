@@ -1,0 +1,12 @@
+node_modules/
+examples/*.d2
+editors/vscode/examples/*.d2
+*.map
+editors/vscode/LICENSE
+editors/vscode/THIRD_PARTY_NOTICES.md
+.tools/
+dist-test/
+.vscode-test/
+editors/vscode/dist/
+*.vsix
+editors/vscode/SHA256SUMS

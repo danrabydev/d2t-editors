@@ -1,0 +1,1794 @@
+/**
+ * d2t — stable identity preprocessor for D2.
+ *
+ * Source convention (already valid D2 keys; the comma is not a new token):
+ *   id,parent: Label     parent is another stable id
+ *   id,: Label           empty parent → root
+ *   key: Label           nested in a stable shape, missing parent inherits it
+ *   child -> other       connections name stable ids, not paths
+ *
+ * The compiler resolves parent ids to paths, rewrites connections to those
+ * paths, and emits each declaration where it was written. It does not fold
+ * shapes into one nested tree: declaration order is part of the diagram for
+ * globs and for layout engines such as Tala.
+ */
+
+import { linkImports, type ReadFile } from "./imports.ts";
+import { expandTemplates, locate } from "./templates.ts";
+
+export interface Diagnostic {
+  severity: "error" | "warning";
+  message: string;
+  line: number;
+  column: number;
+  offset: number;
+  length: number;
+}
+
+export interface CompiledObject {
+  id: string;
+  parent: string;
+  path: string;
+  label: string | null;
+  line: number;
+  column: number;
+  childIds: string[];
+}
+
+export interface CompiledLink {
+  from: string;
+  to: string;
+  label: string | null;
+  arrow: string;
+  line: number;
+}
+
+export interface SymbolUse {
+  /** Stable id, or for plain D2 the full object path this token names. */
+  symbol: string;
+  role: "declare" | "parent" | "endpoint" | "near";
+  offset: number;
+  length: number;
+}
+
+export interface CompileResult {
+  ok: boolean;
+  passthrough: boolean;
+  d2: string;
+  diagnostics: Diagnostic[];
+  objects: CompiledObject[];
+  links: CompiledLink[];
+  symbols: SymbolUse[];
+  /** Absolute paths of .d2t files imported by this source, including transitive ones. */
+  imports: string[];
+  /** True when the file has no diagram of its own: only templates, imports of those, and comments. */
+  templateOnly: boolean;
+}
+
+export const MAX_SOURCE_BYTES = 1_000_000;
+const MAX_BLOCK_DEPTH = 64;
+
+export interface CompileOptions {
+  /** Prepend a "generated file" comment. Default false. */
+  banner?: boolean;
+  /** Filename used in the banner, diagnostics, and .d2t import paths. */
+  filename?: string;
+  /** Reads an absolute .d2t path while resolving `...@file.d2t`. */
+  readFile?: ReadFile;
+}
+
+const OPAQUE_KEYS = new Set(["vars", "classes", "layers", "scenarios", "steps"]);
+
+/** Single-segment keys that are shape fields, not nested shapes. */
+const SHAPE_FIELDS = new Set([
+  "shape",
+  "style",
+  "class",
+  "classes",
+  "direction",
+  "label",
+  "icon",
+  "tooltip",
+  "link",
+  "near",
+  "width",
+  "height",
+  "constraint",
+  "top",
+  "left",
+  "grid-rows",
+  "grid-columns",
+  "grid-gap",
+  "vertical-gap",
+  "horizontal-gap",
+  "vars",
+  "layers",
+  "scenarios",
+  "steps",
+]);
+
+interface Seg {
+  text: string;
+  raw: string;
+  offset: number;
+}
+
+interface KeyPath {
+  segs: Seg[];
+  raw: string;
+}
+
+interface Endpoint {
+  single: boolean;
+  text: string;
+  raw: string;
+  glob: boolean;
+  segs: Seg[];
+}
+
+interface EdgeRec {
+  raw: string;
+  column: number;
+  offset: number;
+  endpoints: Endpoint[];
+  arrows: string[];
+  hasLabel: boolean;
+  labelRaw: string;
+  blockRaw: string | null;
+  grouped: boolean;
+  groupSuffix: string;
+}
+
+type Item =
+  | { type: "comment"; text: string }
+  | {
+      type: "raw";
+      text: string;
+      column: number;
+      nearId: string | null;
+    }
+  | { type: "edge"; edge: EdgeRec }
+  | {
+      type: "decl";
+      id: string;
+      hasLabel: boolean;
+      labelRaw: string;
+      labelColumn: number;
+      column: number;
+      comments: string;
+      items: Item[];
+      offset: number;
+    }
+  | {
+      type: "nested";
+      header: string;
+      column: number;
+      items: Item[];
+      extracted: boolean;
+      raw: string;
+    };
+
+interface Obj {
+  id: string;
+  parentId: string;
+  linkedParent: string | null;
+  hasLabel: boolean;
+  labelRaw: string;
+  labelColumn: number;
+  column: number;
+  comments: string;
+  items: Item[];
+  line: number;
+  offset: number;
+  order: number;
+  children: Obj[];
+}
+
+interface KvEntry {
+  kind: "kv";
+  trivia: string;
+  start: number;
+  end: number;
+  column: number;
+  key: KeyPath;
+  hasLabel: boolean;
+  labelRaw: string;
+  labelStart: number;
+  header: string;
+  full: string;
+  opaque: boolean;
+  block: Entry[] | null;
+  blockRaw: string | null;
+}
+
+interface EdgeEntry {
+  kind: "edge";
+  trivia: string;
+  start: number;
+  end: number;
+  column: number;
+  edge: EdgeRec;
+}
+
+interface RawEntry {
+  kind: "raw";
+  trivia: string;
+  start: number;
+  end: number;
+  column: number;
+  full: string;
+}
+
+type Entry = KvEntry | EdgeEntry | RawEntry;
+
+class Parser {
+  readonly diags: Diagnostic[] = [];
+  i = 0;
+  depth = 0;
+  readonly s: string;
+
+  constructor(s: string) {
+    this.s = s;
+  }
+
+  get n() {
+    return this.s.length;
+  }
+
+  ch(k = 0) {
+    return this.s[this.i + k] ?? "";
+  }
+
+  pos(offset: number) {
+    let line = 1;
+    let column = 1;
+    const end = Math.min(offset, this.n);
+    for (let p = 0; p < end; p++) {
+      if (this.s[p] === "\n") {
+        line++;
+        column = 1;
+      } else column++;
+    }
+    return { line, column };
+  }
+
+  diag(offset: number, length: number, severity: Diagnostic["severity"], message: string) {
+    const { line, column } = this.pos(offset);
+    this.diags.push({ severity, message, line, column, offset, length });
+  }
+
+  hspace() {
+    for (;;) {
+      const c = this.ch();
+      if (c === " " || c === "\t") {
+        this.i++;
+        continue;
+      }
+      if (c === "\\" && (this.ch(1) === "\n" || this.ch(1) === "\r")) {
+        this.i++;
+        if (this.ch() === "\r") this.i++;
+        if (this.ch() === "\n") this.i++;
+        continue;
+      }
+      break;
+    }
+  }
+
+  /** Padding between entries: whitespace, semicolons, comments. Returns trivia. */
+  skipPadding(): string {
+    const start = this.i;
+    for (;;) {
+      this.hspace();
+      if (this.s.startsWith('"""', this.i)) {
+        this.i += 3;
+        const close = this.s.indexOf('"""', this.i);
+        this.i = close < 0 ? this.n : close + 3;
+        continue;
+      }
+      if (this.ch() === "#") {
+        while (this.i < this.n && this.ch() !== "\n") this.i++;
+        continue;
+      }
+      if (this.ch() === ";") {
+        this.i++;
+        continue;
+      }
+      if (this.ch() === "\r") {
+        this.i++;
+        continue;
+      }
+      if (this.ch() === "\n") {
+        this.i++;
+        continue;
+      }
+      break;
+    }
+    return this.s.slice(start, this.i);
+  }
+
+  matchArrow(): string | null {
+    const s = this.s;
+    const i = this.i;
+    let j = i;
+    const startHead = s[j] === "<" || s[j] === "*";
+    if (startHead) j++;
+    if (s[j] !== "-") return null;
+    const dashes = j;
+    while (s[j] === "-") j++;
+    const hyphens = j - dashes;
+    const endHead = s[j] === ">" || s[j] === "*";
+    if (endHead) j++;
+    if (hyphens < 1) return null;
+    // A single "-" is part of a key (`a-b`), not an arrow. `--`, `->`, `<-`, `<->`, `*--` are arrows.
+    if (!startHead && !endHead && hyphens < 2) return null;
+    if (s[i] === "*" && !endHead && hyphens < 2) return null;
+    return s.slice(i, j);
+  }
+
+  isKeyStop(): boolean {
+    const c = this.ch();
+    if (!c) return true;
+    if ("{:};#()[]\n\r".includes(c)) return true;
+    if (c === ".") return true;
+    return this.matchArrow() !== null;
+  }
+
+  readQuoted(q: '"' | "'"): string {
+    const start = this.i;
+    this.i++;
+    while (this.i < this.n) {
+      if (this.ch() === "\\") {
+        this.i += 2;
+        continue;
+      }
+      if (this.ch() === q) {
+        this.i++;
+        break;
+      }
+      if (this.ch() === "\n") break;
+      this.i++;
+    }
+    return this.s.slice(start, this.i);
+  }
+
+  readBlockString(): string | null {
+    if (this.ch() !== "|") return null;
+    const save = this.i;
+    const start = this.i;
+    let j = this.i + 1;
+    let fences = "";
+    while (this.s[j] === "|" || this.s[j] === "`") {
+      fences += this.s[j];
+      j++;
+    }
+    let k = j;
+    while (/[A-Za-z0-9_+-]/.test(this.s[k] ?? "")) k++;
+    const nxt = this.s[k] ?? "";
+    if (nxt && nxt !== " " && nxt !== "\t" && nxt !== "\n" && nxt !== "\r") {
+      this.i = save;
+      return null;
+    }
+    this.i = k;
+    while (this.ch() === " " || this.ch() === "\t") this.i++;
+    if (this.ch() === "\r") this.i++;
+    if (this.ch() === "\n") this.i++;
+    const closer = `${fences}|`;
+    while (this.i < this.n) {
+      let p = this.i;
+      while (this.s[p] === " " || this.s[p] === "\t") p++;
+      if (this.s.startsWith(closer, p)) {
+        let q = p + closer.length;
+        while (this.s[q] === " " || this.s[q] === "\t") q++;
+        const after = this.s[q] ?? "";
+        if (!after || after === "\n" || after === "\r" || after === "#" || after === "{") {
+          this.i = p + closer.length;
+          return this.s.slice(start, this.i);
+        }
+      }
+      while (this.i < this.n && this.ch() !== "\n") this.i++;
+      if (this.ch() === "\n") this.i++;
+    }
+    this.diag(start, this.i - start, "error", "Unterminated block string");
+    return this.s.slice(start, this.i);
+  }
+
+  readBalanced(open: string, close: string) {
+    const start = this.i;
+    if (this.ch() !== open) return;
+    this.i++;
+    let depth = 1;
+    while (this.i < this.n && depth > 0) {
+      if (this.ch() === '"') {
+        this.readQuoted('"');
+        continue;
+      }
+      if (this.ch() === "'") {
+        this.readQuoted("'");
+        continue;
+      }
+      if (this.s.startsWith('"""', this.i)) {
+        this.i += 3;
+        const c = this.s.indexOf('"""', this.i);
+        this.i = c < 0 ? this.n : c + 3;
+        continue;
+      }
+      if (this.ch() === "#") {
+        while (this.i < this.n && this.ch() !== "\n") this.i++;
+        continue;
+      }
+      if (this.ch() === "|") {
+        const b = this.readBlockString();
+        if (b !== null) continue;
+      }
+      if (this.ch() === "\\") {
+        this.i += 2;
+        continue;
+      }
+      if (this.ch() === open) depth++;
+      else if (this.ch() === close) depth--;
+      this.i++;
+    }
+    if (depth !== 0) this.diag(start, 1, "error", `Unterminated '${open}'`);
+  }
+
+  readUnquotedKey(): Seg | null {
+    if (this.i >= this.n || this.isKeyStop()) return null;
+    const start = this.i;
+    let end = this.i;
+    while (this.i < this.n) {
+      if (this.ch() === "\\") {
+        this.i += this.ch(1) ? 2 : 1;
+        end = this.i;
+        continue;
+      }
+      if (this.ch() === " " || this.ch() === "\t") {
+        let j = this.i;
+        while (this.s[j] === " " || this.s[j] === "\t") j++;
+        const save = this.i;
+        this.i = j;
+        const stop = this.isKeyStop() || this.ch() === "" ;
+        this.i = save;
+        if (stop) break;
+      }
+      if (this.isKeyStop()) break;
+      this.i++;
+      end = this.i;
+    }
+    if (end === start) return null;
+    const raw = this.s.slice(start, end);
+    return { raw, text: unescapeBare(raw), offset: start };
+  }
+
+  readKeySegment(): Seg | null {
+    const offset = this.i;
+    if (this.ch() === '"') {
+      const raw = this.readQuoted('"');
+      return { raw, text: unescapeQuoted(raw), offset };
+    }
+    if (this.ch() === "'") {
+      const raw = this.readQuoted("'");
+      return { raw, text: unescapeQuoted(raw), offset };
+    }
+    if (this.ch() === "|") {
+      const raw = this.readBlockString();
+      if (raw !== null) return { raw, text: raw, offset };
+    }
+    return this.readUnquotedKey();
+  }
+
+  readKeyPath(): KeyPath | null {
+    const start = this.i;
+    const first = this.readKeySegment();
+    if (!first) return null;
+    const segs = [first];
+    for (;;) {
+      const save = this.i;
+      this.hspace();
+      if (this.ch() !== ".") {
+        this.i = save;
+        break;
+      }
+      this.i++;
+      this.hspace();
+      const seg = this.readKeySegment();
+      if (!seg) {
+        this.i = save;
+        break;
+      }
+      segs.push(seg);
+    }
+    return { segs, raw: this.s.slice(start, this.i).trim() };
+  }
+
+  readScalar(): string {
+    if (this.ch() === '"') return this.readQuoted('"');
+    if (this.ch() === "'") return this.readQuoted("'");
+    if (this.ch() === "|") {
+      const b = this.readBlockString();
+      if (b !== null) return b;
+    }
+    if (this.ch() === "[") {
+      const start = this.i;
+      this.readBalanced("[", "]");
+      return this.s.slice(start, this.i);
+    }
+    const from = this.i;
+    while (this.i < this.n) {
+      const c = this.ch();
+      if (c === "\\") {
+        this.i += this.ch(1) ? 2 : 1;
+        continue;
+      }
+      if (c === "\n" || c === "#" || c === "{" || c === "}" || c === ";") break;
+      this.i++;
+    }
+    let end = this.i;
+    while (end > from && (this.s[end - 1] === " " || this.s[end - 1] === "\t")) end--;
+    this.i = end;
+    return this.s.slice(from, end);
+  }
+
+  readAssignment(): {
+    hasLabel: boolean;
+    labelRaw: string;
+    labelStart: number;
+    block: Entry[] | null;
+    blockRaw: string | null;
+    braceAt: number;
+  } {
+    let hasLabel = false;
+    let labelRaw = "";
+    let labelStart = -1;
+    let block: Entry[] | null = null;
+    let blockRaw: string | null = null;
+    let braceAt = -1;
+    this.hspace();
+    if (this.ch() === ":") {
+      this.i++;
+      this.hspace();
+      if (this.ch() !== "{" && this.ch() !== "\n" && this.ch() !== "\r" && this.ch() !== "#" && this.ch() !== ";" && this.ch() !== "}" && this.i < this.n) {
+        labelStart = this.i;
+        labelRaw = this.readScalar();
+        hasLabel = true;
+      }
+    }
+    const save = this.i;
+    this.hspace();
+    if (this.ch() === "\r" || this.ch() === "\n") {
+      const look = this.i;
+      if (this.ch() === "\r") this.i++;
+      if (this.ch() === "\n") this.i++;
+      this.hspace();
+      if (this.ch() !== "{") this.i = look;
+    }
+    if (this.ch() === "{") {
+      braceAt = this.i;
+      const bstart = this.i;
+      this.i++;
+      block = this.parseEntries(true, this.depth + 1);
+      if (this.ch() === "}") this.i++;
+      else this.diag(bstart, 1, "error", "Unterminated block");
+      blockRaw = this.s.slice(bstart, this.i);
+    } else {
+      this.i = save;
+    }
+    return { hasLabel, labelRaw, labelStart, block, blockRaw, braceAt };
+  }
+
+  finishTail() {
+    this.hspace();
+    if (this.ch() === "#") {
+      while (this.i < this.n && this.ch() !== "\n") this.i++;
+    }
+  }
+
+  tryEdgeGroup(start: number, column: number, trivia: string): EdgeEntry | null {
+    const save = this.i;
+    if (this.ch() !== "(") return null;
+    this.i++;
+    this.hspace();
+    const first = this.readKeyPath();
+    this.hspace();
+    const arrow = this.matchArrow();
+    if (!first || !arrow) {
+      this.i = save;
+      return null;
+    }
+    const endpoints: Endpoint[] = [toEndpoint(first)];
+    const arrows = [arrow];
+    this.i += arrow.length;
+    for (;;) {
+      this.hspace();
+      const key = this.readKeyPath();
+      if (!key) {
+        this.diag(this.i, 1, "error", "Expected a connection endpoint");
+        break;
+      }
+      endpoints.push(toEndpoint(key));
+      this.hspace();
+      if (this.ch() === ")") break;
+      const next = this.matchArrow();
+      if (!next) break;
+      arrows.push(next);
+      this.i += next.length;
+    }
+    this.hspace();
+    if (this.ch() === ")") this.i++;
+    const suffixStart = this.i;
+    if (this.ch() === "[") this.readBalanced("[", "]");
+    for (;;) {
+      const before = this.i;
+      this.hspace();
+      if (this.ch() !== ".") {
+        this.i = before;
+        break;
+      }
+      this.i++;
+      this.hspace();
+      if (!this.readKeyPath()) {
+        this.i = before;
+        break;
+      }
+    }
+    const groupSuffix = this.s.slice(suffixStart, this.i);
+    const asg = this.readAssignment();
+    this.finishTail();
+    const edge: EdgeRec = {
+      raw: this.s.slice(start, this.i),
+      column,
+      offset: start,
+      endpoints,
+      arrows,
+      hasLabel: asg.hasLabel,
+      labelRaw: asg.labelRaw,
+      blockRaw: asg.blockRaw,
+      grouped: true,
+      groupSuffix,
+    };
+    return { kind: "edge", trivia, start, end: this.i, column, edge };
+  }
+
+  tryEdgeChain(start: number, column: number, trivia: string, first: KeyPath): EdgeEntry | null {
+    this.hspace();
+    const arrow = this.matchArrow();
+    if (!arrow) return null;
+    const endpoints = [toEndpoint(first)];
+    const arrows = [arrow];
+    this.i += arrow.length;
+    for (;;) {
+      this.hspace();
+      const key = this.readKeyPath();
+      if (!key) {
+        this.diag(this.i, 1, "error", "Expected a connection endpoint");
+        break;
+      }
+      endpoints.push(toEndpoint(key));
+      const save = this.i;
+      this.hspace();
+      const next = this.matchArrow();
+      if (!next) {
+        this.i = save;
+        break;
+      }
+      arrows.push(next);
+      this.i += next.length;
+    }
+    const asg = this.readAssignment();
+    this.finishTail();
+    const edge: EdgeRec = {
+      raw: this.s.slice(start, this.i),
+      column,
+      offset: start,
+      endpoints,
+      arrows,
+      hasLabel: asg.hasLabel,
+      labelRaw: asg.labelRaw,
+      blockRaw: asg.blockRaw,
+      grouped: false,
+      groupSuffix: "",
+    };
+    return { kind: "edge", trivia, start, end: this.i, column, edge };
+  }
+
+  parseOne(trivia: string): Entry | null {
+    if (this.i >= this.n) return null;
+    if (this.ch() === "}") return null;
+    const start = this.i;
+    const column = this.pos(start).column;
+    if (this.s.startsWith("...", this.i) || this.ch() === "&" || this.s.startsWith("!&", this.i)) {
+      const from = this.i;
+      this.readRawStatement();
+      this.finishTail();
+      return {
+        kind: "raw",
+        trivia,
+        start,
+        end: this.i,
+        column,
+        full: this.s.slice(from, this.i),
+      };
+    }
+    const grouped = this.tryEdgeGroup(start, column, trivia);
+    if (grouped) return grouped;
+
+    const key = this.readKeyPath();
+    if (!key) {
+      const from = this.i;
+      if (this.i >= this.n || this.ch() === "}") return null;
+      this.readRawStatement();
+      if (this.i === from) this.i++;
+      this.finishTail();
+      return {
+        kind: "raw",
+        trivia,
+        start,
+        end: this.i,
+        column,
+        full: this.s.slice(from, this.i),
+      };
+    }
+
+    const edge = this.tryEdgeChain(start, column, trivia, key);
+    if (edge) return edge;
+
+    const opaque =
+      key.segs.length === 1 && OPAQUE_KEYS.has(key.segs[0].text) && !splitStable(key.segs[0].raw, key.segs[0].raw.startsWith('"') || key.segs[0].raw.startsWith("'"));
+
+    if (opaque) {
+      this.hspace();
+      if (this.ch() === ":") {
+        this.i++;
+        this.hspace();
+        if (this.ch() !== "{" && this.ch() !== "\n" && this.ch() !== "\r" && this.ch() !== "#" && this.i < this.n) {
+          this.readScalar();
+        }
+      }
+      this.hspace();
+      if (this.ch() === "\n") {
+        const look = this.i;
+        this.i++;
+        this.hspace();
+        if (this.ch() !== "{") this.i = look;
+      }
+      if (this.ch() === "{") this.readBalanced("{", "}");
+      this.finishTail();
+      return {
+        kind: "raw",
+        trivia,
+        start,
+        end: this.i,
+        column,
+        full: this.s.slice(start, this.i),
+      };
+    }
+
+    const asg = this.readAssignment();
+    const headerEnd = asg.braceAt >= 0 ? asg.braceAt : this.i;
+    this.finishTail();
+    const full = this.s.slice(start, this.i);
+    return {
+      kind: "kv",
+      trivia,
+      start,
+      end: this.i,
+      column,
+      key,
+      hasLabel: asg.hasLabel,
+      labelRaw: asg.labelRaw,
+      labelStart: asg.labelStart,
+      header: this.s.slice(start, headerEnd).trimEnd(),
+      full,
+      opaque: false,
+      block: asg.block,
+      blockRaw: asg.blockRaw,
+    };
+  }
+
+  readRawStatement() {
+    let depthB = 0;
+    let depthK = 0;
+    let depthP = 0;
+    while (this.i < this.n) {
+      if (this.ch() === '"') {
+        this.readQuoted('"');
+        continue;
+      }
+      if (this.ch() === "'") {
+        this.readQuoted("'");
+        continue;
+      }
+      if (this.s.startsWith('"""', this.i)) {
+        this.i += 3;
+        const c = this.s.indexOf('"""', this.i);
+        this.i = c < 0 ? this.n : c + 3;
+        continue;
+      }
+      if (this.ch() === "#") {
+        while (this.i < this.n && this.ch() !== "\n") this.i++;
+        continue;
+      }
+      if (this.ch() === "|") {
+        if (this.readBlockString() !== null) continue;
+      }
+      if (this.ch() === "\\") {
+        this.i += this.ch(1) ? 2 : 1;
+        continue;
+      }
+      const c = this.ch();
+      if (c === "{") depthB++;
+      else if (c === "}") {
+        if (depthB === 0) break;
+        depthB--;
+      } else if (c === "[") depthK++;
+      else if (c === "]") {
+        if (depthK === 0) break;
+        depthK--;
+      } else if (c === "(") depthP++;
+      else if (c === ")") {
+        if (depthP === 0) break;
+        depthP--;
+      } else if ((c === "\n" || c === ";") && depthB === 0 && depthK === 0 && depthP === 0) break;
+      this.i++;
+    }
+  }
+
+  parseEntries(inBlock: boolean, depth = 0): Entry[] {
+    if (depth > MAX_BLOCK_DEPTH) {
+      this.diag(this.i, 1, "error", `Block nesting exceeds ${MAX_BLOCK_DEPTH}`);
+      this.i = this.n;
+      return [];
+    }
+    const previous = this.depth;
+    this.depth = depth;
+    const entries: Entry[] = [];
+    try {
+      for (;;) {
+      const trivia = this.skipPadding();
+      if (this.i >= this.n) {
+        if (cleanTrivia(trivia) && entries.length === 0) {
+          /* trailing comments captured by caller via a synthetic raw if needed */
+        }
+        if (cleanTrivia(trivia)) {
+          entries.push({
+            kind: "raw",
+            trivia,
+            start: this.i,
+            end: this.i,
+            column: 1,
+            full: "",
+          });
+        }
+        break;
+      }
+      if (inBlock && this.ch() === "}") {
+        if (cleanTrivia(trivia)) {
+          entries.push({
+            kind: "raw",
+            trivia,
+            start: this.i,
+            end: this.i,
+            column: this.pos(this.i).column,
+            full: "",
+          });
+        }
+        break;
+      }
+      const before = this.i;
+      const entry = this.parseOne(trivia);
+      if (!entry) {
+        if (this.i === before) break;
+        continue;
+      }
+      if (this.i === before) {
+        this.i++;
+        continue;
+      }
+      entries.push(entry);
+    }
+    return entries;
+    } finally {
+      this.depth = previous;
+    }
+  }
+}
+
+function unescapeBare(raw: string): string {
+  let out = "";
+  for (let i = 0; i < raw.length; i++) {
+    if (raw[i] === "\\" && i + 1 < raw.length) {
+      out += raw[i + 1];
+      i++;
+      continue;
+    }
+    out += raw[i];
+  }
+  return out;
+}
+
+function unescapeQuoted(raw: string): string {
+  const q = raw[0];
+  let inner = raw;
+  if ((q === '"' || q === "'") && raw.endsWith(q) && raw.length >= 2) inner = raw.slice(1, -1);
+  else if (q === '"' || q === "'") inner = raw.slice(1);
+  let out = "";
+  for (let i = 0; i < inner.length; i++) {
+    if (inner[i] === "\\" && i + 1 < inner.length) {
+      const n = inner[i + 1];
+      const map: Record<string, string> = { n: "\n", t: "\t", r: "\r" };
+      out += map[n] ?? n;
+      i++;
+      continue;
+    }
+    out += inner[i];
+  }
+  return out;
+}
+
+/** Split an unescaped-aware key token on the first two unescaped commas. */
+function splitStable(
+  raw: string,
+  quoted: boolean,
+): {
+  id: string;
+  parent: string;
+  extra: string | null;
+  idFrom: number;
+  idTo: number;
+  parentFrom: number;
+  parentTo: number;
+} | null {
+  const q = raw[0];
+  const wrapped = quoted && (q === '"' || q === "'") && raw.endsWith(q) && raw.length >= 2;
+  const base = wrapped ? 1 : 0;
+  const end = wrapped ? raw.length - 1 : raw.length;
+  const parts: { from: number; to: number; text: string }[] = [];
+  let buf = "";
+  let from = base;
+  let saw = false;
+  for (let i = base; i < end; i++) {
+    if (raw[i] === "\\" && i + 1 < end) {
+      const n = raw[i + 1];
+      const map: Record<string, string> = { n: "\n", t: "\t", r: "\r" };
+      buf += map[n] ?? n;
+      i++;
+      continue;
+    }
+    if (raw[i] === ",") {
+      saw = true;
+      parts.push(trimSpan(raw, from, i, buf));
+      buf = "";
+      from = i + 1;
+      continue;
+    }
+    buf += raw[i];
+  }
+  if (!saw) return null;
+  parts.push(trimSpan(raw, from, end, buf));
+  const id = parts[0]?.text ?? "";
+  const parent = parts[1]?.text ?? "";
+  const extra = parts.length > 2 ? parts.slice(2).map((p) => p.text).join(",").trim() : null;
+  const idSpan = parts[0] ?? { from: base, to: base, text: "" };
+  const parentSpan = parts[1] ?? { from: end, to: end, text: "" };
+  return {
+    id,
+    parent,
+    extra: extra ? extra : null,
+    idFrom: idSpan.from,
+    idTo: idSpan.to,
+    parentFrom: parentSpan.from,
+    parentTo: parentSpan.to,
+  };
+}
+
+function trimSpan(raw: string, from: number, to: number, text: string): { from: number; to: number; text: string } {
+  let a = from;
+  let b = to;
+  while (a < b && (raw[a] === " " || raw[a] === "\t")) a++;
+  while (b > a && (raw[b - 1] === " " || raw[b - 1] === "\t")) b--;
+  return { from: a, to: b, text: text.trim() };
+}
+
+function toEndpoint(key: KeyPath): Endpoint {
+  const single = key.segs.length === 1;
+  const text = key.segs.map((s) => s.text).join(".");
+  return {
+    single,
+    text: single ? key.segs[0].text : text,
+    raw: key.raw,
+    glob: key.segs.some((s) => s.text.includes("*")),
+    segs: key.segs,
+  };
+}
+
+function cleanTrivia(trivia: string): string {
+  const lines = trivia
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+  return lines.join("\n");
+}
+
+function leadingWs(line: string): number {
+  let i = 0;
+  while (i < line.length && (line[i] === " " || line[i] === "\t")) i++;
+  return i;
+}
+
+function projectBlock(raw: string, entryColumn: number, indent: string): string {
+  const base = Math.max(0, entryColumn - 1);
+  const lines = raw.replace(/\s+$/, "").split("\n");
+  return lines
+    .map((line, idx) => {
+      if (idx === 0) return indent + line.trimStart();
+      if (line.trim() === "") return "";
+      const col = leadingWs(line);
+      const strip = Math.min(col, base);
+      return indent + line.slice(strip);
+    })
+    .join("\n");
+}
+
+function quoteId(id: string): string {
+  if (/^[A-Za-z_][A-Za-z0-9_-]*$/.test(id)) return id;
+  return `"${id.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n")}"`;
+}
+
+function bareIdent(labelRaw: string): string | null {
+  const t = labelRaw.trim();
+  if (!t || t.startsWith("|") || t.startsWith("[") || /\s/.test(t)) return null;
+  if ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"))) {
+    const text = unescapeQuoted(t);
+    if (!text || /[.\s]/.test(text)) return null;
+    return text;
+  }
+  if (/^[A-Za-z_][A-Za-z0-9_-]*$/.test(t)) return t;
+  return null;
+}
+
+function bareIdentSpan(labelRaw: string, labelStart: number): { offset: number; length: number } | null {
+  const t = labelRaw.trim();
+  const lead = labelRaw.length - labelRaw.trimStart().length;
+  if ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"))) {
+    if (t.length < 2) return null;
+    return { offset: labelStart + lead + 1, length: t.length - 2 };
+  }
+  if (/^[A-Za-z_][A-Za-z0-9_-]*$/.test(t)) return { offset: labelStart + lead, length: t.length };
+  return null;
+}
+
+interface Build {
+  objects: Obj[];
+  index: Map<string, Obj>;
+  diags: Diagnostic[];
+  uses: SymbolUse[];
+  pos: (offset: number) => { line: number; column: number };
+}
+
+function isRecordBlock(entries: Entry[]): boolean {
+  for (const e of entries) {
+    if (e.kind !== "kv" || !e.hasLabel || e.key.segs.length !== 1 || e.key.segs[0].text !== "shape") continue;
+    const shape = e.labelRaw.trim().replace(/^["']|["']$/g, "");
+    if (shape === "sql_table" || shape === "class") return true;
+  }
+  return false;
+}
+
+function noteDeclare(
+  build: Build,
+  seg0: Seg,
+  stable: { id: string; parent: string; idFrom: number; idTo: number; parentFrom: number; parentTo: number } | null,
+  id: string,
+) {
+  const idFrom = stable ? stable.idFrom : 0;
+  const idTo = stable ? stable.idTo : seg0.raw.length;
+  if (idTo > idFrom) {
+    build.uses.push({ symbol: id, role: "declare", offset: seg0.offset + idFrom, length: idTo - idFrom });
+  }
+  if (stable && stable.parent && stable.parentTo > stable.parentFrom) {
+    build.uses.push({
+      symbol: stable.parent,
+      role: "parent",
+      offset: seg0.offset + stable.parentFrom,
+      length: stable.parentTo - stable.parentFrom,
+    });
+  }
+}
+
+function consume(entries: Entry[], build: Build, into: Item[], lexicalParent: string | null = null, atRoot = false): boolean {
+  let extracted = false;
+  const record = isRecordBlock(entries);
+  const inherit = lexicalParent !== null && !record;
+  for (const e of entries) {
+    const trivia = cleanTrivia(e.trivia);
+    if (e.kind === "raw") {
+      if (trivia) into.push({ type: "comment", text: trivia });
+      if (e.full.trim()) into.push({ type: "raw", text: e.full.trim(), column: e.column, nearId: null });
+      continue;
+    }
+    if (e.kind === "edge") {
+      if (trivia) into.push({ type: "comment", text: trivia });
+      into.push({ type: "edge", edge: e.edge });
+      continue;
+    }
+    const seg0 = e.key.segs[0];
+    const single = e.key.segs.length === 1;
+    const stable = single ? splitStable(seg0.raw, seg0.raw.startsWith('"') || seg0.raw.startsWith("'")) : null;
+    const bare =
+      !stable &&
+      single &&
+      !seg0.text.includes("*") &&
+      !SHAPE_FIELDS.has(seg0.text);
+    const declaredId = stable ? stable.id : bare ? seg0.text : null;
+    const known = declaredId ? build.index.get(declaredId) : undefined;
+    const inherited = bare && inherit && !known;
+    const rootBare = bare && !record && atRoot && !known;
+    const cascade = !!known && (!!stable || (bare && !record));
+    if (e.key.segs.length > 1 && e.key.segs.some((seg) => splitStable(seg.raw, seg.raw.startsWith('"') || seg.raw.startsWith("'")) !== null)) {
+      const p = build.pos(e.start);
+      build.diags.push({
+        severity: "warning",
+        message: `Comma inside multi-segment key "${e.key.raw}" is not a stable id; left unchanged`,
+        line: p.line,
+        column: p.column,
+        offset: e.start,
+        length: e.key.raw.length,
+      });
+    }
+    if (stable || inherited || rootBare || cascade) {
+      extracted = true;
+      const id = declaredId ?? "";
+      const parent = known ? known.parentId : stable ? stable.parent : inherited ? lexicalParent! : "";
+      if (!id) {
+        const p = build.pos(e.start);
+        build.diags.push({
+          severity: "error",
+          message: "Stable identifier before the comma is empty",
+          line: p.line,
+          column: p.column,
+          offset: e.start,
+          length: Math.max(1, e.header.length),
+        });
+        continue;
+      }
+      if (stable?.extra) {
+        const p = build.pos(e.start);
+        build.diags.push({
+          severity: "warning",
+          message: `Extra key components after parent in "${stable.id},${stable.parent},${stable.extra}" were ignored`,
+          line: p.line,
+          column: p.column,
+          offset: e.start,
+          length: e.key.raw.length,
+        });
+      }
+      const reserved = new Set([
+        "shape",
+        "style",
+        "class",
+        "classes",
+        "direction",
+        "label",
+        "icon",
+        "tooltip",
+        "link",
+        "near",
+        "width",
+        "height",
+        "constraint",
+        "vars",
+        "layers",
+        "scenarios",
+        "steps",
+      ]);
+      if (reserved.has(id)) {
+        const p = build.pos(e.start);
+        build.diags.push({
+          severity: "warning",
+          message: `Stable id "${id}" collides with a D2 keyword and may change meaning in the generated diagram`,
+          line: p.line,
+          column: p.column,
+          offset: e.start,
+          length: id.length,
+        });
+      }
+      const prev = known;
+      if (prev) {
+        if (stable && stable.parent !== prev.parentId) {
+          const p = build.pos(e.start);
+          build.diags.push({
+            severity: "error",
+            message: `Parent mismatch for "${id}": already ${prev.parentId ? `"${prev.parentId}"` : "root"}, not ${stable.parent ? `"${stable.parent}"` : "root"}`,
+            line: p.line,
+            column: p.column,
+            offset: e.start,
+            length: e.key.raw.length,
+          });
+        }
+        if (e.hasLabel) {
+          prev.hasLabel = true;
+          prev.labelRaw = e.labelRaw;
+          prev.labelColumn = e.labelStart > 0 ? e.labelStart : e.start;
+        }
+        noteDeclare(build, seg0, stable, id);
+        const again: Item[] = [];
+        if (e.block) consume(e.block, build, again, id);
+        into.push({
+          type: "decl",
+          id,
+          hasLabel: e.hasLabel,
+          labelRaw: e.labelRaw,
+          labelColumn: e.labelStart > 0 ? e.labelStart : e.start,
+          column: e.column,
+          comments: trivia,
+          items: again,
+          offset: e.start,
+        });
+        continue;
+      }
+      const loc = build.pos(e.start);
+      const blockItems: Item[] = [];
+      const obj: Obj = {
+        id,
+        parentId: parent,
+        linkedParent: null,
+        hasLabel: e.hasLabel,
+        labelRaw: e.labelRaw,
+        labelColumn: e.labelStart > 0 ? e.labelStart : e.start,
+        column: e.column,
+        comments: trivia,
+        items: blockItems,
+        line: loc.line,
+        offset: e.start,
+        order: build.objects.length,
+        children: [],
+      };
+      noteDeclare(build, seg0, stable, id);
+      build.index.set(id, obj);
+      build.objects.push(obj);
+      if (e.block) consume(e.block, build, blockItems, id);
+      into.push({
+        type: "decl",
+        id,
+        hasLabel: e.hasLabel,
+        labelRaw: e.labelRaw,
+        labelColumn: obj.labelColumn,
+        column: e.column,
+        comments: trivia,
+        items: blockItems,
+        offset: e.start,
+      });
+      continue;
+    }
+
+    if (trivia) into.push({ type: "comment", text: trivia });
+    if (e.block) {
+      const nestedItems: Item[] = [];
+      const childExtracted = consume(e.block, build, nestedItems);
+      into.push({
+        type: "nested",
+        header: e.header,
+        column: e.column,
+        items: nestedItems,
+        extracted: childExtracted,
+        raw: e.full.trim(),
+      });
+    } else {
+      const nearId =
+        e.key.segs.length === 1 && e.key.segs[0].text === "near" && e.hasLabel ? bareIdent(e.labelRaw) : null;
+      if (nearId && e.labelStart >= 0) {
+        const span = bareIdentSpan(e.labelRaw, e.labelStart);
+        if (span) build.uses.push({ symbol: nearId, role: "near", offset: span.offset, length: span.length });
+      }
+      into.push({
+        type: "raw",
+        text: e.full.trim(),
+        column: e.column,
+        nearId,
+      });
+    }
+  }
+  return extracted;
+}
+
+function itemsNeedRebuild(items: Item[], index: Map<string, Obj>): boolean {
+  for (const it of items) {
+    if (it.type === "decl") return true;
+    if (it.type === "raw" && it.nearId) return true;
+    if (it.type === "edge" && edgeRefs(it.edge, index).hoist) return true;
+    if (it.type === "nested" && (it.extracted || itemsNeedRebuild(it.items, index))) return true;
+  }
+  return false;
+}
+
+function edgeRefs(edge: EdgeRec, index: Map<string, Obj>): { hoist: boolean; bad: boolean } {
+  let resolved = 0;
+  let unknown = 0;
+  for (const ep of edge.endpoints) {
+    if (!ep.single || ep.glob) continue;
+    if (index.has(ep.text)) resolved++;
+    else unknown++;
+  }
+  if (resolved === 0) return { hoist: false, bad: false };
+  if (unknown > 0) return { hoist: false, bad: true };
+  return { hoist: true, bad: false };
+}
+
+export function compile(source: string, options: CompileOptions = {}): CompileResult {
+  if (source.length > MAX_SOURCE_BYTES) {
+    return {
+      ok: false,
+      passthrough: false,
+      d2: "",
+      diagnostics: [
+        {
+          severity: "error",
+          message: `Source exceeds ${MAX_SOURCE_BYTES} bytes`,
+          line: 1,
+          column: 1,
+          offset: 0,
+          length: 1,
+        },
+      ],
+      objects: [],
+      links: [],
+      symbols: [],
+      imports: [],
+      templateOnly: false,
+    };
+  }
+  const normalized = source.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  const linked = linkImports(normalized, options.filename, options.readFile);
+  const expansion = expandTemplates(linked.text, linked.foreign);
+  const parser = new Parser(expansion.text);
+  const entries = parser.parseEntries(false);
+  const build: Build = {
+    objects: [],
+    index: new Map(),
+    diags: parser.diags,
+    uses: [],
+    pos: (offset) => parser.pos(offset),
+  };
+  const rootItems: Item[] = [];
+  consume(entries, build, rootItems, null, true);
+
+  const mapDiag = (d: Diagnostic): Diagnostic => {
+    const offset = linked.mapOffset(expansion.mapOffset(d.offset));
+    const p = locate(normalized, offset);
+    return { ...d, offset, line: p.line, column: p.column };
+  };
+  const mapUses = (uses: SymbolUse[]): SymbolUse[] => {
+    const seen = new Set<string>();
+    const out: SymbolUse[] = [];
+    for (const use of uses) {
+      const spliced = expansion.mapOffset(use.offset);
+      if (linked.isInserted(spliced)) continue;
+      const offset = linked.mapOffset(spliced);
+      const key = `${offset}:${use.length}:${use.role}:${use.symbol}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ ...use, offset });
+    }
+    return out;
+  };
+  const mappedExpansion = expansion.diagnostics.map((d) => {
+    const offset = linked.mapOffset(d.offset);
+    const p = locate(normalized, offset);
+    return { ...d, offset, line: p.line, column: p.column };
+  });
+  const allDiags = () => [...linked.diagnostics, ...mappedExpansion, ...build.diags.map(mapDiag)];
+
+  if (build.objects.length === 0) {
+    const diagnostics = allDiags();
+    const changed = expansion.text !== normalized;
+    let d2 = changed ? expansion.text : source;
+    if (changed && d2.length && !d2.endsWith("\n")) d2 += "\n";
+    return {
+      ok: !diagnostics.some((d) => d.severity === "error"),
+      passthrough: !changed,
+      d2,
+      diagnostics,
+      objects: [],
+      links: [],
+      symbols: mapUses(pathSymbols(entries)),
+      imports: linked.imports,
+      templateOnly: linked.templateOnly,
+    };
+  }
+
+  const roots: Obj[] = [];
+  const cycleKeys = new Set<string>();
+
+  function parentChainHits(startId: string, target: string): boolean {
+    const seen = new Set<string>();
+    let cur: string | null = startId;
+    while (cur) {
+      if (cur === target) return true;
+      if (seen.has(cur)) return true;
+      seen.add(cur);
+      const n = build.index.get(cur);
+      cur = n?.parentId ? n.parentId : null;
+    }
+    return false;
+  }
+
+  for (const obj of build.objects) {
+    if (!obj.parentId) {
+      roots.push(obj);
+      continue;
+    }
+    const parent = build.index.get(obj.parentId);
+    if (!parent) {
+      const p = parser.pos(obj.offset);
+      build.diags.push({
+        severity: "error",
+        message: `Missing parent "${obj.parentId}" for "${obj.id}"`,
+        line: p.line,
+        column: p.column,
+        offset: obj.offset,
+        length: obj.id.length,
+      });
+      roots.push(obj);
+      continue;
+    }
+    if (parentChainHits(obj.parentId, obj.id)) {
+      const cyc = cyclePath(obj.id, build.index);
+      const key = [...cyc].sort().join("|");
+      if (!cycleKeys.has(key)) {
+        cycleKeys.add(key);
+        const p = parser.pos(obj.offset);
+        build.diags.push({
+          severity: "error",
+          message: `Parent cycle: ${cyc.join(" → ")}`,
+          line: p.line,
+          column: p.column,
+          offset: obj.offset,
+          length: obj.id.length,
+        });
+      }
+      roots.push(obj);
+      continue;
+    }
+    obj.linkedParent = parent.id;
+    parent.children.push(obj);
+  }
+
+  const hoistedText: string[] = [];
+  const links: CompiledLink[] = [];
+
+  function pathIds(id: string): string[] {
+    const segs: string[] = [];
+    const seen = new Set<string>();
+    let cur: string | null = id;
+    while (cur && !seen.has(cur)) {
+      seen.add(cur);
+      segs.push(cur);
+      cur = build.index.get(cur)?.linkedParent ?? null;
+    }
+    return segs.reverse();
+  }
+
+  function pathOf(id: string): string {
+    return pathIds(id).map(quoteId).join(".");
+  }
+
+  function relativeIds(id: string, container: string[]): string[] | null {
+    const abs = pathIds(id);
+    if (container.length > abs.length) return null;
+    for (let i = 0; i < container.length; i++) if (abs[i] !== container[i]) return null;
+    const rest = abs.slice(container.length);
+    return rest.length ? rest : null;
+  }
+
+  function samePath(id: string, container: string[]): boolean {
+    const abs = pathIds(id);
+    return abs.length === container.length && abs.every((seg, i) => seg === container[i]);
+  }
+
+  function noteEdge(edge: EdgeRec) {
+    for (const ep of edge.endpoints) {
+      if (!ep.single || ep.glob || !ep.segs[0]) continue;
+      if (!build.index.has(ep.text)) continue;
+      build.uses.push({
+        symbol: ep.text,
+        role: "endpoint",
+        offset: ep.segs[0].offset,
+        length: ep.segs[0].raw.length,
+      });
+    }
+    const { hoist, bad } = edgeRefs(edge, build.index);
+    if (bad) {
+      for (const ep of edge.endpoints) {
+        if (ep.single && !ep.glob && !build.index.has(ep.text)) {
+          const p = parser.pos(edge.offset);
+          build.diags.push({
+            severity: "error",
+            message: `Unknown stable identifier "${ep.text}" in connection`,
+            line: p.line,
+            column: p.column,
+            offset: edge.offset,
+            length: ep.raw.length,
+          });
+        }
+      }
+    }
+    return hoist;
+  }
+
+  function renderEdge(edge: EdgeRec, container: string[]): { text: string; place: "here" | "root" } | null {
+    if (!noteEdge(edge)) return null;
+    let escape = false;
+    const ends = edge.endpoints.map((ep) => {
+      if (!ep.single || ep.glob || !build.index.has(ep.text)) return ep.raw;
+      const rel = container.length ? relativeIds(ep.text, container) : pathIds(ep.text);
+      if (!rel) {
+        escape = true;
+        return pathOf(ep.text);
+      }
+      return rel.map(quoteId).join(".");
+    });
+    let rendered = ends[0] ?? "";
+    for (let a = 0; a < edge.arrows.length; a++) {
+      rendered += ` ${edge.arrows[a]} ${ends[a + 1] ?? ""}`;
+      const left = edge.endpoints[a];
+      const right = edge.endpoints[a + 1];
+      if (left?.single && right?.single && build.index.has(left.text) && build.index.has(right.text)) {
+        const loc = locate(normalized, linked.mapOffset(expansion.mapOffset(edge.offset)));
+        links.push({
+          from: left.text,
+          to: right.text,
+          label: edge.hasLabel ? edge.labelRaw : null,
+          arrow: edge.arrows[a] ?? "->",
+          line: loc.line,
+        });
+      }
+    }
+    if (edge.grouped) rendered = `(${rendered})${edge.groupSuffix.trim()}`;
+    if (edge.hasLabel) rendered += `: ${edge.labelRaw}`;
+    if (edge.blockRaw) {
+      const block = projectBlock(edge.blockRaw, edge.column, "");
+      rendered += ` ${block.trimStart()}`;
+    }
+    if (escape && container.length) {
+      const absolute = edge.endpoints.map((ep) =>
+        ep.single && !ep.glob && build.index.has(ep.text) ? pathOf(ep.text) : ep.raw,
+      );
+      rendered = absolute[0] ?? "";
+      for (let a = 0; a < edge.arrows.length; a++) rendered += ` ${edge.arrows[a]} ${absolute[a + 1] ?? ""}`;
+      if (edge.grouped) rendered = `(${rendered})${edge.groupSuffix.trim()}`;
+      if (edge.hasLabel) rendered += `: ${edge.labelRaw}`;
+      if (edge.blockRaw) rendered += ` ${projectBlock(edge.blockRaw, edge.column, "").trimStart()}`;
+    }
+    return { text: rendered, place: escape && container.length ? "root" : "here" };
+  }
+
+  function emitItems(items: Item[], indent: string, container: string[]): string[] {
+    const chunks: string[] = [];
+    for (const it of items) {
+      if (it.type === "comment") {
+        chunks.push(projectBlock(it.text, 1, indent));
+        continue;
+      }
+      if (it.type === "decl") {
+        const text = emitDecl(it, indent, container);
+        if (text.trim()) chunks.push(text);
+        continue;
+      }
+      if (it.type === "raw") {
+        if (it.nearId && build.index.has(it.nearId)) {
+          chunks.push(`${indent}near: ${pathOf(it.nearId)}`);
+        } else chunks.push(projectBlock(it.text, it.column, indent));
+        continue;
+      }
+      if (it.type === "edge") {
+        const rendered = renderEdge(it.edge, container);
+        if (!rendered) {
+          chunks.push(projectBlock(it.edge.raw.trim(), it.edge.column, indent));
+          continue;
+        }
+        const lined = rendered.text
+          .split("\n")
+          .map((line) => (line.trim() ? indent + line : ""))
+          .join("\n");
+        if (rendered.place === "root") hoistedText.push(rendered.text);
+        else chunks.push(lined);
+        continue;
+      }
+      if (!it.extracted && !itemsNeedRebuild(it.items, build.index)) {
+        chunks.push(projectBlock(it.raw, it.column, indent));
+        continue;
+      }
+      const head = projectBlock(it.header, it.column, indent);
+      const inner = emitItems(it.items, `${indent}  `, container);
+      if (!inner.length) chunks.push(head);
+      else chunks.push(`${head} {\n${inner.join("\n")}\n${indent}}`);
+    }
+    return chunks;
+  }
+
+  function emitDecl(
+    decl: Extract<Item, { type: "decl" }>,
+    indent: string,
+    container: string[],
+  ): string {
+    const scope = pathIds(decl.id);
+    if (samePath(decl.id, container)) {
+      const extra: string[] = [];
+      if (decl.comments) extra.push(projectBlock(decl.comments, 1, indent));
+      if (decl.hasLabel) extra.push(`${indent}label: ${decl.labelRaw.includes("\n") ? decl.labelRaw : decl.labelRaw}`);
+      return [...extra, ...emitItems(decl.items, indent, container)].filter((s) => s.trim()).join("\n");
+    }
+    const rel = relativeIds(decl.id, container);
+    if (!rel && container.length) {
+      const p = parser.pos(decl.offset);
+      build.diags.push({
+        severity: "warning",
+        message: `"${decl.id}" is declared inside a shape that is not its parent, so its key is written as an absolute path`,
+        line: p.line,
+        column: p.column,
+        offset: decl.offset,
+        length: decl.id.length,
+      });
+    }
+    const key = (rel ?? scope).map(quoteId).join(".");
+    const chunks: string[] = [];
+    if (decl.comments) chunks.push(projectBlock(decl.comments, 1, indent));
+    let head: string;
+    if (!decl.hasLabel) head = `${indent}${key}`;
+    else if (!decl.labelRaw.includes("\n")) head = `${indent}${key}: ${decl.labelRaw}`;
+    else {
+      const lines = decl.labelRaw.split("\n");
+      const rest = lines.slice(1).map((line) => {
+        if (!line.trim()) return "";
+        const col = leadingWs(line);
+        const base = Math.max(0, decl.column - 1);
+        const strip = Math.min(col, base);
+        return indent + line.slice(strip);
+      });
+      head = [`${indent}${key}: ${lines[0]}`, ...rest].join("\n");
+    }
+    const inner = emitItems(decl.items, `${indent}  `, scope).filter((s) => s.trim().length > 0);
+    if (!inner.length) chunks.push(head);
+    else chunks.push(`${head} {\n${inner.join("\n")}\n${indent}}`);
+    return chunks.join("\n");
+  }
+
+  const sections: string[] = [];
+  if (options.banner) {
+    const name = options.filename ? options.filename.replace(/\\/g, "/").split("/").pop() : "source.d2t";
+    sections.push(`# Generated by d2t from ${name} — edit the .d2t source, not this file.`);
+  }
+  const rootText = emitItems(rootItems, "", []).filter(Boolean).join("\n");
+  if (rootText.trim()) sections.push(rootText);
+  if (hoistedText.length) sections.push(hoistedText.join("\n"));
+
+  let d2 = sections.join("\n\n");
+  if (d2.length && !d2.endsWith("\n")) d2 += "\n";
+
+  const objects: CompiledObject[] = build.objects.map((obj) => {
+    const p = locate(normalized, linked.mapOffset(expansion.mapOffset(obj.offset)));
+    return {
+      id: obj.id,
+      parent: obj.linkedParent ?? "",
+      path: pathOf(obj.id),
+      label: obj.hasLabel ? obj.labelRaw : null,
+      line: p.line,
+      column: p.column,
+      childIds: obj.children.map((c) => c.id),
+    };
+  });
+
+  const diagnostics = allDiags();
+  const symbols = mapUses(build.uses.filter((use) => build.index.has(use.symbol)));
+  return {
+    ok: !diagnostics.some((d) => d.severity === "error"),
+    passthrough: false,
+    d2,
+    diagnostics,
+    objects,
+    links,
+    symbols,
+    imports: linked.imports,
+    templateOnly: linked.templateOnly,
+  };
+}
+
+export function collectSymbols(source: string): SymbolUse[] {
+  return compile(source).symbols;
+}
+
+const BARE_IDENT = /^[A-Za-z_][A-Za-z0-9_-]*$/;
+
+/** Replace every token of the symbol at `offset`. Spans come from the parse, not a text search. */
+export function renameAt(
+  source: string,
+  offset: number,
+  newName: string,
+): { ok: true; source: string } | { ok: false; message: string } {
+  if (!BARE_IDENT.test(newName)) {
+    return { ok: false, message: "Use a bare identifier: letters, digits, underscore, or hyphen." };
+  }
+  const symbols = collectSymbols(source);
+  const hit = symbols.find((use) => offset >= use.offset && offset < use.offset + use.length);
+  if (!hit) return { ok: false, message: "No symbol at that position." };
+  const edits = symbols.filter((use) => use.symbol === hit.symbol).sort((a, b) => b.offset - a.offset);
+  let next = source;
+  for (const edit of edits) {
+    next = next.slice(0, edit.offset) + newName + next.slice(edit.offset + edit.length);
+  }
+  return { ok: true, source: next };
+}
+
+function pathSymbols(entries: Entry[]): SymbolUse[] {
+  const uses: SymbolUse[] = [];
+  walkPaths(entries, [], uses);
+  return uses;
+}
+
+function addPathSegs(segs: Seg[], role: SymbolUse["role"], uses: SymbolUse[]) {
+  const acc: string[] = [];
+  for (const seg of segs) {
+    if (!seg.text || seg.text.includes("*")) return;
+    acc.push(seg.text);
+    uses.push({ symbol: acc.join("."), role, offset: seg.offset, length: seg.raw.length });
+  }
+}
+
+function walkPaths(entries: Entry[], prefix: string[], uses: SymbolUse[]) {
+  for (const e of entries) {
+    if (e.kind === "edge") {
+      for (const ep of e.edge.endpoints) addPathSegs(ep.segs, "endpoint", uses);
+      continue;
+    }
+    if (e.kind !== "kv") continue;
+    const head = e.key.segs[0];
+    if (!head) continue;
+    if (SHAPE_FIELDS.has(head.text) && !splitStable(head.raw, head.raw.startsWith('"') || head.raw.startsWith("'"))) {
+      if (head.text === "near" && e.hasLabel) {
+        const raw = e.labelRaw.trim();
+        if (/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(raw) && !raw.includes("..") && e.labelStart >= 0) {
+          const lead = e.labelRaw.length - e.labelRaw.trimStart().length;
+          let at = e.labelStart + lead;
+          const acc: string[] = [];
+          for (const part of raw.split(".")) {
+            if (!part) continue;
+            acc.push(part);
+            uses.push({ symbol: acc.join("."), role: "near", offset: at, length: part.length });
+            at += part.length + 1;
+          }
+        }
+      }
+      continue;
+    }
+    const acc = [...prefix];
+    for (const seg of e.key.segs) {
+      if (!seg.text || seg.text.includes("*")) break;
+      acc.push(seg.text);
+      uses.push({ symbol: acc.join("."), role: "declare", offset: seg.offset, length: seg.raw.length });
+    }
+    if (e.block && !isRecordBlock(e.block)) walkPaths(e.block, acc, uses);
+  }
+}
+
+function cyclePath(start: string, index: Map<string, Obj>): string[] {
+  const chain: string[] = [];
+  const seen = new Set<string>();
+  let cur: string | null = start;
+  while (cur && !seen.has(cur)) {
+    seen.add(cur);
+    chain.push(cur);
+    const parent: string | undefined = index.get(cur)?.parentId;
+    if (!parent) break;
+    if (parent === start || chain.includes(parent)) {
+      chain.push(parent);
+      const at = chain.indexOf(parent);
+      return chain.slice(at);
+    }
+    cur = parent;
+  }
+  return chain.length ? chain : [start];
+}
+
+export function formatDiagnostic(d: Diagnostic, filename?: string): string {
+  const where = `${filename ? `${filename}:` : ""}${d.line}:${d.column}`;
+  return `${where} ${d.severity}: ${d.message}`;
+}

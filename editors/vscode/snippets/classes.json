@@ -1,0 +1,17 @@
+{
+	"classes": {
+		"prefix": "classes",
+		"body": ["classes: {", "\t${1:name}: {", "\t\t$0", "\t}", "}"],
+		"description": "a classes block with one class"
+	},
+	"class": {
+		"prefix": "class",
+		"body": "class: ${1:name}",
+		"description": "apply a class to a shape or connection"
+	},
+	"nodeclass": {
+		"prefix": "nodeclass",
+		"body": ["${1:node}: {", "\tshape: ${2:rectangle}", "\tstyle.fill: \"${3:#ffffff}\"", "\tstyle.stroke: \"${4:#000000}\"", "}"],
+		"description": "a node class: shape, fill, stroke (put it inside classes)"
+	}
+}

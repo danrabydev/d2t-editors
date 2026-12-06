@@ -1,0 +1,10 @@
+# Move Database under API by changing only its parent id.
+# The connections below do not change.
+app,: Application
+api,app: API
+auth,api: Authentication
+users,api: Users
+db,api: Database
+
+auth -> users: session
+users -> db: query

@@ -1,0 +1,54 @@
+{
+	"templates": {
+		"prefix": "templates",
+		"body": ["vars: {", "\ttemplates: {", "\t\t${1:service}: {", "\t\t\t$0", "\t\t}", "\t}", "}"],
+		"description": "a vars.templates block with one template"
+	},
+	"template": {
+		"prefix": "template",
+		"body": ["${1:name}: {", "\t$0", "}"],
+		"description": "one template (put it inside vars.templates)"
+	},
+	"[[": {
+		"prefix": "[[",
+		"body": "[[${1:name}]]",
+		"description": "insert vars.templates.name"
+	},
+	"param": {
+		"prefix": "param",
+		"body": "[[${1:1}]]",
+		"description": "read positional argument n inside a template body"
+	},
+	"edgeparam": {
+		"prefix": "edgeparam",
+		"body": "\"[[${1:3}]]\"",
+		"description": "a quoted argument hole, for an edge label (a bare [[3]] after a colon is an array)"
+	},
+	"import": {
+		"prefix": "import",
+		"body": "...@${1:templates.d2t}",
+		"description": "spread another .d2t file: templates merge, other content is inserted"
+	},
+	"linkclass": {
+		"prefix": "linkclass",
+		"body": [
+			"${1:linkclass}: {",
+			"\tstyle.stroke: \"${2:[[1]]}\"",
+			"\tstyle.stroke-width: ${3:[[2]]}",
+			"\ticon.shape: ${4:[[3]]}",
+			"\ticon.style.animated: ${5:[[4]]}",
+			"}"
+		],
+		"description": "a link class or template: stroke [[1]], stroke-width [[2]], icon.shape [[3]], icon.style.animated [[4]]"
+	},
+	"pattern-service": {
+		"prefix": "pattern-service",
+		"body": ["${1:service}: {", "\tshape: ${2:hexagon}", "\tstyle.fill: \"${3:#c4552a}\"", "}"],
+		"description": "the service template from the d2t examples (put it inside vars.templates)"
+	},
+	"pattern-link": {
+		"prefix": "pattern-link",
+		"body": ["${1:link}: {", "\t[[1]] -> [[2]]: \"[[3]]\"", "}"],
+		"description": "the link template from the d2t examples: from, to, label (put it inside vars.templates)"
+	}
+}

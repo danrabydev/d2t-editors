@@ -1,0 +1,146 @@
+# Third-party notices
+
+d2t's [LICENSE](LICENSE) covers only Dan Raby's own work. This file lists the third-party material that d2t contains, refers to or works with: its source, its owner, its license or terms, and how d2t uses it. Dan Raby claims no rights in any of it. Each owner's terms govern its material. This file is for information and grants no rights.
+
+Every source below was checked on December 6, 2026. **TO VERIFY** marks a fact that could not be confirmed from its source.
+
+How d2t uses each item:
+
+- **Shipped**: the item, or data derived from it, is in the extension package or the repository.
+- **Run alongside**: d2t runs or calls it while working. The user installs it separately, and d2t does not ship it.
+- **Referenced**: d2t only names it or links to it.
+- **Development only**: used to build, test or package d2t, and never shipped.
+
+## Shipped
+
+### D2 icon index
+
+- **Source:** https://icons.d2lang.com/icons.json. `editors/vscode/scripts/icons-index.json` is a copy of it (1,523 file paths, identical to the live file). `editors/vscode/scripts/gen-snippets.ts` turns it into `editors/vscode/snippets/icons.json` and `editors/vscode/snippets/icon-sets.json`. Each snippet holds an icon's path and its address under https://icons.terrastruct.com/.
+- **Owner:** the D2 project. **TO VERIFY** whether Terrastruct, Inc. or The Hack Foundation (Hack Club) owns it.
+- **License:** none stated in the file or on either site. **TO VERIFY.** https://icons.terrastruct.com/ describes the icons as "A collection of hand-picked icons and graphics for use in D2 diagrams" and says "These hosted icons are provided, free, for your convenience".
+- **How d2t uses it:** shipped. The copy of the index is in the repository and is left out of the extension package. The two snippet files made from it ship in the package. No icon image ships.
+
+### esbuild module helpers
+
+- **Source:** esbuild 0.28.2, https://github.com/evanw/esbuild. It builds `editors/vscode/dist/extension.js` and adds a short block of module helpers (`__create`, `__defProp`, `__toESM` and similar) at the top of that file.
+- **Owner:** Evan Wallace.
+- **License:** MIT, https://github.com/evanw/esbuild/blob/main/LICENSE.md. The notice is reproduced at the end of this file.
+- **How d2t uses it:** shipped in the extension package as part of the bundle.
+
+### CSS color keywords
+
+- **Source:** the named-color table in CSS Color Module Level 4 (W3C), https://www.w3.org/TR/css-color-4/#named-colors.
+- **What d2t uses:** 14 keywords and their hex values (red, orange, yellow, lime, green, teal, cyan, blue, indigo, purple, magenta, pink, brown and gray) in `editors/vscode/scripts/gen-snippets.ts` and the color snippets. All 14 values match the table. d2t copies no text from the specification.
+- **How d2t uses it:** shipped, as snippet values.
+
+### D2 language syntax
+
+- **Source:** the D2 language, https://d2lang.com. See [D2 and the d2 program](#d2-and-the-d2-program) for its owner and license.
+- **What d2t uses:** D2 keywords and values (shape names, style keys, directions and fill patterns) in `src/complete.ts`, the keyword pattern in `editors/vscode/syntaxes/d2t.tmLanguage.json`, and D2 syntax in the examples, snippets and documentation.
+- **How d2t uses it:** shipped, for compatibility with D2. On December 6, 2026, d2t was compared line by line with d2lang/d2 (commit 4d70117), d2lang/d2-docs (commit 8bd6778) and the grammar of d2lang/d2-vscode. No source code, grammar or documentation text is copied. The only lines in common are generic: an HTML viewport tag, a Node.js import, a line-comment pattern (`#.*$`) and one line of D2 table syntax in a test.
+
+## Run alongside d2t
+
+### D2 and the d2 program
+
+- **Source:** https://github.com/d2lang/d2 (formerly terrastruct/d2).
+- **Owner:** the license file says "Copyright 2022 Terrastruct Inc." https://d2lang.com/sponsor/ says "In August 2026, I donated D2 to Hack Club so it could continue as an independent nonprofit project" and "D2 is fiscally sponsored by The Hack Foundation, the 501(c)(3) nonprofit behind Hack Club." https://d2lang.com/blog/d2-non-profit/ says of Terrastruct: "The company is shutting down". **TO VERIFY** who holds the copyright now.
+- **License:** Mozilla Public License 2.0, https://github.com/d2lang/d2/blob/master/LICENSE.txt.
+- **How d2t uses it:** run alongside. d2t runs the d2 program that the user installs (`d2 validate`, `d2 fmt`, `d2 --version`, and rendering through `d2 - -` and the CLI's `--render`) and ships no part of it. The CI workflow downloads d2 v0.10.1 from https://github.com/terrastruct/d2/releases and checks its checksum before running the tests (`.github/scripts/install-d2.sh`). That download is neither committed nor redistributed.
+- **Fonts in d2's output:** d2 bundles Source Sans Pro, Source Code Pro, Fuzzy Bubbles and Noto Color Emoji under the SIL Open Font License 1.1 and can embed them in the SVG it renders (https://github.com/d2lang/d2/blob/master/d2renderers/d2fonts/NOTICE.txt). The preview's Save SVG command writes d2's output unchanged.
+
+### Icons at icons.terrastruct.com
+
+- **Source:** the images at https://icons.terrastruct.com/, in ten folders: aws (778 paths), azure (262), dev (123), essentials (100), gcp (109), arrows (43), social (37), emotions (33), tech (21) and infra (17).
+- **Owners and terms:**
+  - `aws/`: Amazon Web Services architecture icons. https://aws.amazon.com/architecture/icons/ says: "We allow customers and partners to use these toolkits and assets to create architecture diagrams."
+  - `azure/`: Microsoft Azure architecture icons. https://learn.microsoft.com/en-us/azure/architecture/icons/ says: "Microsoft permits the use of these icons in architectural diagrams, training materials, or documentation. You can copy, distribute, and display the icons only for the permitted use unless granted explicit permission by Microsoft. Microsoft reserves all other rights."
+  - `gcp/`: Google Cloud icons. https://cloud.google.com/icons states no terms. **TO VERIFY.**
+  - `dev/`, `essentials/`, `arrows/`, `social/`, `emotions/`, `tech/` and `infra/`: source, owner and license **TO VERIFY**. Many show other companies' logos, which are their owners' trademarks.
+- **How d2t uses them:** referenced. A snippet inserts an icon's URL into your diagram. d2 downloads the image when it renders and may embed it in the SVG it writes. Your use of an icon is governed by its owner's terms.
+
+### TALA
+
+- **Source:** https://github.com/terrastruct/TALA (archived).
+- **Owner:** Terrastruct, Inc.
+- **License:** proprietary. The repository's license file says "TALA is currently closed-source. For more information on licensing, please visit https://terrastruct.com/tala." Its README says commercial use requires a license.
+- **How d2t uses it:** referenced. d2t neither ships nor runs TALA. A diagram's `layout-engine: tala` setting passes through to d2, which uses TALA only if the user has installed it. The d2t CLI rejects `--layout tala`.
+
+### Visual Studio Code and its extension API
+
+- **Owner:** Microsoft Corporation.
+- **License:** the Visual Studio Code product is under the Microsoft Software License Terms, https://code.visualstudio.com/license. Its open-source code (Code - OSS) is MIT, https://github.com/microsoft/vscode/blob/main/LICENSE.txt.
+- **How d2t uses it:** run alongside. The extension runs inside VS Code and calls the `vscode` API that VS Code provides. The bundle leaves that module out (`--external:vscode`). The host tests download VS Code builds into the gitignored `editors/vscode/.vscode-test` folder.
+- **Product icons:** the extension names four codicons (`open-preview`, `refresh`, `edit` and `warning`), which VS Code draws. Codicons are CC-BY-4.0 for the icons and MIT for the code, https://github.com/microsoft/vscode-codicons. Referenced only.
+- **Fonts:** none ship with d2t. The preview uses VS Code's own font and color settings.
+
+### Node.js
+
+- **Owner:** Node.js contributors ("Copyright Node.js contributors. All rights reserved.").
+- **License:** MIT, with bundled components under their own licenses, https://github.com/nodejs/node/blob/main/LICENSE.
+- **How d2t uses it:** run alongside. The CLI needs Node.js 22.18 or newer. d2t ships no part of it.
+
+### Other D2 projects
+
+- **D2 extension for VS Code (`d2lang.d2lang`):** BSD-3-Clause, "Copyright 2022 Terrastruct, Inc.", https://github.com/d2lang/d2-vscode/blob/master/LICENSE.txt. Referenced: the extension's README names it as an extension that provides the `d2` language. d2t's grammar and language configuration were written separately.
+- **D2 documentation:** BSD-3-Clause, "Copyright 2022 Terrastruct, Inc.", https://github.com/d2lang/d2-docs/blob/master/LICENSE.txt. Referenced: the extension's README and its missing-d2 message link to https://d2lang.com/tour/install.
+
+## Development only
+
+None of these ship. The extension is packaged with `--no-dependencies`, and the root CLI has no dependencies.
+
+### npm packages
+
+`editors/vscode/package.json` pins seven development packages. Their licenses, as published on the npm registry (`https://registry.npmjs.org/<name>/<version>`):
+
+| Package | Version | License |
+| --- | --- | --- |
+| @types/node | 22.20.7 | MIT |
+| @types/vscode | 1.85.0 | MIT |
+| @vscode/test-electron | 3.1.0 | MIT |
+| @vscode/vsce | 4.1.1 | MIT |
+| esbuild | 0.28.2 | MIT |
+| ovsx | 1.4.0 | EPL-2.0 |
+| typescript | 7.0.2 | Apache-2.0 |
+
+`editors/vscode/package-lock.json` records 278 packages in all, every one marked development-only. Their declared licenses are MIT (217), Apache-2.0 (22), ISC (12), SEE LICENSE IN LICENSE.txt (10), Artistic-2.0 (5), BSD-2-Clause (3), BlueOak-1.0.0 (3), BSD-3-Clause (2), MIT OR GPL-3.0-or-later (1, jszip), EPL-2.0 (1, ovsx), MIT AND Zlib (1, pako) and 0BSD (1). Apart from the seven above, these are the licenses the lockfile declares; they were not checked one by one.
+
+The ten SEE LICENSE packages are `@vscode/vsce-sign` and its platform builds, which `@vscode/vsce` installs. Their Microsoft Software License Terms allow use "only with Microsoft Visual Studio, Visual Studio for Mac, Visual Studio Code, Azure DevOps, Team Foundation Server, Code Spaces and successor Microsoft products and services ... to develop and test your applications", and forbid users to "share, publish, rent or lease the software" (`LICENSE.txt` in https://registry.npmjs.org/@vscode/vsce-sign/-/vsce-sign-2.1.1.tgz).
+
+### GitHub Actions
+
+The CI workflow uses `actions/checkout`, `actions/setup-node`, `actions/upload-artifact` and `actions/download-artifact`. Each is MIT, "Copyright (c) 2018 GitHub, Inc. and contributors" (the `LICENSE` file in each repository under https://github.com/actions).
+
+### Test tools
+
+The tests use Google Chrome (headless page tests), `xdotool` (key presses) and `xvfb-run` (a virtual display on Linux) when a machine has them. d2t copies and ships nothing from them. Licenses **TO VERIFY**.
+
+## Names and trademarks
+
+D2 (U.S. Reg. No. 7,335,520) and TALA (U.S. Reg. No. 7,470,940) are registered trademarks of Terrastruct, Inc. (https://tsdr.uspto.gov/statusview/sn97678851 and https://tsdr.uspto.gov/statusview/sn97690549). Other product names in d2t, including the names in icon paths, are trademarks of their owners. d2t uses these names only to say what it works with. d2t is not made, endorsed or supported by Terrastruct, Inc., The Hack Foundation (Hack Club), the D2 project, Microsoft, Amazon or Google.
+
+## esbuild license
+
+```
+MIT License
+
+Copyright (c) 2020 Evan Wallace
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

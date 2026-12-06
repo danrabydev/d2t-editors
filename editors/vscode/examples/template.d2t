@@ -1,0 +1,39 @@
+# [[name]] inserts the body of vars.templates.name
+vars: {
+  d2-config: {
+    layout-engine: elk
+  }
+  templates: {
+    service: {
+      shape: hexagon
+    }
+    store: {
+      shape: cylinder
+      style.multiple: true
+    }
+    query: {
+      style.stroke: "#c4552a"
+    }
+  }
+}
+
+direction: right
+
+app,: "Application" {
+  api,app: "API" {
+    [[service]]
+  }
+  auth,api: "Authentication" {
+    [[service]]
+  }
+  db,app: "Database" {
+    [[store]]
+  }
+}
+
+auth -> db: reads {
+  [[query]]
+}
+api -> db: queries {
+  [[query]]
+}

@@ -1,0 +1,206 @@
+d2t License
+
+Copyright (c) 2026 Dan Raby. All rights reserved.
+
+By installing, copying or using d2t, you accept this license. If you do not
+accept it, do not install, copy or use d2t.
+
+1. Definitions
+
+   "d2t" means the d2t command-line tool and the d2t extension for Visual
+   Studio Code (danrabydev.d2t), with their source code, build and test
+   scripts, documentation, examples, snippets, icon and logo, as Dan Raby
+   publishes them. It does not include Third-Party Material. This license
+   applies to each version of d2t that Dan Raby publishes with it.
+
+   "Third-Party Material" means anything that d2t contains, refers to or
+   works with that Dan Raby neither created nor owns, including the items
+   listed in THIRD_PARTY_NOTICES.md, which is distributed with d2t.
+
+   "D2" means the open-source D2 project: the D2 diagram language and the
+   software and documentation for it that the D2 Licensor publishes under a
+   license approved by the Open Source Initiative, including the d2 program
+   at https://github.com/d2lang/d2.
+
+   "D2 Licensor" means the person or organization that owns the D2 project
+   and publishes D2's official releases, and anyone who later takes over
+   that role by merger, acquisition, assignment, donation or any other
+   transfer of the D2 project. [TO CONFIRM: on December 6, 2026, D2's
+   license file named Terrastruct, Inc. as copyright holder, and
+   https://d2lang.com/sponsor/ said D2 was donated to Hack Club (The Hack
+   Foundation) in August 2026. Name the current D2 Licensor here, or leave
+   it unnamed.]
+
+   "D2's license" means the license under which the D2 Licensor publishes
+   the part of D2 that material from d2t is added to. When this license was
+   written, the d2 program was licensed under the Mozilla Public License 2.0.
+
+   "You" means the person or organization using d2t under this license. For
+   an organization, it includes its employees and contractors acting for it.
+
+2. Third-Party Material
+
+   This license does not apply to Third-Party Material. Dan Raby claims no
+   ownership of it and grants no rights in it; its owners' terms govern it.
+   THIRD_PARTY_NOTICES.md lists the Third-Party Material that Dan Raby knows
+   of, with its source, owner and terms and how d2t uses it. That list is
+   for information only. If it is incomplete or wrong, the owners' terms
+   still apply.
+
+3. Permission to install and use
+
+   Dan Raby grants you a free, worldwide, non-exclusive and non-transferable
+   license, without the right to sublicense, under his copyright and any
+   patent claims he owns or controls that are necessarily infringed by d2t,
+   to install and use d2t, as he publishes it, for any lawful purpose,
+   including commercial use. You may make copies of d2t only as follows:
+
+   (a) copies needed to install and run d2t on devices that you control,
+       including, for an organization, copies it distributes internally to
+       its own employees and contractors;
+
+   (b) copies made by building d2t from its unmodified published source with
+       its published build scripts, for installation under (a); and
+
+   (c) backup and archival copies.
+
+   Every copy must keep the copyright notice and this license.
+
+4. Your diagrams
+
+   Dan Raby claims no rights in the files you write with d2t or in the
+   output that d2t or d2 produces from them. You may also copy into your own
+   diagrams, and adapt, the text that d2t inserts for you (snippets,
+   templates and generated-file comments) and the diagram code in d2t's
+   examples and documentation. This license places no restriction on how
+   you use, modify or distribute those diagrams. Third-Party Material in
+   your files or output, such as icons that d2 downloads, stays under its
+   owners' terms.
+
+5. Restrictions
+
+   Except as this license allows, you may not copy, modify, translate,
+   merge, publish, distribute, sublicense, rent, lease or sell d2t or any
+   part of it, or create derivative works of it. You may not remove or
+   change the copyright notice or this license.
+
+   This license does not limit:
+
+   (a) anything the law lets you do without a license, such as fair use;
+
+   (b) the rights that GitHub's Terms of Service give GitHub users to view
+       and fork d2t's repository on GitHub when it is public. Those rights
+       apply only within GitHub's service, and this license gives no further
+       right to use, modify or distribute a fork; or
+
+   (c) the rights that Dan Raby gives the services that host and deliver
+       d2t for him, such as the Visual Studio Marketplace, Open VSX and
+       GitHub, under his agreements with them.
+
+6. Grant to the D2 Licensor
+
+   Dan Raby grants the D2 Licensor a perpetual, irrevocable, worldwide,
+   royalty-free, non-exclusive license, under his copyright and any patent
+   claims he owns or controls that are necessarily infringed by d2t or by
+   its incorporation into D2, to:
+
+   (a) use, copy, modify, translate and create derivative works of d2t;
+
+   (b) incorporate d2t, in whole or in part and modified or not, into D2;
+       and
+
+   (c) distribute the material it incorporates, as part of D2, under D2's
+       license, and sublicense it on those terms.
+
+   This includes the right to support the .d2t file extension in D2 and to
+   say that a feature comes from d2t, but not to use Dan Raby's name to
+   endorse D2.
+
+   This section covers every version of d2t that Dan Raby has published,
+   including versions published with another license or none, and each
+   later version that he publishes under a license that includes this
+   section.
+
+   The D2 Licensor may exercise this license through its employees,
+   contractors and affiliates acting for it, including D2's maintainers when
+   they act for the D2 project. No one receives rights under this section
+   only by being a maintainer, employee or contributor of D2.
+
+   Everyone who receives D2 receives the material incorporated from d2t
+   under D2's license, not under this license. Dan Raby will not assert any
+   right in d2t against anyone for using that material as D2's license
+   permits.
+
+   This license passes automatically to each new D2 Licensor when the D2
+   project is transferred, and it cannot be transferred apart from the D2
+   project. It is a license, not an assignment: Dan Raby keeps the
+   copyright.
+
+7. Names and trademarks
+
+   This license grants no right to use Dan Raby's name or d2t's name or
+   logo, except to describe d2t accurately and as section 6 allows.
+   D2 and TALA are registered trademarks of Terrastruct, Inc. They and the
+   other product names in d2t and in Third-Party Material belong to their
+   owners, and d2t uses them only to identify what it works with. d2t is
+   not made, endorsed or supported by Terrastruct, Inc., The Hack Foundation
+   (Hack Club) or the D2 project.
+
+8. Ownership
+
+   d2t is licensed, not sold. Dan Raby keeps all rights not expressly
+   granted in this license. No other right is granted by implication,
+   estoppel or otherwise.
+
+9. No warranty
+
+   D2T IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING ANY IMPLIED WARRANTY OF MERCHANTABILITY, FITNESS FOR A
+   PARTICULAR PURPOSE, TITLE OR NONINFRINGEMENT. DAN RABY MAKES NO PROMISE
+   ABOUT THIRD-PARTY MATERIAL, INCLUDING D2 AND ANY ICON OR OTHER CONTENT
+   THAT D2 DOWNLOADS, AND HAS NO DUTY TO SUPPORT OR UPDATE D2T. THIS SECTION
+   APPLIES TO EVERYONE WHO RECEIVES RIGHTS UNDER THIS LICENSE, INCLUDING THE
+   D2 LICENSOR.
+
+10. Limitation of liability
+
+   TO THE FULLEST EXTENT THE LAW ALLOWS, DAN RABY IS NOT LIABLE TO YOU OR
+   ANYONE ELSE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN
+   CONTRACT, TORT (INCLUDING NEGLIGENCE) OR OTHERWISE, ARISING FROM OR
+   RELATED TO D2T, ITS USE OR THIS LICENSE. THIS INCLUDES DIRECT, INDIRECT,
+   INCIDENTAL, SPECIAL, CONSEQUENTIAL AND PUNITIVE DAMAGES AND LOSS OF DATA,
+   PROFITS OR BUSINESS, EVEN IF HE WAS TOLD THEY WERE POSSIBLE.
+
+11. Termination
+
+   If you break this license, your rights under sections 3 and 4 end
+   automatically, and you must stop using d2t and delete your copies of it.
+   Your rights under section 4 continue for files and output you made
+   before then. Termination of your rights does not affect section 6 or
+   anyone who received material from d2t as part of D2. Section 6 cannot be
+   terminated. Sections 1, 2, 5, 7 to 10, 12 and 13 continue after
+   termination.
+
+12. Governing law and courts
+
+   The laws of the State of Ohio and applicable United States federal law
+   govern this license, without regard to conflict-of-laws rules. The
+   United Nations Convention on Contracts for the International Sale of
+   Goods does not apply. Any lawsuit about this license or d2t must be
+   brought in the state courts of [COUNTY TO CONFIRM] County, Ohio, or in
+   the United States District Court for the district that includes that
+   county, and you and Dan Raby consent to the personal jurisdiction of
+   those courts. Dan Raby may also seek an injunction against infringement
+   in any court that has jurisdiction. This section does not take away any
+   protection that the law where you live gives consumers and does not let
+   a contract waive.
+
+13. General
+
+   If a court finds any part of this license unenforceable, that part is to
+   be changed only as much as needed to make it enforceable, and the rest
+   of the license stays in effect. Not enforcing any part of this license
+   is not a waiver. This license is the entire agreement between you and
+   Dan Raby about d2t, unless you and he have signed a separate written
+   agreement about it. This license binds Dan Raby's heirs, successors and
+   assigns, including anyone to whom he transfers the copyright in d2t.

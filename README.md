@@ -1,0 +1,182 @@
+# d2t
+
+A source-to-source preprocessor that gives [D2](https://d2lang.com) diagrams stable identities.
+
+Dan Raby · [danrabydev/d2t-editors](https://github.com/danrabydev/d2t-editors)
+
+This repository is the home for the d2t editor extensions: the VS Code extension now, with Obsidian and JetBrains planned. Source, issues, and packaged releases live here.
+
+D2's object identity is the key path (`app.api.auth`). Rename the key, or move the shape under another container, and every connection breaks. d2t keeps a stable id and a parent id in a key D2 already accepts — a key that contains a comma — then emits ordinary nested D2 for the stock compiler and renderer.
+
+No grammar change. No fork of `d2`. Before a `.d2` file is written, d2t runs `d2 validate` when `d2` is on `PATH` (or `D2_BIN` is set; the VS Code extension also has `d2t.d2Path`) and skips the write if d2 reports an error. `d2` is also required for `--render`.
+
+## Templates
+
+```d2
+vars: {
+  templates: {
+    me: {
+      shape: circle
+      style.fill: red
+    }
+  }
+}
+
+box: {
+  [[me]]
+}
+```
+
+`[[me]]` is replaced with the body of `templates.me` before the stable-id compile, and the `templates` block is not copied into the `.d2`. A template may contain `[[other]]`. `[[link,api,db,"reads"]]` passes positional arguments, used in the body as `[[1]]`, `[[2]]`, `[[3]]`. A quoted argument keeps its quotes unless the hole itself is inside a string, so an edge label is written `"[[3]]"`. Placeholders are not expanded inside comments or block strings. `[[me]]` is legal D2, so `d2 fmt` leaves it alone. `{{me}}` is not: `{` opens a map.
+
+## Imports
+
+D2 imports are copied into the generated file unchanged. `d2` resolves them:
+
+```d2
+...@colors.d2
+box: @box.d2
+...@colors
+```
+
+A `.d2t` file is a separate import, and it is always a full spread. The `.d2t` suffix is required. An extensionless `@x` stays a d2 import.
+
+```d2
+...@templates.d2t
+...@../lib/templates.d2t
+```
+
+`...@templates.d2t` does two things. Templates in that file become available to `[[name]]` here. Every other statement in that file is inserted where the spread is written, the same way `...@file.d2` spreads a diagram. Paths are relative to the file that writes the import. Imports can include imports. A cycle is an error (`Import cycle: app.d2t -> lib.d2t -> app.d2t`). A missing file is an error on that line. So is a file outside the project folder, even through a symbolic link. In VS Code that folder is the workspace folder. For the CLI it is the current directory when the input is inside it, otherwise the input's own folder, and `--import-root <dir>` sets it explicitly. Template names cannot be renamed, and the rename command says so when the template comes from an imported file. `box: @file.d2t` is an error; use the spread form.
+
+A template defined in the importing file hides an imported template of the same name. That is a warning, and the local template is the one that expands. When two imports define the same name, the earlier import wins, and the later one warns. A `.d2t` file that contains only templates, comments, and spreads of such files does not write a `.d2` and is not an error. `d2t watch` and the VS Code extension compile it only so they can notice edits, and they recompile every diagram that imports it, including through another template file.
+
+## Convention
+
+```d2
+id,parent: Label
+id,: Label
+child -> other
+```
+
+| Piece | Meaning |
+| --- | --- |
+| First component | Stable id. Connections use this, not the path or the label. |
+| Second component | Parent id. Empty means a root. |
+| Nested key, no comma | Parent is the stable shape it is written inside. An explicit `id,:` is still a root. |
+| Anything after a second comma | Ignored, with a warning. |
+| Label | Display text. Change it freely; the id stays. |
+
+```d2
+app,: Application
+api,app: API
+auth,api: Authentication
+users,api: Users
+db,app: Database
+
+auth -> users
+users -> db
+```
+
+becomes:
+
+```d2
+app: Application {
+  api: API
+  api.auth: Authentication
+  api.users: Users
+  db: Database
+}
+app.api.auth -> app.api.users
+app.api.users -> app.db
+```
+
+Move `db` under `api` by editing one parent (`db,api`). The connections do not change. Children may be declared before their parents. Each declaration is written where it appeared, with the path filled in. They are not folded into a single nested block, because declaration order changes globs and layout.
+
+Quote a whole key when the id needs spaces or punctuation: `"my api,my app": API`. A comma inside one D2 key is the convention; `"my app",api` is not valid D2 (the quote ends the key).
+
+Files that never use a comma key are copied through unchanged.
+
+## Diagnostics
+
+| Condition | Result |
+| --- | --- |
+| Same id declared again | Merged. A later label replaces the earlier one. A different explicit parent is an error. |
+| Missing parent | Error. |
+| Parent cycle | Error. |
+| Connection to an unknown id, when another endpoint did resolve | Error. |
+| Extra comma components | Warning. |
+| `vars`, `classes`, `layers`, `scenarios`, `steps` | Copied through and not scanned. |
+
+`near: <stable id>` inside an object is rewritten to a path. Note that dagre and elk will not *render* a `near` that points at another object; the text is still emitted.
+
+The CLI does not write the `.d2` when there are errors, so a bad save cannot clobber the last good diagram. `--force` writes the best-effort output anyway.
+
+## CLI
+
+Requires Node.js 22.18 or newer (type stripping). No install step.
+
+```bash
+node d2t/bin/d2t.mjs compile diagram.d2t
+node d2t/bin/d2t.mjs compile ./diagrams --map
+node d2t/bin/d2t.mjs watch ./diagrams
+node d2t/bin/d2t.mjs watch ./diagrams --render --layout elk
+```
+
+| Command | Effect |
+| --- | --- |
+| `compile` | Write each `.d2t` to a sibling `.d2` (or `--out`, or `-o`). |
+| `watch` | Poll for `.d2t` changes and recompile. Default interval 250ms. |
+| `--render` | Run `d2` on the generated file to produce an SVG. |
+| `--map` | Write `<name>.d2t.map.json` (ids, paths, source lines). |
+| `--stdout` | Print one file's D2 to stdout. |
+| `--no-banner` | Omit the generated-file comment. |
+
+`d2` must be on `PATH` for `--render`, or set `D2_BIN` to an absolute path of an executable named `d2`. `--layout` accepts only `dagre` or `elk`. See [SECURITY.md](SECURITY.md).
+
+A piped compile reads stdin and writes stdout:
+
+```bash
+node d2t/bin/d2t.mjs compile < diagram.d2t > diagram.d2
+```
+
+## Watcher and editors
+
+Unzip the preprocessor and run it with Node 22.18 or newer. No install step.
+
+```bash
+node bin/d2t.mjs watch .
+```
+
+The VS Code extension in `editors/vscode` has a live preview: **d2t: Open Preview to the Side** (or the button in the editor title) compiles the open `.d2t` in memory, renders it with `d2`, and refreshes as you type or when an imported `.d2t` or `.d2` changes. Nothing is written. It has zoom (toolbar, Ctrl/Cmd with the wheel or `+` `-` `0`, Fit, 100%), pan (drag, scrollbars, arrow keys), a Refresh button and command (**d2t: Refresh Preview**), and **Save SVG**. Zoom and pan stay put across refreshes. It honors `vars: { d2-config: { ... } }` (theme, dark theme, layout engine, pad, sketch, center) from the file or its imports, and picks the light or dark theme to match VS Code. It needs `d2` and a trusted workspace. By default the extension writes no `.d2`; set `d2t.compileOn` to `save` or `change` to write the sibling `.d2` automatically, or run **d2t: Compile File**. `d2` is optional for compile: without it, compile still works and validate and format are skipped (a one-time message links to the install page; **d2t: Check d2 Installation** shows what was found). In Restricted Mode it compiles but never runs `d2`. Settings: `d2t.compileOn` (`off`, `save`, `change`; default `off`), `d2t.watch`, `d2t.banner`, `d2t.validate`, `d2t.format.enable`, `d2t.d2Path`, `d2t.snippetsForD2Files`, `d2t.enableForD2Files`; see [editors/vscode/README.md](editors/vscode/README.md). It highlights `.d2t`, and rename (F2) follows parsed tokens. It does not claim the `d2` language: install a D2 extension such as `d2lang.d2lang` for `.d2` files, and set `d2t.enableForD2Files` to also get d2t's rename, completion and format there. In `.d2t`, parent ids are part of the symbol: renaming `api` updates `api,app`, `auth,api`, `api -> users`, and `near: api`, and it does not touch `api2` or the word `api` inside a label.
+
+Install **d2t** from the Extensions view as a pre-release (**Install Pre-Release Version**) when it is on the [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=danrabydev.d2t). You can also download the VSIX from [Releases](https://github.com/danrabydev/d2t-editors/releases) and use **Extensions: Install from VSIX…**. Until 1.0.0, 0.x versions with an odd minor (including 0.3.0) are Marketplace pre-releases. File bugs and feature requests in [Issues](https://github.com/danrabydev/d2t-editors/issues). Use the bug or feature template, and add the `vscode`, `obsidian`, or `jetbrains` label for the editor it concerns.
+
+The extension homepage, shipped inside the VSIX, has the convention and the examples. The header mark is `icon` in the extension manifest. Build and packaging are in [CONTRIBUTING.md](CONTRIBUTING.md). From the repo root:
+
+```bash
+node editors/vscode/pack.mjs
+```
+
+## Snippets
+
+The VS Code extension ships snippets for colors (`colorvar-blue`, `palettevar-blue`, `color-darkblue`, `all-color-vars`), every icon at icons.d2lang.com (`icon-...`, `iconclass-...`, `all-icon-classes`, `all-icon-classes-aws`), classes (`classes`, `class`, `nodeclass`) and templates (`templates`, `template`, `[[`, `param`, `edgeparam`, `import`, `linkclass`, `pattern-service`, `pattern-link`). The template snippets are `.d2t` only; the rest are also offered in `.d2` (setting `d2t.snippetsForD2Files`, default on). The color scheme and the full list are in [editors/vscode/README.md](editors/vscode/README.md#snippets). `node --experimental-strip-types editors/vscode/scripts/gen-snippets.ts` regenerates the color and icon snippets from `editors/vscode/scripts/icons-index.json`; `--fetch` refreshes that index from the network.
+
+## Examples
+
+`examples/` has the nested paper sample, a flat declaration list, a relocation, styles, templates, nested templates, `[[name, arg, ...]]` arguments, a template used as a class, and `examples/import.d2t` spreading `examples/templates.d2t`. From this directory:
+
+```bash
+node bin/d2t.mjs compile examples --no-banner
+```
+
+## License
+
+d2t is proprietary software, copyright Dan Raby, all rights reserved (see [LICENSE](LICENSE)). You may install and use the published extension and CLI free of charge, as is and with no warranty, and the license claims nothing in the diagrams you make with them. You may not copy, modify, redistribute or make derivative works of d2t itself. The one exception is the owner of the open-source D2 project (the "D2 Licensor" in the license; the organization, not its individual maintainers): the license lets it incorporate d2t's code and documentation into D2 and distribute them under D2's license (MPL-2.0 for the d2 program). Nobody else gets that right. Third-party material that d2t uses or refers to, such as D2 itself and the D2 icons, is not covered by d2t's license; [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists it with its owners and licenses. D2 is a trademark of Terrastruct, Inc., and d2t is not made or endorsed by the D2 project.
+
+## Tests
+
+```bash
+npm test
+```
+
+The compiler tests shell out to `d2 validate` and `d2 --layout elk` when `D2_BIN`, `.tools/d2` or a `d2` on `PATH` is present. Extension tests are described in [CONTRIBUTING.md](CONTRIBUTING.md).

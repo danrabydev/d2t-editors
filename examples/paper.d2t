@@ -1,0 +1,10 @@
+# Nested on the page, hierarchical by parent id.
+app,: "Application" {
+  api,app: "API"
+  auth,api: "Authentication"
+  users,api: "Users"
+  db,app: "Database"
+}
+
+auth -> users
+users -> db

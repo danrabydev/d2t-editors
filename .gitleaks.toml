@@ -1,0 +1,5 @@
+title = "d2t"
+
+[allowlist]
+description = "VS Code keybinding. The manifest field is named key; ctrl+numpad0 is not a credential."
+regexes = ['''ctrl\+numpad0''']

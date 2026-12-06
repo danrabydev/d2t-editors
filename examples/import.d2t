@@ -1,0 +1,16 @@
+# ...@colors.d2, box: @box.d2, and ...@colors pass through to d2.
+# A .d2t import is a full spread. Templates merge, and other content is inserted.
+...@templates.d2t
+
+direction: right
+
+app,: Application {
+  api,app: API {
+    [[service]]
+  }
+  db,app: Database {
+    shape: cylinder
+  }
+}
+
+[[link,api,db,reads]]

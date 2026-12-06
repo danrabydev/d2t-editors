@@ -1,0 +1,34 @@
+# A template can be the body of a class, or of a nested map such as style.
+vars: {
+  templates: {
+    service: {
+      shape: hexagon
+      style.multiple: true
+      style.fill: "#c4552a"
+    }
+    paint: {
+      stroke: "#c4552a"
+      stroke-width: 2
+    }
+  }
+}
+
+classes: {
+  service: [[service]]
+}
+
+direction: right
+
+app,: Application {
+  api,app: API {
+    class: service
+    style: {
+      [[paint]]
+    }
+  }
+  db,app: Database {
+    shape: cylinder
+  }
+}
+
+api -> db
