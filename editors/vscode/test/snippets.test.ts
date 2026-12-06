@@ -19,6 +19,60 @@ const load = (path: string): Table => JSON.parse(readFileSync(join(dir, path), "
 const lf = (text: string) => text.replace(/\r\n/g, "\n");
 const bodyText = (s: Snippet) => (Array.isArray(s.body) ? s.body.join("\n") : s.body);
 
+/** Block keys that repeat their parent key, or that parent's last segment (`red` inside `red`, the `red.red` case). */
+function sharedParentChild(source: string): string[] {
+  const bad: string[] = [];
+  const stack: string[] = [];
+  let i = 0;
+  let lineStart = 0;
+  while (i < source.length) {
+    const ch = source[i];
+    if (ch === '"') {
+      i++;
+      while (i < source.length && source[i] !== '"') {
+        if (source[i] === "\\") i++;
+        i++;
+      }
+      i++;
+      continue;
+    }
+    if (ch === "#") {
+      while (i < source.length && source[i] !== "\n") i++;
+      continue;
+    }
+    if (ch === "$" && source[i + 1] === "{") {
+      i += 2;
+      let depth = 1;
+      while (i < source.length && depth > 0) {
+        if (source[i] === "{") depth++;
+        else if (source[i] === "}") depth--;
+        i++;
+      }
+      continue;
+    }
+    if (ch === "{") {
+      const key = source.slice(lineStart, i).trim().split(":")[0].trim();
+      const parent = stack.at(-1);
+      if (parent) {
+        const parentName = parent.slice(parent.lastIndexOf(".") + 1);
+        if (key === parent || key === parentName) bad.push(`${parent} > ${key}`);
+      }
+      stack.push(key);
+      i++;
+      continue;
+    }
+    if (ch === "}") {
+      stack.pop();
+      i++;
+      continue;
+    }
+    if (ch === "\n") lineStart = i + 1;
+    i++;
+  }
+  assert.equal(stack.length, 0, "unbalanced blocks");
+  return bad;
+}
+
 /** Expands VS Code snippet syntax with each placeholder's default text, and throws on syntax VS Code would read differently. */
 function expand(text: string, fill = ""): string {
   const out: string[] = [];
@@ -138,7 +192,7 @@ test("snippet names and prefixes are unique", () => {
 
 test("the documented snippet names exist", () => {
   const names = [
-    "all-color-vars", "pattern-service", "pattern-link", "all-icon-classes",
+    "all-color-vars", "color-legend", "pattern-service", "pattern-link", "all-icon-classes", "icon-legend",
     "templates", "template", "[[", "param", "edgeparam", "import", "linkclass", "nodeclass", "class",
   ];
   for (const name of names) assert.ok(all.has(name), name);
@@ -178,6 +232,36 @@ test("every icon in the index has icon- and iconclass- snippets, and the sets co
     total += lines.length;
   }
   assert.equal(total, entries.length);
+});
+
+test("color-legend and icon-legend do not give a child its parent's name", () => {
+  const colors = expand(bodyText(all.get("color-legend")!));
+  const icons = expand(bodyText(all.get("icon-legend")!));
+  assert.deepEqual(sharedParentChild(colors), []);
+  assert.deepEqual(sharedParentChild(icons), []);
+  assert.match(bodyText(all.get("color-legend")!), /\\\$\{colors\.red\}/);
+  assert.equal(colors.split("${colors.red}").length - 1, 2);
+  assert.equal(colors.split("\n").filter((line) => /^\s*base:/.test(line)).length, Object.keys(COLORS).length);
+  for (const color of Object.keys(COLORS)) {
+    assert.match(colors, new RegExp(`^  ${color}: "${color}" \\{`, "m"));
+    assert.match(colors, new RegExp(`^    base: "${color}" \\{`, "m"));
+    assert.match(colors, new RegExp(`^    style\\.fill: \\$\\{colors\\.${color}\\}$`, "m"));
+    for (const mod of ["dark", "light", "pale"]) {
+      assert.match(colors, new RegExp(`^    ${mod}${color}: "${mod}${color}" \\{`, "m"));
+      assert.notEqual(`${mod}${color}`, color);
+    }
+  }
+  const entries = iconEntries(readIndex());
+  const catalogs = [...new Set(entries.map((e) => e.catalog))].sort();
+  assert.match(icons, /^legend\.icons: "icons" \{\n  grid-columns: 1\n/);
+  for (const catalog of catalogs) assert.match(icons, new RegExp(`^  ${catalog}: "${catalog}" \\{\\n    grid-columns: 8\\n`, "m"));
+  for (const e of entries) {
+    const stem = e.path.split("/").pop()!.replace(/\.svg$/i, "");
+    assert.ok(icons.includes(`${e.key}: "${stem}" {`), e.key);
+    assert.ok(icons.includes(`icon: ${e.url}`), e.url);
+    assert.ok(icons.includes(`tooltip: "${e.path}"`), e.path);
+    assert.notEqual(e.key, e.catalog);
+  }
 });
 
 test("color shades follow one scheme", () => {
@@ -254,6 +338,40 @@ test("color snippets parse, render, and paint with the inserted color", { skip: 
   const names = lines.map((l) => l.split(":")[0]);
   const uses = names.map((n) => `${n}: {style.fill: \${${n}}}`).join("\n");
   d2Check(`vars: {\n${lines.map((l) => `  ${l}`).join("\n")}\n}\n${uses}\n`, "all-color-vars");
+});
+
+test("color and icon legends compile, and the preview renders", { skip: skipD2 }, () => {
+  const colors = expand(bodyText(all.get("color-legend")!));
+  const colorCompiled = compile(colors);
+  assert.equal(colorCompiled.ok, true, JSON.stringify(colorCompiled.diagnostics));
+  assert.equal(colorCompiled.passthrough, true, "repeated base keys must stay nested D2");
+  assert.deepEqual(colorCompiled.diagnostics, []);
+  assert.equal(colorCompiled.d2, colors);
+  const colorSvg = d2Check(colorCompiled.d2, "color-legend").toUpperCase();
+  for (const c of colorVariants()) {
+    const painted = colorSvg.split(c.hex.toUpperCase()).length - 1;
+    assert.ok(painted >= (c.name === c.color ? 2 : 1), `${c.name} painted ${painted} time(s)`);
+  }
+
+  const icons = expand(bodyText(all.get("icon-legend")!));
+  const iconCompiled = compile(icons);
+  assert.equal(iconCompiled.ok, true, JSON.stringify(iconCompiled.diagnostics));
+  assert.equal(iconCompiled.passthrough, true);
+  assert.deepEqual(iconCompiled.diagnostics, []);
+  assert.equal(iconCompiled.d2, icons);
+  const iconSvg = d2Check(iconCompiled.d2, "icon-legend");
+  const entries = iconEntries(readIndex());
+  for (const catalog of new Set(entries.map((e) => e.catalog))) {
+    const sample = entries.find((e) => e.catalog === catalog)!;
+    assert.ok(iconSvg.includes(sample.url), catalog);
+  }
+
+  const pageCompiled = compile(`${colors}\n${icons}\n`);
+  assert.equal(pageCompiled.ok, true, JSON.stringify(pageCompiled.diagnostics));
+  assert.equal(pageCompiled.passthrough, true);
+  const pageSvg = d2Check(pageCompiled.d2, "legend-page");
+  assert.ok(pageSvg.toUpperCase().includes("#FF0000"));
+  assert.ok(pageSvg.includes("icons.terrastruct.com"));
 });
 
 test("icon snippets parse for every icon, and a sample per catalog renders", { skip: skipD2 }, () => {

@@ -108,9 +108,11 @@ Type the prefix, then Tab. Snippets work in `.d2t`. The color, icon and class sn
 | `palettevar-blue` | The four vars for one color: `blue`, `darkblue`, `lightblue`, `paleblue`. | `.d2t`, `.d2` |
 | `color-blue`, `color-darkblue`, ... | Only the hex, `#0000ff`. Type it inside quotes: a bare `#` starts a D2 comment. | `.d2t`, `.d2` |
 | `all-color-vars` | Every color in all four shades as vars (56 lines). | `.d2t`, `.d2` |
+| `color-legend` | A preview page. `vars.colors` holds every shade, and one container per base color holds its four swatches. The plain shade is a child named `base`, so the container and the swatch do not share a key. | `.d2t`, `.d2` |
 | `icon-aws-compute-aws-lambda` | The icon URL, `https://icons.terrastruct.com/aws%2FCompute%2FAWS-Lambda.svg`. The prefix is the icon path in kebab case. | `.d2t`, `.d2` |
 | `iconclass-aws-compute-aws-lambda` | A class entry, `awsComputeAwsLambda: { icon: <url> }`, for inside `classes: { }`. | `.d2t`, `.d2` |
 | `all-icon-classes` and `all-icon-classes-{aws,azure,dev,gcp,essentials,arrows,social,emotions,tech,infra}` | One class entry per icon: all 1523, or one catalog. | `.d2t`, `.d2` |
+| `icon-legend` | A preview page. One grid per icon catalog, each icon labeled with its file name. | `.d2t`, `.d2` |
 | `classes`, `class`, `nodeclass` | A `classes` block, `class: name`, and a node class with shape, fill and stroke tab stops. | `.d2t`, `.d2` |
 | `templates`, `template` | A `vars.templates` block, and one template entry. | `.d2t` |
 | `[[`, `param`, `edgeparam` | `[[name]]`, a positional hole `[[1]]`, and a quoted edge-label hole `"[[3]]"`. | `.d2t` |
@@ -120,7 +122,7 @@ Type the prefix, then Tab. Snippets work in `.d2t`. The color, icon and class sn
 
 Colors. The base colors are the CSS color keywords: red `#ff0000`, orange `#ffa500`, yellow `#ffff00`, lime `#00ff00`, green `#008000`, teal `#008080`, cyan `#00ffff`, blue `#0000ff`, indigo `#4b0082`, purple `#800080`, magenta `#ff00ff`, pink `#ffc0cb`, brown `#a52a2a`, gray `#808080`. Each channel of the shades is computed from the base the same way for every color and rounded: `dark` is 40% toward black (`c * 0.6`), `light` is 40% toward white (`c + (255 - c) * 0.4`), `pale` is 80% toward white (`c + (255 - c) * 0.8`). Blue gives `#0000ff`, `#000099`, `#6666ff`, `#ccccff`. The var lines quote the hex, because an unquoted `#` starts a comment.
 
-Icons. The icon snippets cover every icon on [icons.d2lang.com](https://icons.d2lang.com). They are generated from a committed copy of the site's index, so builds and tests need no network. To refresh them, run `node --experimental-strip-types editors/vscode/scripts/gen-snippets.ts --fetch`, review the diff, and commit. `d2` fetches the icons itself when it renders; use `--bundle=false` to render offline without them.
+Icons. The icon snippets cover every icon on [icons.d2lang.com](https://icons.d2lang.com). They are generated from a committed copy of the site's index, so builds and tests need no network. To refresh them, run `node --experimental-strip-types editors/vscode/scripts/gen-snippets.ts --fetch`, review the diff, and commit. `d2` fetches the icons itself when it renders; use `--bundle=false` to render offline without them. Put `color-legend` and `icon-legend` in one file to preview every color and every icon together.
 
 ## Examples
 

@@ -159,7 +159,7 @@ node editors/vscode/pack.mjs
 
 ## Snippets
 
-The VS Code extension ships snippets for colors (`colorvar-blue`, `palettevar-blue`, `color-darkblue`, `all-color-vars`), every icon at icons.d2lang.com (`icon-...`, `iconclass-...`, `all-icon-classes`, `all-icon-classes-aws`), classes (`classes`, `class`, `nodeclass`) and templates (`templates`, `template`, `[[`, `param`, `edgeparam`, `import`, `linkclass`, `pattern-service`, `pattern-link`). The template snippets are `.d2t` only; the rest are also offered in `.d2` (setting `d2t.snippetsForD2Files`, default on). The color scheme and the full list are in [editors/vscode/README.md](editors/vscode/README.md#snippets). `node --experimental-strip-types editors/vscode/scripts/gen-snippets.ts` regenerates the color and icon snippets from `editors/vscode/scripts/icons-index.json`; `--fetch` refreshes that index from the network.
+The VS Code extension ships snippets for colors (`colorvar-blue`, `palettevar-blue`, `color-darkblue`, `all-color-vars`, `color-legend`), every icon at icons.d2lang.com (`icon-...`, `iconclass-...`, `all-icon-classes`, `all-icon-classes-aws`, `icon-legend`), classes (`classes`, `class`, `nodeclass`) and templates (`templates`, `template`, `[[`, `param`, `edgeparam`, `import`, `linkclass`, `pattern-service`, `pattern-link`). The template snippets are `.d2t` only; the rest are also offered in `.d2` (setting `d2t.snippetsForD2Files`, default on). The color scheme and the full list are in [editors/vscode/README.md](editors/vscode/README.md#snippets). `node --experimental-strip-types editors/vscode/scripts/gen-snippets.ts` regenerates the color and icon snippets from `editors/vscode/scripts/icons-index.json`; `--fetch` refreshes that index from the network.
 
 ## Examples
 

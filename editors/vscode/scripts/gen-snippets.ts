@@ -31,6 +31,9 @@ export interface IconEntry {
   url: string;
 }
 
+/** Columns in one icon-group grid on the preview legend. */
+const ICON_LEGEND_COLUMNS = 8;
+
 export const COLORS: Record<string, string> = {
   red: "#ff0000",
   orange: "#ffa500",
@@ -70,6 +73,44 @@ export function colorVariants(): { color: string; name: string; hex: string }[] 
   return out;
 }
 
+/** VS Code reads `$` as a snippet placeholder. The backslash is removed on insert, leaving D2's `${...}`. */
+function snippetSubstitution(path: string): string {
+  return "\\${" + path + "}";
+}
+
+function d2Quoted(value: string): string {
+  return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+}
+
+/**
+ * Preview page: `vars.colors`, then one container per base color.
+ * The plain shade is a child named `base`, so the container and the swatch do not share a key.
+ * `legend.colors` is multi-segment so each family's `base` stays nested and passes through,
+ * instead of every `base` becoming the same stable id.
+ */
+function colorLegend(): string[] {
+  const lines = ["vars: {", "  colors: {"];
+  for (const v of colorVariants()) lines.push(`    ${v.name}: "${v.hex}"`);
+  lines.push("  }", "}", "", `legend.colors: "colors" {`, "  grid-columns: 1");
+  for (const color of Object.keys(COLORS)) {
+    lines.push(`  ${color}: "${color}" {`);
+    lines.push(`    grid-columns: ${1 + MODIFIERS.length}`);
+    lines.push(`    style.fill: ${snippetSubstitution(`colors.${color}`)}`);
+    lines.push(`    base: "${color}" {`);
+    lines.push(`      style.fill: ${snippetSubstitution(`colors.${color}`)}`);
+    lines.push("    }");
+    for (const modifier of MODIFIERS) {
+      const name = `${modifier}${color}`;
+      lines.push(`    ${name}: "${name}" {`);
+      lines.push(`      style.fill: ${snippetSubstitution(`colors.${name}`)}`);
+      lines.push("    }");
+    }
+    lines.push("  }");
+  }
+  lines.push("}");
+  return lines;
+}
+
 export function colorSnippets(): SnippetTable {
   const variants = colorVariants();
   const snippets: SnippetTable = {};
@@ -85,6 +126,7 @@ export function colorSnippets(): SnippetTable {
     add(`palettevar-${color}`, own.map((v) => `${v.name}: "${v.hex}"`), `vars for ${own.map((v) => v.name).join(", ")}`);
   }
   add("all-color-vars", variants.map((v) => `${v.name}: "${v.hex}"`), `vars for all ${variants.length} colors (${Object.keys(COLORS).length} colors, 4 shades each)`);
+  add("color-legend", colorLegend(), `preview legend of ${variants.length} colors: one container per base color, plain shade keyed base`);
   return snippets;
 }
 
@@ -123,6 +165,33 @@ export function iconSnippets(paths: string[]): SnippetTable {
   return snippets;
 }
 
+function iconStem(path: string): string {
+  const file = path.split("/").pop() ?? path;
+  return file.replace(/\.svg$/i, "");
+}
+
+/** One catalog grid. The child key is the icon's class key, which is not the catalog name. */
+function iconGrid(catalog: string, list: IconEntry[], indent: string): string[] {
+  const lines = [`${indent}${catalog}: ${d2Quoted(catalog)} {`, `${indent}  grid-columns: ${ICON_LEGEND_COLUMNS}`];
+  for (const e of list) {
+    lines.push(`${indent}  ${e.key}: ${d2Quoted(iconStem(e.path))} {`);
+    lines.push(`${indent}    icon: ${e.url}`);
+    lines.push(`${indent}    tooltip: ${d2Quoted(e.path)}`);
+    lines.push(`${indent}  }`);
+  }
+  lines.push(`${indent}}`);
+  return lines;
+}
+
+function iconLegend(entries: IconEntry[]): string[] {
+  const lines = [`legend.icons: "icons" {`, "  grid-columns: 1"];
+  for (const catalog of [...new Set(entries.map((e) => e.catalog))].sort()) {
+    lines.push(...iconGrid(catalog, entries.filter((e) => e.catalog === catalog), "  "));
+  }
+  lines.push("}");
+  return lines;
+}
+
 export function iconSetSnippets(paths: string[]): SnippetTable {
   const entries = iconEntries(paths);
   const lines = (list: IconEntry[]) => list.map((e) => `${e.key}: { icon: ${e.url} }`);
@@ -133,6 +202,11 @@ export function iconSetSnippets(paths: string[]): SnippetTable {
     const list = entries.filter((e) => e.catalog === catalog);
     snippets[`all-icon-classes-${catalog}`] = { prefix: `all-icon-classes-${catalog}`, body: lines(list), description: `classes for the ${list.length} ${catalog} icons` };
   }
+  snippets["icon-legend"] = {
+    prefix: "icon-legend",
+    body: iconLegend(entries),
+    description: `preview legend of all ${entries.length} icons, one grid per catalog`,
+  };
   return snippets;
 }
 
