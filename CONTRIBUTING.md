@@ -26,7 +26,7 @@ xvfb-run -a npm run test:host   # drop xvfb-run off Linux
 
 `test:host` downloads VS Code (cached in `editors/vscode/.vscode-test`, gitignored) and runs the extension host tests in three scenarios: `trusted`, `untrusted` (Restricted Mode, `d2` must never be spawned) and `nod2` (no `d2` anywhere). Environment: `VSCODE_VERSION` (default `1.85.0`, or `stable`), `SCENARIOS` (comma list), `D2_BIN` (a real `d2` for the trusted scenario), `D2T_ONLY` (substring of a test name). Create directories a test needs in `test/host/run.ts`, not inside a test: VS Code's file watcher can miss files written into a directory created a moment earlier. The host user settings pin `d2t.compileOn` to `change` (the shipped default is `off`), and the preview cases override it per workspace. The preview tests read panel state through the extension command `d2t._previewState`, because the webview DOM is not reachable from the extension host. The preview page itself (zoom, pan, keys) is tested in headless Chrome over the DevTools protocol by `editors/vscode/test/page.browser.test.ts`; it runs when `D2T_CHROME` names a Chrome binary (CI sets it on Linux) and is skipped otherwise. `test/host/cases/preview-keys.ts` sends real key presses with `xdotool` and runs only where it is installed. The zoom, pan and key logic lives as plain JS text in `src/preview-view.ts`, so the unit tests evaluate the code that ships.
 
-CI is `.github/workflows/release.yml`. On every pull request, and on pushes to `main` and `release/**`, the unit tests and the extension host tests run on Linux, Windows and macOS. The host matrix also covers VS Code 1.85.0 and stable. Publish jobs run only on a push to `release/*`. See [RELEASING.md](RELEASING.md).
+CI is `.github/workflows/release.yml`. On every pull request, and on pushes to `main` and `release/**`, the unit tests and the extension host tests run on Linux, Windows and macOS. The host matrix also covers VS Code 1.85.0 and stable. Publish jobs run on a push to `release/*`, and when **manual release** (`.github/workflows/manual-release.yml`) calls this workflow with that ref. See [RELEASING.md](RELEASING.md).
 
 `[[name]]` inserts `vars.templates.name`. `[[name, arg, ...]]` passes positional arguments, read in the body as `[[1]]`, `[[2]]`. An edge label hole is `"[[3]]"`, because a bare `[[3]]` after `:` is an array. Do not expand placeholders inside comments or block strings.
 
@@ -42,7 +42,7 @@ Generated `examples/*.d2` and `editors/vscode/examples/*.d2` are gitignored.
 
 ## Package
 
-Bump `version` in `package.json` and `editors/vscode/package.json` to the same number. From the repo root:
+Bump `version` in `package.json` and `editors/vscode/package.json` to the same number. The changelog source is `editors/vscode/changelog.yml` (newest release first). `editors/vscode/CHANGELOG.md` is generated from it: `node --experimental-strip-types editors/vscode/scripts/changelog.ts`. **manual release** does both for a publish. From the repo root:
 
 ```bash
 node editors/vscode/pack.mjs

@@ -1,0 +1,105 @@
+name: manual release
+
+# Cuts release/<version> from main, runs release.yml on that ref, and opens a
+# pull request back into main only after publish succeeds. A push made with
+# the workflow token does not start other workflows, so this run calls
+# release.yml instead of waiting for that push.
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Version part to increment when version is empty
+        required: true
+        type: choice
+        default: patch
+        options:
+          - patch
+          - minor
+          - major
+      version:
+        description: Exact version x.y.z. When set, this overrides bump.
+        required: false
+        type: string
+        default: ""
+
+permissions: {}
+
+concurrency:
+  group: manual-release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: cut release branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: read
+    outputs:
+      version: ${{ steps.cut.outputs.version }}
+      ref: ${{ steps.cut.outputs.ref }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - name: Cut the release branch
+        id: cut
+        env:
+          BUMP: ${{ inputs.bump }}
+          EXACT: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: node --experimental-strip-types .github/scripts/cut-release.ts
+
+  publish:
+    name: test and publish
+    needs: prepare
+    permissions:
+      contents: write
+      actions: write
+      id-token: write
+    uses: ./.github/workflows/release.yml
+    with:
+      ref: ${{ needs.prepare.outputs.ref }}
+    secrets: inherit
+
+  # package needs the test jobs, so a successful package means those passed.
+  # Open VSX stays optional: skipped counts, same as the github-release job.
+  backmerge:
+    name: open pull request
+    needs: [prepare, publish]
+    if: |
+      needs.publish.result == 'success' &&
+      needs.publish.outputs.package == 'success' &&
+      needs.publish.outputs.marketplace == 'success' &&
+      (needs.publish.outputs.openvsx == 'success' || needs.publish.outputs.openvsx == 'skipped') &&
+      needs.publish.outputs.github_release == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Open the pull request into main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          head="release/${VERSION}"
+          existing="$(gh pr list --repo "$GITHUB_REPOSITORY" --base main --head "${GITHUB_REPOSITORY_OWNER}:${head}" --json number --jq '.[0].number')"
+          if [ -n "$existing" ] && [ "$existing" != "null" ]; then
+            echo "pull request #${existing} is already open"
+            exit 0
+          fi
+          body="$(mktemp)"
+          cat > "$body" <<EOF
+          Published ${VERSION}. This merges \`${head}\` back into main.
+
+          The release branch carries the version bump and the generated changelog. main changes when this pull request is merged.
+          EOF
+          gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$head" --title "Release ${VERSION}" --body-file "$body"
