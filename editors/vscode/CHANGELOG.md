@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.1
+
+Pre-release (odd minor). No changes to how the extension behaves.
+
+- The source is now public in [danrabydev/d2t-editors](https://github.com/danrabydev/d2t-editors), which is also where issues and releases live.
+- Added a security policy that points to private vulnerability reporting, and `SHA256SUMS` on each GitHub release.
+- Releases now publish straight from d2t-editors.
+
 ## 0.3.0
 
 First Marketplace publish: a preview listing and a pre-release build (odd minor). Install the pre-release from the Visual Studio Marketplace, or download the VSIX from the [d2t-editors releases](https://github.com/danrabydev/d2t-editors/releases) and use **Extensions: Install from VSIX…**. File issues at [d2t-editors](https://github.com/danrabydev/d2t-editors/issues).
