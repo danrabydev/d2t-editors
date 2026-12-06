@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.2
+
+Pre-release (odd minor). Snippets that build a preview legend for the built-in colors and icons.
+
+- `color-legend` builds a preview page. `vars.colors` holds every shade, and one container per base color holds its four swatches. The plain shade is a child named `base`, so the container and the swatch do not share a key.
+- `icon-legend` builds a preview page. One grid per icon catalog, each icon labeled with its file name.
+- Both snippets are offered in `.d2t` and `.d2`. Put them in one file to preview every color and every icon together.
+
 ## 0.3.1
 
 Pre-release (odd minor). No changes to how the extension behaves.
