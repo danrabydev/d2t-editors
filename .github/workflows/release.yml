@@ -179,15 +179,15 @@ jobs:
           if-no-files-found: error
 
   # Marketplace Trusted Publishing: repository danrabydev/d2t-editors,
-  # workflow release.yml, environment release. The release environment is
-  # where the owner sets a required reviewer and a release/* branch policy.
+  # workflow release.yml, environment marketplace. The marketplace environment
+  # has a required reviewer and a release/* branch policy, like release.
   publish-marketplace:
     name: publish to the Visual Studio Marketplace
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')
     needs: [package]
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    environment: release
+    environment: marketplace
     permissions:
       contents: read
       actions: read
