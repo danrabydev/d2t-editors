@@ -76,7 +76,16 @@ const wheel = async (deltaY: number, modifiers = 0) => {
 
 async function load() {
   await send("Page.navigate", { url: pathToFileURL(join(dir, "page.html")).href });
-  await sleep(500);
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    await sleep(100);
+    try {
+      if ((await posts()).some((message) => message.type === "ready")) return;
+    } catch {
+      // The new document is not evaluable until navigation finishes.
+    }
+  }
+  throw new Error("preview page did not say ready");
 }
 
 before(async () => {
@@ -85,7 +94,7 @@ before(async () => {
   writeFileSync(join(dir, "page.html"), previewHtml("testnonce"));
   chrome = spawn(
     chromePath,
-    ["--headless=new", "--no-sandbox", "--disable-gpu", "--remote-debugging-port=0", `--user-data-dir=${join(dir, "profile")}`, "--window-size=900,640", "about:blank"],
+    ["--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--remote-debugging-port=0", `--user-data-dir=${join(dir, "profile")}`, "--window-size=900,640", "about:blank"],
     { stdio: "ignore" },
   );
   const portFile = join(dir, "profile", "DevToolsActivePort");
