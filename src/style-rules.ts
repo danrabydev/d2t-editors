@@ -1,4 +1,5 @@
 import type { BoardModel } from "./d2-board.ts";
+import { canonicalShape, normalizeProp } from "./d2-board.ts";
 import type { ReadFile } from "./imports.ts";
 
 /** Where a stylesheet rule was collected. */
@@ -9,6 +10,41 @@ export interface StyleDeclaration {
   value: string;
 }
 
+export interface Compound {
+  universal: boolean;
+  shape?: string;
+  path?: string;
+  classes: string[];
+  /** The simple selector written last in this compound. */
+  right: "any" | "shape" | "path" | "class";
+}
+
+export interface NodeSelector {
+  compounds: Compound[];
+  combinators: ("descendant" | "child")[];
+}
+
+export interface EdgeSelector {
+  src: NodeSelector;
+  dir: "->" | "<-" | "<->" | "--";
+  dst: NodeSelector;
+  index: number | "*";
+}
+
+export interface BucketKey {
+  kind: "shape" | "class" | "path" | "any";
+  value: string;
+}
+
+/** One selector. A comma list becomes several of these. */
+export interface ParsedSelector {
+  kind: "node" | "edge";
+  node?: NodeSelector;
+  edge?: EdgeSelector;
+  /** Rightmost simple selector, used to bucket the rule. */
+  bucket: BucketKey;
+}
+
 export interface StyleRule {
   /** Selector text, as written. */
   selector: string;
@@ -16,6 +52,11 @@ export interface StyleRule {
   origin: RuleOrigin;
   /** Absolute path of the `.d2css` file, when the rule came from one. */
   file?: string;
+  line?: number;
+  column?: number;
+  /** Set when the selector is invalid or the rule writes shape or class. */
+  error?: string;
+  parsed?: ParsedSelector;
 }
 
 /** What the style pass knows about the diagram it is styling. */
@@ -56,16 +97,657 @@ export function stylesheetPaths(input: StylePassInput): string[] {
 
 /**
  * Rules for one diagram: imported `.d2css` files, the sibling `.d2css`,
- * then rules in the file. Nothing is read, so the list is empty.
+ * then rules written in a `.d2t` file. A plain `.d2` file contributes none
+ * of its own text. Missing stylesheets are skipped.
  */
-export function collectRules(board: BoardModel, input: StylePassInput = {}): StyleRule[] {
-  return [...rulesFromFiles(stylesheetPaths(input), input.readFile), ...rulesFromSource(board, input.source)];
+export function collectRules(_board: BoardModel, input: StylePassInput = {}): StyleRule[] {
+  const paths = stylesheetPaths(input);
+  const importCount = input.imports?.length ?? 0;
+  return [...rulesFromFiles(paths, importCount, input.readFile), ...rulesFromSource(input.source, input.filename)];
 }
 
-function rulesFromFiles(paths: readonly string[], readFile: ReadFile | undefined): StyleRule[] {
-  return [];
+/**
+ * Parse one selector or a comma-separated list.
+ * `#app.api` is the shape at that path. `.class` is a class. A bare word is a shape.
+ * `sql_table` and `sql-table` match the same shape.
+ */
+export function parseSelector(input: string): { ok: true; selectors: ParsedSelector[] } | { ok: false; error: string } {
+  const text = input.trim();
+  if (!text) return { ok: false, error: "empty selector" };
+  const selectors: ParsedSelector[] = [];
+  let i = 0;
+  while (i < text.length) {
+    i = skipWs(text, i);
+    if (i >= text.length) break;
+    const one = parseOne(text, i);
+    if ("error" in one) return { ok: false, error: one.error };
+    selectors.push(one.selector);
+    i = skipWs(text, one.end);
+    if (i < text.length && text[i] === ",") {
+      i++;
+      continue;
+    }
+    if (i < text.length) return { ok: false, error: `unexpected "${text.slice(i, i + 12)}" in selector "${text}"` };
+  }
+  if (!selectors.length) return { ok: false, error: "empty selector" };
+  return { ok: true, selectors };
 }
 
-function rulesFromSource(board: BoardModel, source: string | undefined): StyleRule[] {
-  return [];
+function rulesFromFiles(paths: readonly string[], importCount: number, readFile: ReadFile | undefined): StyleRule[] {
+  if (!readFile) return [];
+  const rules: StyleRule[] = [];
+  paths.forEach((file, index) => {
+    const got = readFile(file);
+    if (!got.ok) return;
+    const origin: RuleOrigin = index < importCount ? "import" : "sibling";
+    rules.push(...parseD2css(got.text, origin, file));
+  });
+  return rules;
 }
+
+function rulesFromSource(source: string | undefined, filename: string | undefined): StyleRule[] {
+  if (!source) return [];
+  if (filename && !filename.endsWith(".d2t")) return [];
+  return extractD2tRules(source, filename);
+}
+
+function parseD2css(text: string, origin: RuleOrigin, file: string): StyleRule[] {
+  const rules: StyleRule[] = [];
+  let i = 0;
+  while (i < text.length) {
+    i = skipCss(text, i);
+    if (i >= text.length) break;
+    const at = position(text, i);
+    const sel = readSelector(text, i);
+    i = skipCss(text, sel.end);
+    if (text[i] !== "{") {
+      rules.push(rule(sel.text || text.slice(at.column), [], origin, file, at, `expected "{" after selector "${sel.text}"`));
+      break;
+    }
+    const block = readBrace(text, i);
+    i = block.end;
+    const decls = flattenDecls(block.body);
+    const parts = splitTop(sel.text, ",");
+    for (const part of parts.length ? parts : [sel.text]) rules.push(...compileRule(part, decls, origin, file, at));
+  }
+  return rules;
+}
+
+function extractD2tRules(source: string, filename: string | undefined): StyleRule[] {
+  const rules: StyleRule[] = [];
+  let i = 0;
+  while (i < source.length) {
+    i = skipD2(source, i);
+    if (i >= source.length) break;
+    const at = position(source, i);
+    const key = readD2Key(source, i);
+    if (!key) {
+      i = skipD2Statement(source, i);
+      continue;
+    }
+    i = skipH(source, key.end);
+    let value: string | null = null;
+    if (source[i] === ":") {
+      i++;
+      i = skipH(source, i);
+      if (source[i] && source[i] !== "{" && source[i] !== "\n" && source[i] !== "#" && source[i] !== ";") {
+        const scalar = readD2Scalar(source, i);
+        value = scalar.text;
+        i = scalar.end;
+      }
+    }
+    i = skipH(source, i);
+    if (source[i] === "\n") {
+      const look = skipH(source, i + 1);
+      if (source[look] === "{") i = look;
+    }
+    let block: string | null = null;
+    if (source[i] === "{") {
+      const body = readBrace(source, i);
+      block = body.body;
+      i = body.end;
+    }
+    i = skipD2Line(source, i);
+    const name = key.text;
+    if (name === "stylesheet" && block != null) {
+      const start = source.indexOf(block, key.end);
+      rules.push(...parseStylesheetBlock(source, start < 0 ? key.end : start, block, filename));
+      continue;
+    }
+    if (name.startsWith("$")) {
+      const selector = dollarSelector(name);
+      const decls = block != null ? flattenDecls(block) : value ? [{ property: selector, value }] : [];
+      if (block != null) rules.push(...compileRule(selector, decls, "file", filename, at));
+    }
+  }
+  return rules;
+}
+
+function parseStylesheetBlock(source: string, start: number, block: string, file: string | undefined): StyleRule[] {
+  const rules: StyleRule[] = [];
+  let i = 0;
+  while (i < block.length) {
+    i = skipD2(block, i);
+    if (i >= block.length) break;
+    const at = position(source, start + i);
+    const key = readD2Key(block, i);
+    if (!key) break;
+    i = skipH(block, key.end);
+    if (block[i] === ":") {
+      i++;
+      i = skipH(block, i);
+    }
+    if (block[i] === "\n") {
+      const look = skipH(block, i + 1);
+      if (block[look] === "{") i = look;
+    }
+    if (block[i] !== "{") {
+      i = skipD2Statement(block, i);
+      continue;
+    }
+    const body = readBrace(block, i);
+    i = body.end;
+    const decls = flattenDecls(body.body);
+    rules.push(...compileRule(key.text, decls, "file", file, at));
+  }
+  return rules;
+}
+
+function compileRule(
+  selector: string,
+  decls: StyleDeclaration[],
+  origin: RuleOrigin,
+  file: string | undefined,
+  at: { line: number; column: number },
+): StyleRule[] {
+  const text = selector.trim();
+  const parsed = parseSelector(text);
+  if (!parsed.ok) return [rule(text, [], origin, file, at, parsed.error)];
+  const banned = decls.find((decl) => forbidden(normalizeProp(decl.property)));
+  const error = banned
+    ? `rule "${text}" cannot set "${normalizeProp(banned.property)}"; selectors match shape and class, so a rule cannot write them`
+    : undefined;
+  return parsed.selectors.map((item) => ({
+    selector: text,
+    declarations: error ? [] : decls,
+    origin,
+    file,
+    line: at.line,
+    column: at.column,
+    error,
+    parsed: item,
+  }));
+}
+
+function rule(
+  selector: string,
+  declarations: StyleDeclaration[],
+  origin: RuleOrigin,
+  file: string | undefined,
+  at: { line: number; column: number },
+  error: string,
+): StyleRule {
+  return { selector, declarations, origin, file, line: at.line, column: at.column, error };
+}
+
+function forbidden(prop: string): boolean {
+  return prop === "shape" || prop === "class" || prop === "classes" || prop.startsWith("shape.") || prop.startsWith("class.");
+}
+
+function dollarSelector(raw: string): string {
+  const body = raw.startsWith("$") ? raw.slice(1).trim() : raw.trim();
+  return unquote(body).trim();
+}
+
+function flattenDecls(body: string): StyleDeclaration[] {
+  const out: StyleDeclaration[] = [];
+  walkDecls(body, "", out);
+  return out.filter((decl) => decl.property && decl.value);
+}
+
+function walkDecls(body: string, prefix: string, out: StyleDeclaration[]): void {
+  let i = 0;
+  while (i < body.length) {
+    i = skipDeclPad(body, i);
+    if (i >= body.length) break;
+    const key = readProp(body, i);
+    if (!key) break;
+    i = skipH(body, key.end);
+    if (body[i] !== ":") {
+      i = key.end + 1;
+      continue;
+    }
+    i = skipH(body, i + 1);
+    const prop = prefix ? `${prefix}.${key.text}` : key.text;
+    if (body[i] === "{") {
+      const nested = readBrace(body, i);
+      walkDecls(nested.body, prop, out);
+      i = skipDeclPad(body, nested.end);
+      if (body[i] === ";") i++;
+      continue;
+    }
+    const value = readDeclValue(body, i);
+    out.push({ property: normalizeProp(prop), value: value.text });
+    i = value.end;
+    if (body[i] === ";") i++;
+  }
+}
+
+function parseOne(text: string, index: number): { selector: ParsedSelector; end: number } | { error: string } {
+  let i = skipWs(text, index);
+  if (text[i] === "(") {
+    const inner = parseOne(text, i + 1);
+    if ("error" in inner) return inner;
+    if (inner.selector.kind !== "edge") return { error: `expected an edge inside parentheses in "${text}"` };
+    i = skipWs(text, inner.end);
+    if (text[i] !== ")") return { error: `unclosed "(" in selector "${text}"` };
+    i++;
+    const indexed = readIndex(text, skipWs(text, i));
+    if (indexed.index != null && inner.selector.edge) inner.selector.edge.index = indexed.index;
+    return { selector: inner.selector, end: indexed.end };
+  }
+  const src = parseNode(text, i);
+  if ("error" in src) return src;
+  i = skipWs(text, src.end);
+  const dir = peekDir(text, i);
+  if (!dir) {
+    return { selector: { kind: "node", node: src.node, bucket: bucketOf(src.node) }, end: src.end };
+  }
+  const dst = parseNode(text, i + dir.length);
+  if ("error" in dst) return dst;
+  const indexed = readIndex(text, skipWs(text, dst.end));
+  const edge: EdgeSelector = { src: src.node, dir: dir.dir, dst: dst.node, index: indexed.index ?? "*" };
+  return {
+    selector: { kind: "edge", edge, bucket: bucketOf(dst.node) },
+    end: indexed.end,
+  };
+}
+
+function parseNode(text: string, index: number): { node: NodeSelector; end: number } | { error: string } {
+  let i = skipWs(text, index);
+  const first = parseCompound(text, i);
+  if ("error" in first) return first;
+  const compounds = [first.compound];
+  const combinators: NodeSelector["combinators"] = [];
+  i = first.end;
+  for (;;) {
+    const marked = i;
+    i = skipWs(text, i);
+    if (text[i] === ">") {
+      i = skipWs(text, i + 1);
+      const next = parseCompound(text, i);
+      if ("error" in next) return next;
+      combinators.push("child");
+      compounds.push(next.compound);
+      i = next.end;
+      continue;
+    }
+    if (i !== marked && startsSimple(text, i) && !peekDir(text, i)) {
+      const next = parseCompound(text, i);
+      if ("error" in next) return next;
+      combinators.push("descendant");
+      compounds.push(next.compound);
+      i = next.end;
+      continue;
+    }
+    return { node: { compounds, combinators }, end: i === marked ? i : i };
+  }
+}
+
+function parseCompound(text: string, index: number): { compound: Compound; end: number } | { error: string } {
+  const compound: Compound = { universal: false, classes: [], right: "any" };
+  let i = index;
+  let count = 0;
+  while (i < text.length && !isBreak(text, i)) {
+    if (peekDir(text, i)) break;
+    if (text[i] === "#") {
+      const path = readDotPath(text, i + 1);
+      if (!path.text) return { error: `expected a path after "#" in "${text}"` };
+      compound.path = path.text;
+      compound.right = "path";
+      i = path.end;
+      count++;
+      continue;
+    }
+    if (text[i] === ".") {
+      const ident = readIdent(text, i + 1);
+      if (!ident.text) return { error: `expected a class name after "." in "${text}"` };
+      compound.classes.push(ident.text);
+      compound.right = "class";
+      i = ident.end;
+      count++;
+      continue;
+    }
+    if (text[i] === "*") {
+      compound.universal = true;
+      compound.right = "any";
+      i++;
+      count++;
+      continue;
+    }
+    if (/[A-Za-z_]/.test(text[i] ?? "")) {
+      const ident = readIdent(text, i);
+      compound.shape = canonicalShape(ident.text);
+      compound.right = "shape";
+      i = ident.end;
+      count++;
+      continue;
+    }
+    break;
+  }
+  if (!count) return { error: `expected a selector at "${text.slice(index, index + 12)}"` };
+  return { compound, end: i };
+}
+
+function bucketOf(node: NodeSelector): BucketKey {
+  const compound = node.compounds[node.compounds.length - 1];
+  if (!compound) return { kind: "any", value: "" };
+  if (compound.right === "path" && compound.path) return { kind: "path", value: compound.path.toLowerCase() };
+  if (compound.right === "class" && compound.classes.length) {
+    return { kind: "class", value: compound.classes[compound.classes.length - 1]!.toLowerCase() };
+  }
+  if (compound.right === "shape" && compound.shape) return { kind: "shape", value: compound.shape };
+  return { kind: "any", value: "" };
+}
+
+function readIndex(text: string, index: number): { index: number | "*" | null; end: number } {
+  if (text[index] !== "[") return { index: null, end: index };
+  const end = text.indexOf("]", index);
+  if (end < 0) return { index: null, end: index };
+  const raw = text.slice(index + 1, end).trim();
+  if (raw === "*") return { index: "*", end: end + 1 };
+  if (/^\d+$/.test(raw)) return { index: Number(raw), end: end + 1 };
+  return { index: null, end: index };
+}
+
+function peekDir(text: string, index: number): { dir: EdgeSelector["dir"]; length: number } | null {
+  if (text.startsWith("<->", index)) return { dir: "<->", length: 3 };
+  if (text.startsWith("<-", index)) return { dir: "<-", length: 2 };
+  if (text.startsWith("->", index)) return { dir: "->", length: 2 };
+  if (text.startsWith("--", index)) return { dir: "--", length: 2 };
+  return null;
+}
+
+function startsSimple(text: string, index: number): boolean {
+  const c = text[index] ?? "";
+  return c === "#" || c === "." || c === "*" || /[A-Za-z_]/.test(c);
+}
+
+function isBreak(text: string, index: number): boolean {
+  const c = text[index] ?? "";
+  return c === "" || c === " " || c === "\t" || c === "\n" || c === "\r" || c === ">" || c === "," || c === "{" || c === "}" || c === "[" || c === ")" || c === "(";
+}
+
+function readDotPath(text: string, index: number): { text: string; end: number } {
+  const first = readIdent(text, index);
+  if (!first.text) return { text: "", end: index };
+  const parts = [first.text];
+  let i = first.end;
+  while (text[i] === ".") {
+    const next = readIdent(text, i + 1);
+    if (!next.text) break;
+    parts.push(next.text);
+    i = next.end;
+  }
+  return { text: parts.join("."), end: i };
+}
+
+function readIdent(text: string, index: number): { text: string; end: number } {
+  if (!/[A-Za-z_]/.test(text[index] ?? "")) return { text: "", end: index };
+  let i = index + 1;
+  while (i < text.length) {
+    const c = text[i] ?? "";
+    if (/[A-Za-z0-9_]/.test(c)) {
+      i++;
+      continue;
+    }
+    if (c === "-" && /[A-Za-z0-9_]/.test(text[i + 1] ?? "")) {
+      i++;
+      continue;
+    }
+    break;
+  }
+  return { text: text.slice(index, i), end: i };
+}
+
+function readSelector(text: string, index: number): { text: string; end: number } {
+  let i = index;
+  let depth = 0;
+  while (i < text.length) {
+    if (text.startsWith("//", i)) break;
+    if (text[i] === "#" && isCssComment(text, i)) break;
+    if (text[i] === '"' || text[i] === "'") {
+      i = endQuote(text, i);
+      continue;
+    }
+    if (text[i] === "[") depth++;
+    else if (text[i] === "]" && depth) depth--;
+    else if (text[i] === "{" && depth === 0) break;
+    i++;
+  }
+  return { text: text.slice(index, i).trim(), end: i };
+}
+
+function readProp(text: string, index: number): { text: string; end: number } | null {
+  let i = index;
+  const start = i;
+  while (i < text.length && !":{}\n;#".includes(text[i] ?? "")) i++;
+  const textValue = text.slice(start, i).trim();
+  if (!textValue) return null;
+  return { text: textValue, end: i };
+}
+
+function readDeclValue(text: string, index: number): { text: string; end: number } {
+  if (text[index] === '"' || text[index] === "'") {
+    const end = endQuote(text, index);
+    return { text: text.slice(index, end), end };
+  }
+  let i = index;
+  while (i < text.length && text[i] !== "\n" && text[i] !== ";" && text[i] !== "#" && text[i] !== "}" && text[i] !== "{") i++;
+  let end = i;
+  while (end > index && (text[end - 1] === " " || text[end - 1] === "\t")) end--;
+  return { text: text.slice(index, end), end: i };
+}
+
+function readD2Key(text: string, index: number): { text: string; end: number } | null {
+  let i = index;
+  if (text[i] === '"' || text[i] === "'") {
+    const end = endQuote(text, i);
+    return { text: unquote(text.slice(i, end)), end };
+  }
+  const start = i;
+  while (i < text.length) {
+    const c = text[i] ?? "";
+    if ("{:};#()[]\n\r".includes(c)) break;
+    if (c === "." && i > start) break;
+    i++;
+  }
+  // A dotted path is one selector (`circle.service`), not nested keys.
+  while (text[i] === ".") {
+    const next = i + 1;
+    let j = next;
+    while (j < text.length && !"{:};#()[]\n\r. ".includes(text[j] ?? "")) j++;
+    if (j === next) break;
+    i = j;
+  }
+  const raw = text.slice(start, i).trim();
+  if (!raw) return null;
+  return { text: raw.startsWith("$") ? raw : unquote(raw), end: i };
+}
+
+function readD2Scalar(text: string, index: number): { text: string; end: number } {
+  if (text[index] === '"' || text[index] === "'") {
+    const end = endQuote(text, index);
+    return { text: text.slice(index, end), end };
+  }
+  let i = index;
+  while (i < text.length && !"{};#\n\r".includes(text[i] ?? "")) i++;
+  let end = i;
+  while (end > index && (text[end - 1] === " " || text[end - 1] === "\t")) end--;
+  return { text: text.slice(index, end), end: i };
+}
+
+function readBrace(text: string, index: number): { body: string; end: number } {
+  if (text[index] !== "{") return { body: "", end: index };
+  let depth = 0;
+  let i = index;
+  while (i < text.length) {
+    if (text[i] === '"' || text[i] === "'") {
+      i = endQuote(text, i);
+      continue;
+    }
+    if (text.startsWith("//", i) || (text[i] === "#" && isCssComment(text, i))) {
+      while (i < text.length && text[i] !== "\n") i++;
+      continue;
+    }
+    if (text[i] === "{") depth++;
+    else if (text[i] === "}") {
+      depth--;
+      if (depth === 0) return { body: text.slice(index + 1, i), end: i + 1 };
+    }
+    i++;
+  }
+  return { body: text.slice(index + 1), end: text.length };
+}
+
+function skipCss(text: string, index: number): number {
+  let i = index;
+  for (;;) {
+    i = skipWs(text, i);
+    if (text.startsWith("//", i) || (text[i] === "#" && isCssComment(text, i))) {
+      while (i < text.length && text[i] !== "\n") i++;
+      continue;
+    }
+    return i;
+  }
+}
+
+function isCssComment(text: string, index: number): boolean {
+  if (text[index] !== "#") return false;
+  const next = text[index + 1] ?? "";
+  return next === "" || next === " " || next === "\t" || next === "\n" || next === "\r";
+}
+
+function skipDeclPad(text: string, index: number): number {
+  let i = index;
+  for (;;) {
+    i = skipWs(text, i);
+    if (text[i] === "#" || text.startsWith("//", i)) {
+      while (i < text.length && text[i] !== "\n") i++;
+      continue;
+    }
+    if (text[i] === ";") {
+      i++;
+      continue;
+    }
+    return i;
+  }
+}
+
+function skipD2(text: string, index: number): number {
+  let i = index;
+  for (;;) {
+    i = skipWs(text, i);
+    if (text[i] === "#") {
+      while (i < text.length && text[i] !== "\n") i++;
+      continue;
+    }
+    if (text[i] === ";") {
+      i++;
+      continue;
+    }
+    return i;
+  }
+}
+
+function skipD2Line(text: string, index: number): number {
+  let i = skipH(text, index);
+  if (text[i] === "#") while (i < text.length && text[i] !== "\n") i++;
+  return i;
+}
+
+function skipD2Statement(text: string, index: number): number {
+  let i = index;
+  let depth = 0;
+  while (i < text.length) {
+    if (text[i] === '"' || text[i] === "'") {
+      i = endQuote(text, i);
+      continue;
+    }
+    if (text[i] === "#" && depth === 0) {
+      while (i < text.length && text[i] !== "\n") i++;
+      continue;
+    }
+    if (text[i] === "{") depth++;
+    else if (text[i] === "}") {
+      if (depth === 0) break;
+      depth--;
+    } else if ((text[i] === "\n" || text[i] === ";") && depth === 0) break;
+    i++;
+  }
+  return i;
+}
+
+function skipWs(text: string, index: number): number {
+  let i = index;
+  while (i < text.length && (text[i] === " " || text[i] === "\t" || text[i] === "\n" || text[i] === "\r")) i++;
+  return i;
+}
+
+function skipH(text: string, index: number): number {
+  let i = index;
+  while (i < text.length && (text[i] === " " || text[i] === "\t")) i++;
+  return i;
+}
+
+function endQuote(text: string, index: number): number {
+  const q = text[index];
+  let i = index + 1;
+  while (i < text.length) {
+    if (text[i] === "\\") {
+      i += 2;
+      continue;
+    }
+    if (text[i] === q) return i + 1;
+    if (text[i] === "\n") return i;
+    i++;
+  }
+  return i;
+}
+
+function unquote(value: string): string {
+  const text = value.trim();
+  if (text.length >= 2 && ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'")))) {
+    return text.slice(1, -1).replace(/\\(.)/g, "$1");
+  }
+  return text;
+}
+
+function splitTop(text: string, sep: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === "[") depth++;
+    else if (text[i] === "]" && depth) depth--;
+    else if (text[i] === sep && depth === 0) {
+      parts.push(text.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(text.slice(start));
+  return parts.map((part) => part.trim()).filter(Boolean);
+}
+
+function position(text: string, offset: number): { line: number; column: number } {
+  let line = 1;
+  let column = 1;
+  for (let i = 0; i < offset && i < text.length; i++) {
+    if (text[i] === "\n") {
+      line++;
+      column = 1;
+    } else column++;
+  }
+  return { line, column };
+}
+

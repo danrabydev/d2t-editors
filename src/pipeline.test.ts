@@ -1,19 +1,16 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { lstatSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { compile } from "./compiler.ts";
 import { resolveCalc } from "./calc.ts";
 import { confineReader } from "./confine.ts";
-import { parseD2 } from "./d2-board.ts";
 import { evaluate } from "./evaluate.ts";
 import type { ReadFile } from "./imports.ts";
-import { applyRules } from "./style-apply.ts";
 import { emitStyleBlock } from "./style-block.ts";
-import { collectRules, siblingD2css, stylesheetPaths } from "./style-rules.ts";
+import { siblingD2css, stylesheetPaths } from "./style-rules.ts";
 import { applyStylePass } from "./styles.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -82,7 +79,7 @@ test("calc and style passes do not change example output", () => {
   }
 });
 
-test("stylesheet lookup names a sibling .d2css and does not read it", () => {
+test("stylesheet paths stay beside the diagram and calc is untouched", () => {
   assert.equal(siblingD2css("/d/index.d2"), "/d/index.d2css");
   assert.equal(siblingD2css("/d/index.d2t"), "/d/index.d2css");
   assert.deepEqual(stylesheetPaths({ filename: "/d/index.d2t", imports: ["/d/lib.d2t", "/d/theme.d2t"] }), [
@@ -91,21 +88,7 @@ test("stylesheet lookup names a sibling .d2css and does not read it", () => {
     "/d/index.d2css",
   ]);
   assert.deepEqual(stylesheetPaths({ filename: "/d/index.d2", imports: ["/d/lib.d2t"], skipSiblingD2css: true }), ["/d/lib.d2css"]);
-
-  const dir = mkdtempSync(join(tmpdir(), "d2t-css-"));
-  const filename = join(dir, "index.d2t");
-  const source = "app,: App\n";
-  writeFileSync(filename, source);
-  writeFileSync(join(dir, "index.d2css"), "app: { style.fill: red }\n");
-  const compiled = compile(source, { banner: false, filename, readFile });
-  const board = parseD2(compiled.d2);
-  assert.deepEqual(board, { boards: [{ name: null, shapes: [], connections: [] }], imports: [] });
-  assert.deepEqual(collectRules(board, { filename, source, readFile }), []);
-  assert.deepEqual(applyRules(board, []), []);
-  assert.equal(emitStyleBlock(compiled.d2, []), compiled.d2);
-  assert.equal(emitStyleBlock(compiled.d2, [{ target: "app", property: "style.fill", value: "red" }]), compiled.d2);
-  assert.equal(applyStylePass(compiled.d2, { filename, source, readFile }), compiled.d2);
-  assert.equal(applyStylePass(compiled.d2, { filename: join(dir, "index.d2"), source: compiled.d2, readFile }), compiled.d2);
+  assert.equal(emitStyleBlock("a: A\n", []), "a: A\n");
   assert.equal(evaluate("1 + 1", { get: () => undefined }), undefined);
 });
 

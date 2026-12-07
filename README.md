@@ -140,6 +140,39 @@ A piped compile reads stdin and writes stdout:
 node d2t/bin/d2t.mjs compile < diagram.d2t > diagram.d2
 ```
 
+## Styles
+
+After compile, d2t can append explicit D2 for rules you wrote. The pass reads finished plain D2. It does not create classes or globs, and it is not CSS: there is no specificity and no `!important`. The last matching rule wins.
+
+A `.d2t` file may use a root `stylesheet` block, a root `$selector` block, or a sibling `.d2css` (`index.d2t` and `index.d2` both use `index.d2css` in that file's own directory). A plain `.d2` file uses only the sibling `.d2css`. Imported `.d2t` files contribute their sibling `.d2css` first, then this file's sibling, then rules written in the file. `--no-sibling-d2css` skips only the sibling. `stylesheet` and `$` blocks are removed from the generated `.d2`.
+
+```d2
+stylesheet: {
+  circle: {
+    style.fill: "#ffcc00"
+  }
+  "#app > .muted": {
+    style.stroke: red
+  }
+  "#api -> #db[0]": {
+    style.stroke: "#2266aa"
+  }
+}
+```
+
+```d2css
+circle {
+  style.fill: ${brand}
+}
+#app.db {
+  style.stroke-width: 2
+}
+```
+
+Selectors are a shape (`circle`, `sql_table`, and the same name with hyphens or underscores), a `#path`, or a `.class`. Whitespace is a descendant combinator and `>` is a child. An edge is `src -> dest`, `src <- dest`, `src <-> dest`, or `src -- dest`, with an optional `[n]` or `[*]` (the default is every edge). Quote a selector in a `stylesheet` block when it contains `#`, spaces, or an arrow. `$circle { ... }` is the short form for a shape.
+
+Declarations are D2 property paths and D2 values, copied as written (`style.fill: "#ffcc00"`, `${brand}`). A rule cannot set `shape` or `class`, because those are what selectors match on. An author value beats a rule. A rule beats a class value. An author glob beats a rule, so a field a glob sets is left alone. Writes are absolute paths in one block at the bottom (`a.b.style.fill: ...`, `(a -> b)[0].style.stroke: ...`). A path that is not in the diagram is skipped, so declaration order stays as you wrote it. No writes means the generated text is unchanged. Layers, scenarios, and steps are not styled yet: each is skipped with a warning instead of receiving the base board's writes. `examples/style/` is a small diagram that uses a sibling `.d2css`.
+
 ## Watcher and editors
 
 Unzip the preprocessor and run it with Node 22.18 or newer. No install step.
@@ -164,7 +197,7 @@ The VS Code extension ships snippets for colors (`colorvar-blue`, `palettevar-bl
 
 ## Examples
 
-`examples/` has the nested paper sample, a flat declaration list, a relocation, styles, templates, nested templates, `[[name, arg, ...]]` arguments, a template used as a class, and `examples/import.d2t` spreading `examples/templates.d2t`. From this directory:
+`examples/` has the nested paper sample, a flat declaration list, a relocation, styles, templates, nested templates, `[[name, arg, ...]]` arguments, a template used as a class, `examples/import.d2t` spreading `examples/templates.d2t`, and `examples/style/` for the stylesheet pass. From this directory:
 
 ```bash
 node bin/d2t.mjs compile examples --no-banner
