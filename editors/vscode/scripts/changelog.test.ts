@@ -24,8 +24,11 @@ test("changelog.yml round-trips to CHANGELOG.md and is newest first", () => {
   const doc = parseChangelog(yaml);
   assert.equal(serializeChangelog(doc), yaml);
   assert.equal(renderChangelog(doc), read(CHANGELOG_MD));
-  const versions = doc.releases.map((release) => parseSemver(release.version));
+  const versions = doc.releases.filter((release) => release.version !== "Unreleased").map((release) => parseSemver(release.version));
   assert.ok(versions.length > 0 && versions.every((version) => version));
+  if (doc.releases[0]?.version === "Unreleased") {
+    assert.equal(doc.releases.slice(1).some((release) => release.version === "Unreleased"), false);
+  }
   for (let i = 1; i < versions.length; i++) {
     assert.ok(compareSemver(versions[i - 1]!, versions[i]!) > 0);
   }
@@ -51,4 +54,14 @@ test("addRelease puts a newer release first and refuses a duplicate or an older 
   assert.throws(() => addRelease(doc, { version: "0.2.0", changes: [{ text: "again" }] }), /already has 0\.2\.0/);
   assert.throws(() => addRelease(next, { version: "0.3.3", changes: [{ text: "again" }] }), /already has 0\.3\.3/);
   assert.throws(() => addRelease(doc, { version: "0.1.5", changes: [{ text: "older" }] }), /greater than 0\.2\.0/);
+});
+
+test("addRelease keeps an Unreleased section above the new version", () => {
+  const doc = fixture();
+  const withNotes = { releases: [{ version: "Unreleased", changes: [{ text: "still open" }] }, ...doc.releases] };
+  const next = addRelease(withNotes, { version: "0.3.0", changes: [{ text: "shipped" }] });
+  assert.equal(next.releases[0].version, "Unreleased");
+  assert.equal(next.releases[0].changes?.[0].text, "still open");
+  assert.equal(next.releases[1].version, "0.3.0");
+  assert.equal(next.releases[2].version, "0.2.0");
 });

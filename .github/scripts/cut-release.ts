@@ -66,6 +66,15 @@ export function previousRelease(refs: ReleasePoint[]): ReleasePoint | null {
   return valid[0] ?? null;
 }
 
+/**
+ * Closed pull requests, any base branch.
+ * A stacked pull request keeps its parent branch as `base` after its squash
+ * commit is on main, so `base=main` drops it. Inclusion is the merge commit.
+ */
+export function closedPullsPath(repo: string, page: number): string {
+  return `repos/${repo}/pulls?state=closed&per_page=100&page=${page}`;
+}
+
 export function changelogEntries(pulls: MergedPull[], shas: ReadonlySet<string>): string[] {
   const chosen = pulls.filter((pull) => shas.has(pull.mergeCommitSha));
   chosen.sort((a, b) => a.mergedAt.localeCompare(b.mergedAt) || a.number - b.number);
@@ -140,7 +149,7 @@ function mergedPulls(): MergedPull[] {
   if (!repo) throw new Error("GITHUB_REPOSITORY is required");
   const pulls: MergedPull[] = [];
   for (let page = 1; page <= 30; page++) {
-    const batch = JSON.parse(run("gh", ["api", `repos/${repo}/pulls?state=closed&base=main&per_page=100&page=${page}`]).stdout) as Array<{
+    const batch = JSON.parse(run("gh", ["api", closedPullsPath(repo, page)]).stdout) as Array<{
       number: number;
       title: string;
       merged_at: string | null;

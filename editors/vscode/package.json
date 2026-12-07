@@ -101,6 +101,17 @@
           ".d2t"
         ],
         "configuration": "./language-configuration.json"
+      },
+      {
+        "id": "d2css",
+        "aliases": [
+          "D2CSS",
+          "d2css"
+        ],
+        "extensions": [
+          ".d2css"
+        ],
+        "configuration": "./language-configuration.json"
       }
     ],
     "grammars": [
@@ -108,6 +119,11 @@
         "language": "d2t",
         "scopeName": "source.d2t",
         "path": "./syntaxes/d2t.tmLanguage.json"
+      },
+      {
+        "language": "d2css",
+        "scopeName": "source.d2css",
+        "path": "./syntaxes/d2css.tmLanguage.json"
       }
     ],
     "snippets": [

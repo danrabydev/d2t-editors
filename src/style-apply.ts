@@ -100,21 +100,73 @@ function matchesNode(selector: NodeSelector, node: BoardNode, board: Board): boo
 
 function matchFrom(selector: NodeSelector, index: number, node: BoardNode, board: Board): boolean {
   const compound = selector.compounds[index];
-  if (!compound || !compoundMatches(compound, node)) return false;
+  if (!compound) return false;
+  const rooted = index === 0;
+  // `#a.b` after a combinator is the path from the previous step, not from the root.
+  if (!rooted && compound.path?.includes(".")) {
+    if (!compoundMatches(compound, node, "suffix")) return false;
+    const anchor = anchorOf(node, compound.path, board);
+    if (!anchor || selector.combinators[index - 1] === "child" || !isAncestor(anchor, node, board)) return false;
+    return matchFrom(selector, index - 1, anchor, board);
+  }
+  const pathMode = !rooted && compound.path ? "key" : "absolute";
+  if (!compoundMatches(compound, node, pathMode)) return false;
   if (index === 0) return true;
   const combinator = selector.combinators[index - 1];
   const parent = node.parent ? board.byPath.get(node.parent.toLowerCase()) : undefined;
   if (combinator === "child") return !!parent && matchFrom(selector, index - 1, parent, board);
+  const seen = new Set<string>();
   let current = parent;
-  while (current) {
+  while (current && !seen.has(current.path.toLowerCase())) {
+    seen.add(current.path.toLowerCase());
     if (matchFrom(selector, index - 1, current, board)) return true;
     current = current.parent ? board.byPath.get(current.parent.toLowerCase()) : undefined;
   }
   return false;
 }
 
-function compoundMatches(compound: NodeSelector["compounds"][number], node: BoardNode): boolean {
-  if (compound.path && compound.path.toLowerCase() !== node.path.toLowerCase()) return false;
+function ownKey(node: BoardNode): string {
+  const at = node.path.lastIndexOf(".");
+  return at < 0 ? node.path : node.path.slice(at + 1);
+}
+
+/** The shape just outside a relative `#a.b`: `wrap` for `wrap.a.b`. */
+function anchorOf(node: BoardNode, rel: string, board: Board): BoardNode | null {
+  const nodeParts = node.path.split(".");
+  const relParts = rel.split(".");
+  if (nodeParts.length <= relParts.length) return null;
+  for (let i = 0; i < relParts.length; i++) {
+    if (nodeParts[nodeParts.length - relParts.length + i]!.toLowerCase() !== relParts[i]!.toLowerCase()) return null;
+  }
+  const prefix = nodeParts.slice(0, nodeParts.length - relParts.length).join(".");
+  return board.byPath.get(prefix.toLowerCase()) ?? null;
+}
+
+function isAncestor(ancestor: BoardNode, node: BoardNode, board: Board): boolean {
+  const seen = new Set<string>();
+  let current = node.parent ? board.byPath.get(node.parent.toLowerCase()) : undefined;
+  while (current && !seen.has(current.path.toLowerCase())) {
+    if (current.path.toLowerCase() === ancestor.path.toLowerCase()) return true;
+    seen.add(current.path.toLowerCase());
+    current = current.parent ? board.byPath.get(current.parent.toLowerCase()) : undefined;
+  }
+  return false;
+}
+
+function pathTailIs(nodePath: string, rel: string): boolean {
+  const nodeParts = nodePath.toLowerCase().split(".");
+  const relParts = rel.toLowerCase().split(".");
+  if (nodeParts.length <= relParts.length) return false;
+  return relParts.every((part, index) => nodeParts[nodeParts.length - relParts.length + index] === part);
+}
+
+function compoundMatches(compound: NodeSelector["compounds"][number], node: BoardNode, pathMode: "absolute" | "key" | "suffix"): boolean {
+  if (compound.path) {
+    const want = compound.path.toLowerCase();
+    if (pathMode === "absolute" && want !== node.path.toLowerCase()) return false;
+    if (pathMode === "key" && want !== ownKey(node).toLowerCase()) return false;
+    if (pathMode === "suffix" && !pathTailIs(node.path, compound.path)) return false;
+  }
   if (compound.shape && compound.shape !== node.effectiveShape) return false;
   for (const name of compound.classes) {
     if (!node.classes.some((item) => item.toLowerCase() === name.toLowerCase())) return false;

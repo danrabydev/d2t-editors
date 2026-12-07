@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import { compile, MAX_SOURCE_BYTES } from "../../../src/compiler.ts";
+import { siblingD2css } from "../../../src/style-rules.ts";
 import { styledResult } from "../../../src/styles.ts";
 import type { ReadFile } from "../../../src/imports.ts";
 import { type D2Locator, type D2Resolution, noticeFor } from "./d2.ts";
@@ -223,6 +224,8 @@ class Panel {
       readFile,
     });
     this.deps = new Set(result.imports.map(keyOf));
+    this.deps.add(keyOf(siblingD2css(this.file)));
+    for (const file of result.imports) this.deps.add(keyOf(siblingD2css(file)));
     const diagnostics = result.diagnostics.map((d) => this.host.toDiagnostic(d));
     const publish = (extra: vscode.Diagnostic[] = []) => this.host.diagnostics.set(uri, [...diagnostics, ...extra]);
     if (!result.ok) {
@@ -303,12 +306,15 @@ export class PreviewManager implements vscode.Disposable {
     const touch = (uri: vscode.Uri) => this.touched(uri.fsPath);
     const d2tWatcher = vscode.workspace.createFileSystemWatcher("**/*.d2t");
     const d2Watcher = vscode.workspace.createFileSystemWatcher("**/*.d2");
-    for (const watcher of [d2tWatcher, d2Watcher]) {
+    const cssWatcher = vscode.workspace.createFileSystemWatcher("**/*.d2css");
+    for (const watcher of [d2tWatcher, d2Watcher, cssWatcher]) {
       this.subscriptions.push(watcher, watcher.onDidChange(touch), watcher.onDidCreate(touch), watcher.onDidDelete(touch));
     }
     this.subscriptions.push(
       vscode.workspace.onDidChangeTextDocument((event) => {
-        if (event.document.languageId === "d2t" && event.contentChanges.length > 0) this.touched(event.document.uri.fsPath);
+        if (event.contentChanges.length === 0) return;
+        const file = event.document.uri.fsPath;
+        if (event.document.languageId === "d2t" || file.toLowerCase().endsWith(".d2css")) this.touched(file);
       }),
       vscode.workspace.onDidSaveTextDocument((doc) => this.touched(doc.uri.fsPath)),
       vscode.workspace.onDidChangeConfiguration((event) => {
@@ -356,7 +362,7 @@ export class PreviewManager implements vscode.Disposable {
   touched(file: string) {
     const key = keyOf(file);
     for (const panel of this.panels.values()) {
-      if (keyOf(panel.file) === key || panel.deps.has(key)) panel.schedule();
+      if (keyOf(panel.file) === key || panel.deps.has(key) || keyOf(siblingD2css(panel.file)) === key) panel.schedule();
     }
   }
 

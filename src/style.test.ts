@@ -526,3 +526,101 @@ test("later rules replace earlier ones in one block", () => {
   const rules = collectRules(model, { filename: join(dir, "a.d2"), readFile });
   assert.equal(rules.filter((rule) => !rule.error).length, 2);
 });
+
+function compileStyled(source: string, name = "s.d2t") {
+  const dir = mkdtempSync(join(tmpdir(), "d2t-fast-"));
+  const filename = join(dir, name);
+  writeFileSync(filename, source);
+  const started = Date.now();
+  const compiled = compile(source, { banner: false, filename, readFile });
+  const styled = styledResult(compiled, { filename, source, readFile });
+  return { styled, ms: Date.now() - started, filename };
+}
+
+test("a stray root } finishes and names that brace", { timeout: 3000 }, () => {
+  const { styled, ms } = compileStyled("a: A\n}\nb: B\n");
+  assert.ok(ms < 1000, `${ms}ms`);
+  const messages = styled.diagnostics.map((item) => item.message);
+  assert.deepEqual(messages.filter((message) => message.includes('unexpected "}"')), ['stylesheet: unexpected "}"']);
+  assert.match(styled.d2, /a: A/);
+  assert.match(styled.d2, /b: B/);
+});
+
+test("compile does not hang on a stray root }", { timeout: 5000 }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "d2t-hang-"));
+  const file = join(dir, "s.d2t");
+  writeFileSync(file, "a\n}\n");
+  const started = Date.now();
+  const result = spawnSync(process.execPath, ["--experimental-strip-types", bin, "compile", file, "--stdout", "--no-banner"], {
+    encoding: "utf8",
+    timeout: 3000,
+    cwd: root,
+  });
+  assert.ok(Date.now() - started < 3000, "compile hung");
+  assert.equal(result.error, undefined);
+  assert.match(result.stderr, /unexpected "}"/);
+});
+
+test("#id after a combinator matches that element's own key", () => {
+  const d2 = `classes: {
+  node: { style.fill: "#eeeeee" }
+}
+a: {
+  class: node
+  b: {
+    c: { class: node }
+  }
+}
+`;
+  const dir = mkdtempSync(join(tmpdir(), "d2t-rel-"));
+  writeFileSync(
+    join(dir, "a.d2css"),
+    `.node > #b > .node { style.fill: "#112233" }
+.node > * > .node { style.stroke: red }
+#b { style.opacity: 0.2 }
+#a.b { style.stroke-width: 2 }
+`,
+  );
+  const out = pass(d2, { filename: join(dir, "a.d2") });
+  assert.match(out, /^a\.b\.c\.style\.fill: "#112233"$/m);
+  assert.match(out, /^a\.b\.c\.style\.stroke: red$/m);
+  assert.match(out, /^a\.b\.style\.stroke-width: 2$/m);
+  assert.equal(out.includes("opacity"), false);
+});
+
+test("$#id is an id selector, and the quoted forms match it", { timeout: 3000 }, () => {
+  const source = `$#a.b {
+  style.fill: "#112233"
+}
+"$#a.c": {
+  style.stroke: red
+}
+stylesheet: {
+  "#a.d": {
+    style.opacity: 0.5
+  }
+}
+# this is a comment
+a: {
+  b: B
+  c: C
+  d: D
+}
+`;
+  const { styled, ms } = compileStyled(source);
+  assert.ok(ms < 1000, `${ms}ms`);
+  assert.equal(styled.ok, true, JSON.stringify(styled.diagnostics));
+  assert.equal(styled.d2.includes("$#"), false);
+  assert.doesNotMatch(styled.d2, /^stylesheet\b/m);
+  assert.match(styled.d2, /^a\.b\.style\.fill: "#112233"$/m);
+  assert.match(styled.d2, /^a\.c\.style\.stroke: red$/m);
+  assert.match(styled.d2, /^a\.d\.style\.opacity: 0\.5$/m);
+});
+
+test("a half-typed $# block finishes with an unterminated block", { timeout: 3000 }, () => {
+  const { styled, ms } = compileStyled("$#a.b {\n  style.fill: red\n");
+  assert.ok(ms < 1000, `${ms}ms`);
+  const messages = styled.diagnostics.map((item) => item.message).join("\n");
+  assert.match(messages, /Unterminated block/);
+  assert.doesNotMatch(messages, /unterminated variable|unterminated string/);
+});

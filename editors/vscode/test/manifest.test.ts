@@ -26,9 +26,9 @@ test("package metadata points at danrabydev/d2t-editors", () => {
 
 test("d2t does not claim the d2 language, grammar or default formatter", () => {
   const languages = manifest.contributes.languages.map((l: { id: string }) => l.id);
-  assert.deepEqual(languages, ["d2t"]);
+  assert.deepEqual(languages, ["d2t", "d2css"]);
   const scopes = manifest.contributes.grammars.map((g: { scopeName: string }) => g.scopeName);
-  assert.deepEqual(scopes, ["source.d2t"]);
+  assert.deepEqual(scopes, ["source.d2t", "source.d2css"]);
   assert.equal(manifest.configurationDefaults["[d2]"], undefined);
   assert.equal(manifest.configurationDefaults["[d2t]"]["editor.defaultFormatter"], "danrabydev.d2t");
 });

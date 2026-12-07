@@ -460,7 +460,36 @@ class Parser {
     if (depth !== 0) this.diag(start, 1, "error", `Unterminated '${open}'`);
   }
 
+  /**
+   * Root `$#path` is one selector key, dots included. `#` after a space stays a comment.
+   * Nested keys are unchanged: only a root key that starts with `$#` takes this path.
+   */
+  readDollarSelectorKey(): Seg {
+    const offset = this.i;
+    const start = this.i;
+    this.i += 2;
+    while (this.i < this.n) {
+      const c = this.ch();
+      if (c === "\\") {
+        this.i += this.ch(1) ? 2 : 1;
+        continue;
+      }
+      if (/[A-Za-z0-9_-]/.test(c)) {
+        this.i++;
+        continue;
+      }
+      if (c === "." && /[A-Za-z_]/.test(this.ch(1))) {
+        this.i++;
+        continue;
+      }
+      break;
+    }
+    const raw = this.s.slice(start, this.i);
+    return { raw, text: unescapeBare(raw), offset };
+  }
+
   readUnquotedKey(): Seg | null {
+    if (this.depth === 0 && this.ch() === "$" && this.s[this.i + 1] === "#") return this.readDollarSelectorKey();
     if (this.i >= this.n || this.isKeyStop()) return null;
     const start = this.i;
     let end = this.i;
@@ -901,6 +930,12 @@ class Parser {
           });
         }
         break;
+      }
+      // A stray root `}` is not the end of a block. Step over it so the rest of the file
+      // still compiles. The style pass reports the diagnostic.
+      if (!inBlock && this.ch() === "}") {
+        this.i++;
+        continue;
       }
       const before = this.i;
       const entry = this.parseOne(trivia);

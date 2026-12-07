@@ -191,3 +191,29 @@ test("the calc example compiles to D2 0.10.1", () => {
   const validated = spawnSync(TEST_D2, ["validate", file], { encoding: "utf8" });
   assert.equal(validated.status, 0, `${out.d2}\n${validated.stdout}\n${validated.stderr}`);
 });
+
+test("quoted hex colors and nested calc parentheses stay values", () => {
+  const out = resolved(`vars: {
+  base: "#336699"
+  unit: 4
+  accent: |calc darken(\${base}, 10)|
+  w: |calc \${unit} * (3 + 1)|
+  plain: |calc darken("#336699", 10)|
+}
+box: { style.fill: \${accent} }
+`);
+  assert.match(out, /accent: "#[0-9a-f]{6}"/);
+  assert.match(out, /w: 16/);
+  assert.match(out, /plain: "#[0-9a-f]{6}"/);
+  assert.match(out, /style\.fill: \${accent}/);
+  assert.doesNotMatch(out, /unterminated/);
+});
+
+test("a bare # in a calc expression is an invalid hex color", { timeout: 3000 }, () => {
+  const started = Date.now();
+  const out = compile("vars: {\n  c: |calc 1 + #|\n}\n", { banner: false });
+  assert.ok(Date.now() - started < 1000, "calc hung");
+  const messages = out.diagnostics.map((item) => item.message).join("\n");
+  assert.match(messages, /invalid hex color/);
+  assert.doesNotMatch(messages, /unterminated/);
+});

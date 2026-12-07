@@ -1,0 +1,66 @@
+{
+  "name": "D2CSS",
+  "scopeName": "source.d2css",
+  "patterns": [
+    { "include": "#comment" },
+    { "include": "#variable" },
+    { "include": "#string" },
+    { "include": "#selector" },
+    { "include": "#property" },
+    { "include": "#number" }
+  ],
+  "repository": {
+    "comment": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.d2css",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.line.number-sign.d2css",
+          "match": "#(?:[ \\t].*)?$"
+        }
+      ]
+    },
+    "variable": {
+      "name": "variable.other.d2css",
+      "match": "\\$\\{[^}]*\\}"
+    },
+    "string": {
+      "name": "string.quoted.d2css",
+      "match": "\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'"
+    },
+    "selector": {
+      "patterns": [
+        {
+          "name": "entity.name.tag.selector.d2css",
+          "match": "#[A-Za-z_][A-Za-z0-9_.-]*"
+        },
+        {
+          "name": "entity.other.attribute-name.class.d2css",
+          "match": "\\.[A-Za-z_][A-Za-z0-9_-]*"
+        },
+        {
+          "name": "entity.name.type.shape.d2css",
+          "match": "\\b[A-Za-z_][A-Za-z0-9_-]*\\b(?=\\s*[,{])"
+        },
+        {
+          "name": "keyword.operator.combinator.d2css",
+          "match": "<->|->|<-|--|>"
+        }
+      ]
+    },
+    "property": {
+      "match": "\\b([A-Za-z_][A-Za-z0-9_-]*(?:\\.[A-Za-z_][A-Za-z0-9_-]*)*)\\s*:",
+      "captures": {
+        "1": {
+          "name": "support.type.property-name.d2css"
+        }
+      }
+    },
+    "number": {
+      "name": "constant.numeric.d2css",
+      "match": "\\b\\d+(?:\\.\\d+)?\\b"
+    }
+  }
+}
