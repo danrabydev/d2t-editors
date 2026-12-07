@@ -1,16 +1,19 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { lstatSync, readFileSync, readdirSync } from "node:fs";
+import { lstatSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { compile } from "./compiler.ts";
 import { resolveCalc } from "./calc.ts";
 import { confineReader } from "./confine.ts";
+import { parseD2 } from "./d2-board.ts";
 import { evaluate } from "./evaluate.ts";
 import type { ReadFile } from "./imports.ts";
+import { applyRules } from "./style-apply.ts";
 import { emitStyleBlock } from "./style-block.ts";
-import { siblingD2css, stylesheetPaths } from "./style-rules.ts";
+import { collectRules, siblingD2css, stylesheetPaths } from "./style-rules.ts";
 import { applyStylePass } from "./styles.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -18,6 +21,7 @@ const bin = join(root, "bin", "d2t.mjs");
 
 /** SHA-256 of each example's compiled D2 before these passes existed. */
 const EXAMPLE_SHA256: Record<string, string> = {
+  "calc.d2t": "b427f9c82d5d395b196727f1aad7f2568c318bd00dfd110cdbf796e6db434ba6",
   "classes.d2t": "e9608ae0f799c6429ca013f97c717adf69d497b3afffaf460f474dd7a1433834",
   "compose.d2t": "8874508de301ed5c9f85e7da4cbecbc6d27b1b73747c9b0b08732611b1b42083",
   "flat.d2t": "85d0d4fdf582523b5f99ddd317cdcc271b6696c0083538ede819046a390c91d8",
@@ -89,7 +93,23 @@ test("stylesheet paths stay beside the diagram and calc is untouched", () => {
   ]);
   assert.deepEqual(stylesheetPaths({ filename: "/d/index.d2", imports: ["/d/lib.d2t"], skipSiblingD2css: true }), ["/d/lib.d2css"]);
   assert.equal(emitStyleBlock("a: A\n", []), "a: A\n");
-  assert.equal(evaluate("1 + 1", { get: () => undefined }), undefined);
+
+  const dir = mkdtempSync(join(tmpdir(), "d2t-css-"));
+  const filename = join(dir, "index.d2t");
+  const source = "app,: App\n";
+  writeFileSync(filename, source);
+  writeFileSync(join(dir, "index.d2css"), "#app { style.fill: red }\n");
+  const compiled = compile(source, { banner: false, filename, readFile });
+  const board = parseD2(compiled.d2);
+  assert.equal(board.boards[0]?.byPath.has("app"), true);
+  const rules = collectRules(board, { filename, source, readFile });
+  assert.equal(rules.some((rule) => rule.file === join(dir, "index.d2css") && !rule.error), true);
+  assert.equal(applyRules(board, []).length, 0);
+  assert.equal(emitStyleBlock(compiled.d2, []), compiled.d2);
+  const finished = applyStylePass(compiled.d2, { filename, source, readFile });
+  assert.match(finished, /app\.style\.fill: red/);
+  assert.equal(applyStylePass(compiled.d2, { filename: join(dir, "index.d2"), source: compiled.d2, readFile }), finished);
+  assert.equal(evaluate("1 + 1", { get: () => undefined }), 2);
 });
 
 test("--help documents --no-sibling-d2css", () => {

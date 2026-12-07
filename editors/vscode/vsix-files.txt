@@ -3,6 +3,7 @@ LICENSE
 README.md
 THIRD_PARTY_NOTICES.md
 dist/extension.js
+examples/calc.d2t
 examples/classes.d2t
 examples/compose.d2t
 examples/flat.d2t
