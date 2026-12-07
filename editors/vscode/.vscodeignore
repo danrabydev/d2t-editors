@@ -12,3 +12,4 @@ logo.png
 vsix-files.txt
 tsconfig.json
 scripts/**
+changelog.yml

@@ -2,6 +2,10 @@ name: release
 
 # pull_request, never pull_request_target: this workflow runs the pull request's
 # own code with read-only contents. Publish jobs do not run for pull requests.
+# workflow_call is how manual release runs this file against release/<version>.
+# A push made with the workflow token does not start this workflow. github.ref
+# stays the caller's ref, so the publish jobs also accept inputs.ref. A direct
+# workflow_dispatch of this file still runs tests only.
 on:
   pull_request:
   push:
@@ -9,13 +13,32 @@ on:
       - main
       - "release/**"
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: Full git ref to test and publish, such as refs/heads/release/0.4.0.
+        required: true
+        type: string
+    outputs:
+      package:
+        description: package job outcome
+        value: ${{ jobs.package.outputs.outcome }}
+      marketplace:
+        description: Visual Studio Marketplace publish outcome
+        value: ${{ jobs['publish-marketplace'].outputs.outcome }}
+      openvsx:
+        description: Open VSX publish outcome, or skipped when that job did not run
+        value: ${{ jobs['publish-openvsx'].outputs.outcome || 'skipped' }}
+      github_release:
+        description: GitHub release job outcome
+        value: ${{ jobs['github-release'].outputs.outcome }}
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/heads/release/') }}
+  group: release-${{ inputs.ref || github.ref }}
+  cancel-in-progress: ${{ !(startsWith(github.ref, 'refs/heads/release/') || startsWith(inputs.ref || '', 'refs/heads/release/')) }}
 
 env:
   D2_VERSION: "0.10.1"
@@ -31,6 +54,8 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
@@ -64,6 +89,8 @@ jobs:
         vscode: ["1.85.0", "stable"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
@@ -89,7 +116,7 @@ jobs:
 
   package:
     name: package
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) || startsWith(inputs.ref || '', 'refs/heads/release/')
     needs: [unit, host]
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -99,18 +126,27 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       pre_release: ${{ steps.version.outputs.pre_release }}
+      outcome: ${{ steps.outcome.outputs.outcome }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
       - name: Branch name must equal both package.json versions
         id: version
+        env:
+          RELEASE_REF: ${{ inputs.ref || '' }}
         run: |
           set -euo pipefail
           root="$(node -p "require('./package.json').version")"
           ext="$(node -p "require('./editors/vscode/package.json').version")"
-          branch="${GITHUB_REF_NAME}"
+          if [ -n "$RELEASE_REF" ]; then
+            branch="${RELEASE_REF#refs/heads/}"
+          else
+            branch="${GITHUB_REF_NAME}"
+          fi
           expected="release/${root}"
           if [ "$root" != "$ext" ]; then
             echo "package.json $root and editors/vscode/package.json $ext must match" >&2
@@ -177,13 +213,17 @@ jobs:
             editors/vscode/d2t-*.vsix
             editors/vscode/SHA256SUMS
           if-no-files-found: error
+      - name: Record job outcome
+        id: outcome
+        if: always()
+        run: echo "outcome=${{ job.status }}" >> "$GITHUB_OUTPUT"
 
   # Marketplace Trusted Publishing: repository danrabydev/d2t-editors,
   # workflow release.yml, environment marketplace. The marketplace environment
   # has a required reviewer and a release/* branch policy, like release.
   publish-marketplace:
     name: publish to the Visual Studio Marketplace
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) || startsWith(inputs.ref || '', 'refs/heads/release/')
     needs: [package]
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -192,8 +232,12 @@ jobs:
       contents: read
       actions: read
       id-token: write
+    outputs:
+      outcome: ${{ steps.outcome.outputs.outcome }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
@@ -215,12 +259,16 @@ jobs:
             args+=(--pre-release)
           fi
           "${args[@]}"
+      - name: Record job outcome
+        id: outcome
+        if: always()
+        run: echo "outcome=${{ job.status }}" >> "$GITHUB_OUTPUT"
 
   # Disabled until the repository variable PUBLISH_OPENVSX is set to the string "true".
   # OVSX_PAT is a secret on the release environment.
   publish-openvsx:
     name: publish to Open VSX
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/') && vars.PUBLISH_OPENVSX == 'true'
+    if: ((github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) || startsWith(inputs.ref || '', 'refs/heads/release/')) && vars.PUBLISH_OPENVSX == 'true'
     needs: [package]
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -228,8 +276,12 @@ jobs:
     permissions:
       contents: read
       actions: read
+    outputs:
+      outcome: ${{ steps.outcome.outputs.outcome }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
@@ -252,6 +304,10 @@ jobs:
             args+=(--pre-release)
           fi
           "${args[@]}"
+      - name: Record job outcome
+        id: outcome
+        if: always()
+        run: echo "outcome=${{ job.status }}" >> "$GITHUB_OUTPUT"
 
   # Creates or updates v<version> on this repository after a successful Marketplace publish.
   # Odd 0.x minors are pre-releases. An existing release is updated in place (--clobber).
@@ -259,8 +315,10 @@ jobs:
     name: github release
     if: |
       always() &&
-      github.event_name == 'push' &&
-      startsWith(github.ref, 'refs/heads/release/') &&
+      (
+        (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) ||
+        startsWith(inputs.ref || '', 'refs/heads/release/')
+      ) &&
       needs.publish-marketplace.result == 'success' &&
       (needs.publish-openvsx.result == 'success' || needs.publish-openvsx.result == 'skipped')
     needs: [package, publish-marketplace, publish-openvsx]
@@ -270,10 +328,15 @@ jobs:
     permissions:
       contents: write
       actions: read
+    outputs:
+      outcome: ${{ steps.outcome.outputs.outcome }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ inputs.ref || github.sha }}
+      - name: Resolve the commit to tag
+        id: commit
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: vsix
@@ -283,8 +346,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.package.outputs.version }}
           PRE_RELEASE: ${{ needs.package.outputs.pre_release }}
+          RELEASE_SHA: ${{ steps.commit.outputs.sha }}
+          RELEASE_REF: ${{ inputs.ref || '' }}
         run: |
           set -euo pipefail
+          if [ -n "$RELEASE_REF" ] && [ "$RELEASE_SHA" = "$GITHUB_SHA" ]; then
+            echo "ref ${RELEASE_REF} checked out as the caller commit ${GITHUB_SHA}; refusing to tag it" >&2
+            exit 1
+          fi
           ls -l dist-vsix
           echo "SHA256SUMS:"
           cat dist-vsix/SHA256SUMS
@@ -329,7 +398,7 @@ jobs:
               --repo "$GITHUB_REPOSITORY"
               --title "$tag"
               --notes-file release-notes.md
-              --target "$GITHUB_SHA"
+              --target "$RELEASE_SHA"
             )
             if [ "$PRE_RELEASE" = "true" ]; then
               edit_args+=(--prerelease)
@@ -345,10 +414,14 @@ jobs:
               --repo "$GITHUB_REPOSITORY"
               --title "$tag"
               --notes-file release-notes.md
-              --target "$GITHUB_SHA"
+              --target "$RELEASE_SHA"
             )
             if [ "${#prerelease_args[@]}" -gt 0 ]; then
               args+=("${prerelease_args[@]}")
             fi
             "${args[@]}"
           fi
+      - name: Record job outcome
+        id: outcome
+        if: always()
+        run: echo "outcome=${{ job.status }}" >> "$GITHUB_OUTPUT"
