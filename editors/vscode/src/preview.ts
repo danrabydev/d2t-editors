@@ -88,8 +88,8 @@ class Panel {
       { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true },
       { enableScripts: true, localResourceRoots: [], retainContextWhenHidden: false },
     );
-    this.panel.webview.html = previewHtml(randomBytes(16).toString("base64url"));
     this.panel.webview.onDidReceiveMessage((data: unknown) => this.onPageMessage(data));
+    this.panel.webview.html = previewHtml(randomBytes(16).toString("base64url"));
     this.panel.onDidDispose(() => this.dispose());
   }
 

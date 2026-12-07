@@ -269,3 +269,20 @@ test("page: d2's dark rules follow the VS Code theme, not the operating system",
   assert.deepEqual(JSON.parse(await pixel(applyColorScheme(svg, true))).slice(0, 3), [16, 32, 48]);
   assert.deepEqual(JSON.parse(await pixel(applyColorScheme(svg, false))).slice(0, 3), [255, 255, 255]);
 });
+
+test("page: a zoom that arrives before the diagram decodes is applied when the image loads", browser, async () => {
+  await load();
+  await deliver({ type: "zoom", action: "actual", source: "command" });
+  await deliver({ type: "zoom", action: "in", source: "command" });
+  const fresh = svg.replace("<svg ", '<svg data-once="zoom-before-decode" ');
+  await deliver({ type: "svg", base64: b64(fresh), width: W, height: H });
+  let width = 0;
+  for (let i = 0; i < 40 && !(width > W * 1.2); i++) {
+    width = (await snap()).w;
+    if (!(width > W * 1.2)) await sleep(50);
+  }
+  assert.ok(Math.abs(width / W - 1.25) < 0.02, `queued zoom applied, width ${width}`);
+  const view = (await posts()).filter((m) => m.type === "view").pop();
+  assert.equal(view?.view?.mode, "manual");
+  assert.equal(view?.view?.zoom, 1.25);
+});
