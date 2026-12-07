@@ -45,11 +45,15 @@ export interface BoardEdge {
   to: string;
   /** `<-` is stored as `->` with the endpoints swapped. */
   direction: "->" | "<->" | "--";
-  /** Index among the same from, to, and direction, in source order. */
+  /** Index among the same from, to, and direction, in the order d2 uses. */
   index: number;
   label: string | null;
   classes: string[];
   fields: Field[];
+  /** Byte offset of the edge, or of the import that spread it. */
+  offset: number;
+  /** Tie-break when two edges share an offset. */
+  seq: number;
 }
 
 export interface GlobSegment {
@@ -84,6 +88,8 @@ export interface BoardImport {
   file: string;
   partial: string[];
   quoted: boolean;
+  /** Byte offset of the import statement. Edges spread here, not after every local edge. */
+  offset: number;
 }
 
 export interface Board {
@@ -178,7 +184,7 @@ export function parseD2(d2: string, options: ParseOptions = {}): BoardModel {
 export function loadImports(model: BoardModel, readFile: ReadFile, fromFile: string): void {
   const board = model.boards[0];
   if (!board) return;
-  absorbImports(board, readFile, fromFile, new Set());
+  absorbImports(board, readFile, fromFile, new Set(), 0, model.diagnostics);
   finalize(board);
 }
 
@@ -232,18 +238,19 @@ function makeNode(nodePath: string, parent: string | null): BoardNode {
 }
 
 function finalize(board: Board): void {
-  const drop = new Set<string>();
   applyEffective(board);
+  const byPath = new Map(board.nodes.map((node) => [node.path.toLowerCase(), node]));
+  const drop = new Set<string>();
   for (const node of board.nodes) {
-    if (node.effectiveShape !== "sql-table" && node.effectiveShape !== "class") continue;
-    const stack = [...node.children];
-    while (stack.length) {
-      const child = stack.pop()!;
-      const key = child.toLowerCase();
-      if (drop.has(key)) continue;
-      drop.add(key);
-      const found = board.byPath.get(key);
-      if (found) stack.push(...found.children);
+    let parentPath = node.parent;
+    while (parentPath) {
+      const parent = byPath.get(parentPath.toLowerCase());
+      if (!parent) break;
+      if (parent.effectiveShape === "sql-table" || parent.effectiveShape === "class") {
+        drop.add(node.path.toLowerCase());
+        break;
+      }
+      parentPath = parent.parent;
     }
   }
   if (drop.size) {
@@ -252,6 +259,7 @@ function finalize(board: Board): void {
       (edge) => !drop.has(edge.from.toLowerCase()) && !drop.has(edge.to.toLowerCase()),
     );
   }
+  reindexEdges(board);
   rebuild(board);
 }
 
@@ -413,16 +421,27 @@ class Scan {
         this.finishTail();
         continue;
       }
-      if (this.parseEdgeChain(board, node, key)) continue;
+      if (this.parseEdgeChain(board, node, key, start)) continue;
       const head = key.length === 1 ? key[0].text : "";
       const headKey = head.toLowerCase();
       if (mode === "map" && KEYWORDS.has(headKey) && key.length === 1) {
         this.parseKeyword(board, headKey);
         continue;
       }
-      if (captureStrips && !node && mode === "map" && key.length === 1 && (headKey === "stylesheet" || head.startsWith("$"))) {
+      if (captureStrips && !node && mode === "map" && key.length === 1 && headKey === "stylesheet") {
         this.consumeRestOfEntry();
         this.model.strips.push({ start, end: this.i });
+        continue;
+      }
+      if (captureStrips && !node && mode === "map" && key.length === 1 && head.startsWith("$")) {
+        const dollarTail = this.readTail();
+        if (dollarTail.label == null && dollarTail.block) {
+          this.consumeOpened(dollarTail);
+          this.finishTail();
+          this.model.strips.push({ start, end: this.i });
+          continue;
+        }
+        this.absorbMap(board, node, key, dollarTail, start);
         continue;
       }
       const tail = this.readTail();
@@ -493,6 +512,7 @@ class Scan {
             file: spec.file,
             partial: spec.partial,
             quoted: spec.quoted,
+            offset: start,
           });
         } else target.label = tail.label;
       } else target.label = unquote(tail.label);
@@ -596,6 +616,7 @@ class Scan {
   }
 
   private parseSpread(board: Board, node: BoardNode | null): void {
+    const offset = this.i;
     this.i += 3;
     this.hspace();
     if (this.ch() !== "@") return;
@@ -610,6 +631,7 @@ class Scan {
       file: parts.file,
       partial: parts.partial,
       quoted: spec.quoted,
+      offset,
     });
     this.finishTail();
   }
@@ -720,8 +742,8 @@ class Scan {
       const canon = canonEnds(left, arrows[pair] ?? "->", right);
       const edge =
         index == null || index === "*"
-          ? this.addEdge(board, canon.from, canon.to, canon.direction, tail.label)
-          : this.ensureEdge(board, canon.from, canon.to, canon.direction, index, tail.label);
+          ? this.addEdge(board, canon.from, canon.to, canon.direction, tail.label, start)
+          : this.ensureEdge(board, canon.from, canon.to, canon.direction, index, tail.label, start);
       if (field && tail.label != null && (index == null || index === "*" || edge.index === index)) {
         this.setEdgeField(edge, field, tail.label, start);
       }
@@ -731,7 +753,7 @@ class Scan {
     return true;
   }
 
-  private parseEdgeChain(board: Board, node: BoardNode | null, first: Seg[]): boolean {
+  private parseEdgeChain(board: Board, node: BoardNode | null, first: Seg[], offset: number): boolean {
     const save = this.i;
     this.hspace();
     const arrow = this.matchArrow();
@@ -793,7 +815,7 @@ class Scan {
       const right = qualify(node?.path ?? "", endpoints[pair + 1] ?? []);
       if (!left || !right) continue;
       const canon = canonEnds(left, arrows[pair] ?? "->", right);
-      const edge = this.addEdge(board, canon.from, canon.to, canon.direction, pair === 0 ? tail.label : null);
+      const edge = this.addEdge(board, canon.from, canon.to, canon.direction, pair === 0 ? tail.label : null, offset);
       if (pair === 0) shared = edge;
     }
     if (shared && tail.block) this.parseEdgeBlock(board, shared);
@@ -812,7 +834,14 @@ class Scan {
     if (dummy.label && !edge.label) edge.label = dummy.label;
   }
 
-  private addEdge(board: Board, from: string, to: string, direction: BoardEdge["direction"], label: string | null): BoardEdge {
+  private addEdge(
+    board: Board,
+    from: string,
+    to: string,
+    direction: BoardEdge["direction"],
+    label: string | null,
+    offset: number,
+  ): BoardEdge {
     const key = edgeKey(from, to, direction);
     const index = this.edgeCount.get(key) ?? 0;
     this.edgeCount.set(key, index + 1);
@@ -828,6 +857,8 @@ class Scan {
       label: label == null ? null : unquote(label),
       classes: [],
       fields: [],
+      offset,
+      seq: takeSeq(),
     };
     board.edges.push(edge);
     return edge;
@@ -840,6 +871,7 @@ class Scan {
     direction: BoardEdge["direction"],
     index: number,
     label: string | null,
+    offset: number,
   ): BoardEdge {
     const found = board.edges.find(
       (edge) =>
@@ -853,10 +885,10 @@ class Scan {
       return found;
     }
     while ((this.edgeCount.get(edgeKey(from, to, direction)) ?? 0) < index) {
-      this.addEdge(board, from, to, direction, null);
+      this.addEdge(board, from, to, direction, null, offset);
     }
-    if ((this.edgeCount.get(edgeKey(from, to, direction)) ?? 0) === index) return this.addEdge(board, from, to, direction, label);
-    return this.addEdge(board, from, to, direction, label);
+    if ((this.edgeCount.get(edgeKey(from, to, direction)) ?? 0) === index) return this.addEdge(board, from, to, direction, label, offset);
+    return this.addEdge(board, from, to, direction, label, offset);
   }
 
   private setEdgeField(edge: BoardEdge, prop: string, value: string, offset: number): void {
@@ -1292,6 +1324,71 @@ function edgeKey(from: string, to: string, direction: string): string {
   return `${from.toLowerCase()}\0${to.toLowerCase()}\0${direction}`;
 }
 
+let edgeSerial = 0;
+
+function takeSeq(): number {
+  edgeSerial += 1;
+  return edgeSerial;
+}
+
+/** Number each pair in source order. Imported edges keep the import's offset. */
+function reindexEdges(board: Board): void {
+  const groups = new Map<string, BoardEdge[]>();
+  const sorted = [...board.edges].sort((a, b) => a.offset - b.offset || a.seq - b.seq);
+  for (const edge of sorted) {
+    const key = edgeKey(edge.from, edge.to, edge.direction);
+    const list = groups.get(key) ?? [];
+    edge.index = list.length;
+    list.push(edge);
+    groups.set(key, list);
+  }
+  board.edges = sorted;
+}
+
+const MAX_IMPORT_DEPTH = 32;
+
+/**
+ * d2 merges an imported edge into the same index when that connection already
+ * exists earlier in the file. Extra imported edges are inserted at the import,
+ * ahead of edges written after it.
+ */
+function spliceImportedEdges(board: Board, importOffset: number, incoming: BoardEdge[]): void {
+  const groups = new Map<string, BoardEdge[]>();
+  for (const edge of incoming) {
+    const key = edgeKey(edge.from, edge.to, edge.direction);
+    const list = groups.get(key) ?? [];
+    list.push(edge);
+    groups.set(key, list);
+  }
+  for (const [key, group] of groups) {
+    group.sort((a, b) => a.index - b.index || a.seq - b.seq);
+    const prior = board.edges
+      .filter((edge) => edgeKey(edge.from, edge.to, edge.direction) === key && edge.offset < importOffset)
+      .sort((a, b) => a.offset - b.offset || a.seq - b.seq);
+    for (let i = 0; i < group.length; i++) {
+      const src = group[i];
+      if (i < prior.length) {
+        const dst = prior[i];
+        if (src.label != null) dst.label = src.label;
+        for (const field of src.fields) {
+          const at = dst.fields.findIndex((item) => item.path === field.path);
+          if (at >= 0) dst.fields[at] = { ...field };
+          else dst.fields.push({ ...field });
+        }
+        if (src.classes.length) dst.classes = [...src.classes];
+      } else {
+        board.edges.push({
+          ...src,
+          fields: src.fields.map((field) => ({ ...field })),
+          classes: [...src.classes],
+          offset: importOffset,
+          seq: takeSeq(),
+        });
+      }
+    }
+  }
+}
+
 function splitSpec(spec: string, quoted: boolean): { file: string; partial: string[] } {
   if (quoted) {
     const file = spec.endsWith(".d2") || spec.endsWith(".d2t") ? spec : `${spec}.d2`;
@@ -1393,8 +1490,15 @@ function globText(pattern: string, text: string): boolean {
   return new RegExp(`^${body}$`, "i").test(text);
 }
 
-function absorbImports(board: Board, readFile: ReadFile, fromFile: string, stack: Set<string>): void {
-  const pending = [...board.imports];
+function absorbImports(
+  board: Board,
+  readFile: ReadFile,
+  fromFile: string,
+  stack: Set<string>,
+  depth: number,
+  diagnostics: Diagnostic[],
+): void {
+  const pending = [...board.imports].sort((a, b) => a.offset - b.offset);
   for (const spec of pending) {
     if (spec.file.endsWith(".d2t")) continue;
     const abs = path.resolve(path.dirname(fromFile), spec.file);
@@ -1404,7 +1508,20 @@ function absorbImports(board: Board, readFile: ReadFile, fromFile: string, stack
     const parsed = parseD2(got.text);
     const imported = parsed.boards[0];
     if (!imported) continue;
-    absorbImports(imported, readFile, abs, new Set([...stack, abs]));
+    if (depth + 1 >= MAX_IMPORT_DEPTH) {
+      if (imported.imports.some((item) => !item.file.endsWith(".d2t"))) {
+        diagnostics.push({
+          severity: "warning",
+          message: `stylesheet: import nesting exceeds ${MAX_IMPORT_DEPTH}`,
+          line: 1,
+          column: 1,
+          offset: 0,
+          length: 1,
+        });
+      }
+    } else {
+      absorbImports(imported, readFile, abs, new Set([...stack, abs]), depth + 1, diagnostics);
+    }
     finalize(imported);
     mergeImport(board, imported, spec);
   }
@@ -1446,25 +1563,26 @@ function mergeImport(board: Board, imported: Board, spec: BoardImport): void {
       board.byPath.set(next.toLowerCase(), created);
     } else applyImportedFields(existing, node.fields);
   }
-  for (const edge of imported.edges) {
+  const incoming: BoardEdge[] = [];
+  for (const edge of [...imported.edges].sort((a, b) => a.index - b.index || a.seq - b.seq)) {
     const from = rewriteEnd(edge.from, takenRoot, dest, mapPath);
     const to = rewriteEnd(edge.to, takenRoot, dest, mapPath);
     if (!from || !to) continue;
     if (!board.byPath.has(from.toLowerCase())) ensure(board, "", from.split("."));
     if (!board.byPath.has(to.toLowerCase())) ensure(board, "", to.split("."));
-    const index = board.edges.filter(
-      (item) => item.from.toLowerCase() === from.toLowerCase() && item.to.toLowerCase() === to.toLowerCase() && item.direction === edge.direction,
-    ).length;
-    board.edges.push({
+    incoming.push({
       from: board.byPath.get(from.toLowerCase())?.path ?? from,
       to: board.byPath.get(to.toLowerCase())?.path ?? to,
       direction: edge.direction,
-      index,
+      index: edge.index,
       label: edge.label,
       classes: [...edge.classes],
       fields: edge.fields.map((field) => ({ ...field })),
+      offset: spec.offset,
+      seq: edge.seq,
     });
   }
+  spliceImportedEdges(board, spec.offset, incoming);
   const only = new Set<string>([...mapPath.values()].map((item) => item.toLowerCase()));
   if (spec.kind === "regular") only.add(dest.toLowerCase());
   for (const glob of imported.globs) {

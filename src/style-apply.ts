@@ -27,12 +27,38 @@ export function applyRules(model: BoardModel, rules: readonly StyleRule[]): Styl
   return [...wins.values()];
 }
 
+/** First segments that set a field. Anything else is a new object, which d2 would render as a shape. */
+const FIELD_ROOT = new Set([
+  "style",
+  "label",
+  "icon",
+  "tooltip",
+  "link",
+  "near",
+  "width",
+  "height",
+  "direction",
+  "constraint",
+  "top",
+  "left",
+  "grid-rows",
+  "grid-columns",
+  "grid-gap",
+  "vertical-gap",
+  "horizontal-gap",
+]);
+
+function writableField(property: string): boolean {
+  const root = property.split(".")[0] ?? "";
+  return FIELD_ROOT.has(root);
+}
+
 function applyNode(board: Board, parsed: ParsedSelector, selector: NodeSelector, rule: StyleRule, wins: Map<string, StyleWrite>): void {
   for (const node of candidateNodes(board, parsed.bucket)) {
     if (!matchesNode(selector, node, board)) continue;
     for (const decl of rule.declarations) {
       const property = normalizeProp(decl.property);
-      if (!property || !decl.value.trim()) continue;
+      if (!property || !decl.value.trim() || !writableField(property)) continue;
       if (node.fields.some((field) => field.path === property)) continue;
       if (globBlocksNode(board, node, property)) continue;
       put(wins, node.path, property, decl.value.trim());
@@ -49,7 +75,7 @@ function applyEdge(board: Board, parsed: ParsedSelector, selector: EdgeSelector,
     if (!matchesEdge(selector, edge, board)) continue;
     for (const decl of rule.declarations) {
       const property = normalizeProp(decl.property);
-      if (!property || !decl.value.trim()) continue;
+      if (!property || !decl.value.trim() || !writableField(property)) continue;
       if (edge.fields.some((field) => field.path === property)) continue;
       if (globBlocksEdge(board, edge, property)) continue;
       put(wins, edgeRef(edge), property, decl.value.trim());

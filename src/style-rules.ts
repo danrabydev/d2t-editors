@@ -214,10 +214,8 @@ function extractD2tRules(source: string, filename: string | undefined): StyleRul
       rules.push(...parseStylesheetBlock(source, start < 0 ? key.end : start, block, filename));
       continue;
     }
-    if (name.startsWith("$")) {
-      const selector = dollarSelector(name);
-      const decls = block != null ? flattenDecls(block) : value ? [{ property: selector, value }] : [];
-      if (block != null) rules.push(...compileRule(selector, decls, "file", filename, at));
+    if (name.startsWith("$") && block != null && value == null) {
+      rules.push(...compileRule(dollarSelector(name), flattenDecls(block), "file", filename, at));
     }
   }
   return rules;
@@ -333,10 +331,13 @@ function walkDecls(body: string, prefix: string, out: StyleDeclaration[]): void 
   }
 }
 
-function parseOne(text: string, index: number): { selector: ParsedSelector; end: number } | { error: string } {
+const MAX_SELECTOR_DEPTH = 64;
+
+function parseOne(text: string, index: number, depth = 0): { selector: ParsedSelector; end: number } | { error: string } {
+  if (depth > MAX_SELECTOR_DEPTH) return { error: `selector nesting exceeds ${MAX_SELECTOR_DEPTH}` };
   let i = skipWs(text, index);
   if (text[i] === "(") {
-    const inner = parseOne(text, i + 1);
+    const inner = parseOne(text, i + 1, depth + 1);
     if ("error" in inner) return inner;
     if (inner.selector.kind !== "edge") return { error: `expected an edge inside parentheses in "${text}"` };
     i = skipWs(text, inner.end);

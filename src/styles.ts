@@ -43,7 +43,7 @@ function runStylePass(d2: string, input: StylePassInput): PassResult {
   const model = parseD2(d2, { omitStyleSyntax: omit });
   if (input.readFile && input.filename) loadImports(model, input.readFile, input.filename);
   const rules = collectRules(model, input);
-  const diagnostics: Diagnostic[] = [];
+  const diagnostics: Diagnostic[] = [...model.diagnostics];
   for (const rule of rules) {
     if (rule.error) diagnostics.push(ruleIssue(rule));
   }

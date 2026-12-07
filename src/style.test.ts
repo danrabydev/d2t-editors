@@ -407,6 +407,111 @@ test("examples/style validates with d2", () => {
   assert.equal(/overwritten|warning/i.test(`${validated.stdout}\n${validated.stderr}`), false);
 });
 
+test("imported edges use d2's indexes", () => {
+  const dir = mkdtempSync(join(tmpdir(), "d2t-eidx-"));
+  writeFileSync(join(dir, "lib.d2"), "a -> b: imported\n");
+  const first = "...@lib\na -> b: local\n";
+  const firstModel = parseD2(first);
+  loadImports(firstModel, readFile, join(dir, "first.d2"));
+  const firstEdges = firstModel.boards[0].edges.filter((edge) => edge.from === "a" && edge.to === "b");
+  assert.deepEqual(
+    firstEdges.map((edge) => [edge.index, edge.label]),
+    [
+      [0, "imported"],
+      [1, "local"],
+    ],
+  );
+  writeFileSync(join(dir, "first.d2css"), `#a -> #b[0] { style.stroke: "#ff0000" }\n#a -> #b[1] { style.stroke: "#0000ff" }\n`);
+  const firstOut = pass(first, { filename: join(dir, "first.d2") });
+  assert.match(firstOut, /^\(a -> b\)\[0\]\.style\.stroke: "#ff0000"$/m);
+  assert.match(firstOut, /^\(a -> b\)\[1\]\.style\.stroke: "#0000ff"$/m);
+
+  const local = "a -> b: local\n...@lib\n";
+  const localModel = parseD2(local);
+  loadImports(localModel, readFile, join(dir, "local.d2"));
+  const localEdges = localModel.boards[0].edges.filter((edge) => edge.from === "a" && edge.to === "b");
+  assert.equal(localEdges.length, 1);
+  assert.equal(localEdges[0].index, 0);
+  assert.equal(localEdges[0].label, "imported");
+  writeFileSync(join(dir, "local.d2css"), `#a -> #b { style.stroke: "#ff0000" }\n`);
+  const localOut = pass(local, { filename: join(dir, "local.d2") });
+  assert.match(localOut, /^\(a -> b\)\[0\]\.style\.stroke: "#ff0000"$/m);
+  assert.equal(localOut.includes("[1]"), false);
+  if (!TEST_D2) return;
+  for (const [name, text] of [
+    ["first.d2", firstOut],
+    ["local.d2", localOut],
+  ] as const) {
+    const file = join(dir, name);
+    writeFileSync(file, text);
+    const validated = spawnSync(TEST_D2, ["validate", file], { encoding: "utf8" });
+    assert.equal(validated.status, 0, `${name}\n${validated.stdout}${validated.stderr}`);
+  }
+});
+
+test("a rule cannot introduce an object, and sql columns are not shapes", () => {
+  const dir = mkdtempSync(join(tmpdir(), "d2t-obj-"));
+  writeFileSync(join(dir, "a.d2css"), `rectangle {\n  extra: hello\n  style.fill: "#0000ff"\n}\n`);
+  const out = pass("a: A\n", { filename: join(dir, "a.d2") });
+  assert.match(out, /^a\.style\.fill: "#0000ff"$/m);
+  assert.equal(out.includes("extra"), false);
+
+  const table = "t: {\n  shape: sql_table\n  id: int { constraint: primary_key }\n}\n";
+  writeFileSync(join(dir, "t.d2css"), "rectangle { style.fill: red }\n");
+  const tableOut = pass(table, { filename: join(dir, "t.d2") });
+  assert.equal(tableOut, table);
+});
+
+test("only a bare $selector block is a style rule", () => {
+  const dir = mkdtempSync(join(tmpdir(), "d2t-dollar-keep-"));
+  const filename = join(dir, "app.d2t");
+  const source = `$price: Price {
+  shape: circle
+}
+$circle: red
+app: App
+`;
+  writeFileSync(filename, source);
+  const compiled = compile(source, { banner: false, filename, readFile });
+  const styled = styledResult(compiled, { filename, source, readFile });
+  assert.equal(styled.ok, true, JSON.stringify(styled.diagnostics));
+  assert.equal(styled.d2, compiled.d2);
+  assert.match(styled.d2, /\$price/);
+  assert.match(styled.d2, /\$circle/);
+
+  const ruled = `$circle {
+  style.stroke: "#ff0000"
+}
+app: App { shape: circle }
+`;
+  const ruledFile = join(dir, "ruled.d2t");
+  writeFileSync(ruledFile, ruled);
+  const ruledCompiled = compile(ruled, { banner: false, filename: ruledFile, readFile });
+  const ruledStyled = styledResult(ruledCompiled, { filename: ruledFile, source: ruled, readFile });
+  assert.match(ruledStyled.d2, /^app\.style\.stroke: "#ff0000"$/m);
+  assert.equal(ruledStyled.d2.includes("$circle"), false);
+});
+
+test("d2 folds path case, and import or selector depth cannot overflow the stack", () => {
+  const dir = mkdtempSync(join(tmpdir(), "d2t-case-"));
+  writeFileSync(join(dir, "a.d2css"), `#app { style.fill: "#0000ff" }\n`);
+  const out = pass("App: One\n", { filename: join(dir, "a.d2") });
+  assert.match(out, /^App\.style\.fill: "#0000ff"$/m);
+  assert.equal(out.includes("\napp.style"), false);
+
+  let name = "n0.d2";
+  writeFileSync(join(dir, name), "x: X\n");
+  for (let i = 1; i <= 40; i++) {
+    const next = `n${i}.d2`;
+    writeFileSync(join(dir, next), `...@n${i - 1}\n`);
+    name = next;
+  }
+  assert.doesNotThrow(() => pass(`...@${name}\n`, { filename: join(dir, "top.d2") }));
+  const nested = `${"(".repeat(80)}#a -> #b${")".repeat(80)}`;
+  const parsed = parseSelector(nested);
+  assert.equal(parsed.ok, false);
+});
+
 test("later rules replace earlier ones in one block", () => {
   const dir = mkdtempSync(join(tmpdir(), "d2t-last-"));
   writeFileSync(join(dir, "a.d2css"), "circle { style.fill: red }\ncircle { style.fill: blue }\n");
