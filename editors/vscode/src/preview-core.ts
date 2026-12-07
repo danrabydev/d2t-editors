@@ -240,10 +240,24 @@ const PAGE_JS = `
   const buttons = { out: $("zoom-out"), in: $("zoom-in"), actual: $("actual"), fit: $("fit"), refresh: $("refresh"), save: $("save") };
   const MARGIN = 12;
   let size = null, mode = "fit", zoom = 1, hasSvg = false, restored = false, seq = 0, lastKey = null, panned = false, reportTimer = 0;
+  // VS Code 1.85 holds messages sent before the frame loads and then delivers them in one burst,
+  // so a zoom often arrives in the same turn as the svg, before the image has decoded (size is
+  // still null). Those commands are kept and run once the image is shown. A refresh must not
+  // clear a view report that is still waiting to be sent.
+  let pending = [];
 
-  function report() {
+  function sendView() {
+    api.postMessage({ type: "view", view: { mode, zoom, x: viewport.scrollLeft, y: viewport.scrollTop } });
+  }
+  function report(wait) {
     clearTimeout(reportTimer);
-    reportTimer = setTimeout(() => api.postMessage({ type: "view", view: { mode, zoom, x: viewport.scrollLeft, y: viewport.scrollTop } }), 120);
+    reportTimer = 0;
+    if (wait) reportTimer = setTimeout(sendView, 120);
+    else sendView();
+  }
+  function whenReady(run) {
+    if (size) run();
+    else pending.push(run);
   }
   function apply() {
     if (!size) return;
@@ -256,30 +270,34 @@ const PAGE_JS = `
     buttons.in.disabled = zoom >= V.ZOOM_MAX;
   }
   function setZoom(next, pointer) {
-    if (!size) return;
-    const old = zoom;
-    mode = "manual";
-    zoom = V.clampZoom(next);
-    const at = pointer || { x: viewport.clientWidth / 2, y: viewport.clientHeight / 2 };
-    const left = viewport.scrollLeft, top = viewport.scrollTop;
-    apply();
-    viewport.scrollLeft = V.anchoredScroll(left, at.x, old, zoom);
-    viewport.scrollTop = V.anchoredScroll(top, at.y, old, zoom);
-    report();
+    whenReady(() => {
+      const old = zoom;
+      mode = "manual";
+      zoom = V.clampZoom(next);
+      const at = pointer || { x: viewport.clientWidth / 2, y: viewport.clientHeight / 2 };
+      const left = viewport.scrollLeft, top = viewport.scrollTop;
+      apply();
+      viewport.scrollLeft = V.anchoredScroll(left, at.x, old, zoom);
+      viewport.scrollTop = V.anchoredScroll(top, at.y, old, zoom);
+      report(false);
+    });
   }
   function fit() {
-    if (!size) return;
-    mode = "fit";
-    apply();
-    viewport.scrollLeft = 0;
-    viewport.scrollTop = 0;
-    report();
+    whenReady(() => {
+      mode = "fit";
+      apply();
+      viewport.scrollLeft = 0;
+      viewport.scrollTop = 0;
+      report(false);
+    });
   }
   function perform(action) {
-    if (action.type === "zoom") setZoom(V.stepZoom(zoom, action.dir));
-    else if (action.type === "actual") setZoom(1);
-    else if (action.type === "fit") fit();
-    else if (action.type === "scroll") { viewport.scrollBy(action.dx, action.dy); report(); }
+    whenReady(() => {
+      if (action.type === "zoom") setZoom(V.stepZoom(zoom, action.dir));
+      else if (action.type === "actual") setZoom(1);
+      else if (action.type === "fit") fit();
+      else if (action.type === "scroll") { viewport.scrollBy(action.dx, action.dy); report(true); }
+    });
   }
   function setSaveEnabled() { buttons.save.disabled = !hasSvg; }
 
@@ -296,7 +314,7 @@ const PAGE_JS = `
     if (panned) { panned = false; return; }
     perform(mode === "fit" ? { type: "actual" } : { type: "fit" });
   });
-  viewport.addEventListener("scroll", report);
+  viewport.addEventListener("scroll", () => report(true));
   viewport.addEventListener("wheel", (e) => {
     if (!(e.ctrlKey || e.metaKey)) return;
     e.preventDefault();
@@ -336,6 +354,7 @@ const PAGE_JS = `
   window.addEventListener("resize", () => { if (mode === "fit") apply(); });
 
   function show(m) {
+    if (size) report(false);
     const token = ++seq;
     const next = new Image();
     next.onload = () => {
@@ -356,6 +375,9 @@ const PAGE_JS = `
       apply();
       viewport.scrollLeft = view ? view.x : left;
       viewport.scrollTop = view ? view.y : top;
+      const queued = pending.splice(0, pending.length);
+      for (const run of queued) run();
+      if (!queued.length) report(false);
     };
     next.onerror = () => {
       if (token !== seq) return;
@@ -395,7 +417,17 @@ const PAGE_JS = `
     }
   });
   setSaveEnabled();
-  api.postMessage({ type: "ready" });
+  // Ready means this document can receive messages. VS Code 1.85 flushes messages it queued
+  // during load on the load event, or after 200ms if it missed that event. Say ready then,
+  // once, so the diagram is sent to a frame that is actually listening.
+  let saidReady = false;
+  function sayReady() {
+    if (saidReady) return;
+    saidReady = true;
+    api.postMessage({ type: "ready" });
+  }
+  window.addEventListener("load", sayReady);
+  setTimeout(sayReady, 200);
 `;
 
 /**
