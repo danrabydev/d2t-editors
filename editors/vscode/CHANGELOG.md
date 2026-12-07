@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.3
+
+- test: fix flaky macOS zoom host test (#7)
+- ci: manual release workflow (#6)
+- test: decouple changelog tests from the live changelog (#9)
+
 ## 0.3.2
 
 Pre-release (odd minor). Snippets that build a preview legend for the built-in colors and icons.

@@ -2,6 +2,11 @@
 # editors/vscode/CHANGELOG.md is generated from this file.
 # Edit this file, then run: node --experimental-strip-types editors/vscode/scripts/changelog.ts
 releases:
+  - version: "0.3.3"
+    changes:
+      - "test: fix flaky macOS zoom host test (#7)"
+      - "ci: manual release workflow (#6)"
+      - "test: decouple changelog tests from the live changelog (#9)"
   - version: "0.3.2"
     summary: "Pre-release (odd minor). Snippets that build a preview legend for the built-in colors and icons."
     changes:
