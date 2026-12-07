@@ -29,9 +29,9 @@ A push made with the workflow token does not start other workflows, so the same 
 
 Those environments decide which branches may deploy from the run's ref. For this workflow that ref is `main`, not `release/<version>`. Add `main` to the deployment branches for `marketplace` and `release`, beside `release/*`, before the first run. The publish jobs still run only for a push to `release/*` or for this call. A push or pull request to `main` does not publish.
 
-If the tests, the package job, Marketplace publish, and the GitHub release all succeed, and Open VSX either succeeds or was skipped, the workflow opens a pull request from `release/<version>` into `main`. Merging that pull request is what updates `main`. If any of those jobs fail, the pull request is not opened and `main` stays as it is. The `release/<version>` branch is left in place. To retry, delete `release/<version>` as an admin, then run manual release again. A published tag is not removed.
+If the tests, the package job, Marketplace publish, and the GitHub release all succeed, and Open VSX either succeeds or was skipped, the workflow opens a pull request from `release/<version>` into `main` and merges it with a merge commit. That merge updates `main` and keeps the release branch history, so the published tag stays an ancestor of `main`. If that pull request is already open, the job merges it. If the merge is refused, the job fails and prints the pull request URL. If any of those jobs fail, the pull request is not opened and `main` stays as it is. The `release/<version>` branch is left in place. To retry, delete `release/<version>` as an admin, then run manual release again. A published tag is not removed.
 
-The pull request is opened with the workflow token, which does not start `pull_request` workflows. The release run already tested that commit. A manual dispatch of **release** on the release branch re-runs CI only and does not publish again.
+The pull request is opened with the workflow token, which does not start `pull_request` workflows. The release run already tested that commit, so the merge does not wait for checks. A manual dispatch of **release** on the release branch re-runs CI only and does not publish again.
 
 No new secrets. Open VSX still uses `OVSX_PAT` on the `release` environment.
 

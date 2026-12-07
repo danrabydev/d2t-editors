@@ -1,9 +1,9 @@
 name: manual release
 
 # Cuts release/<version> from main, runs release.yml on that ref, and opens a
-# pull request back into main only after publish succeeds. A push made with
-# the workflow token does not start other workflows, so this run calls
-# release.yml instead of waiting for that push.
+# pull request back into main only after publish succeeds, then merge-commits
+# it. A push made with the workflow token does not start other workflows, so
+# this run calls release.yml instead of waiting for that push.
 on:
   workflow_dispatch:
     inputs:
@@ -69,8 +69,11 @@ jobs:
 
   # package needs the test jobs, so a successful package means those passed.
   # Open VSX stays optional: skipped counts, same as the github-release job.
+  # Merge with a merge commit so the release branch history and tag stay
+  # ancestors of main. A pull request opened with the workflow token does not
+  # run checks; this ref already passed the full matrix before publish.
   backmerge:
-    name: open pull request
+    name: open and merge pull request
     needs: [prepare, publish]
     if: |
       needs.publish.result == 'success' &&
@@ -81,25 +84,40 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: read
+      contents: write
       pull-requests: write
     steps:
-      - name: Open the pull request into main
+      - name: Open and merge the pull request into main
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
           head="release/${VERSION}"
-          existing="$(gh pr list --repo "$GITHUB_REPOSITORY" --base main --head "${GITHUB_REPOSITORY_OWNER}:${head}" --json number --jq '.[0].number')"
-          if [ -n "$existing" ] && [ "$existing" != "null" ]; then
-            echo "pull request #${existing} is already open"
-            exit 0
-          fi
-          body="$(mktemp)"
-          cat > "$body" <<EOF
+          number="$(gh pr list --repo "$GITHUB_REPOSITORY" --base main --head "${GITHUB_REPOSITORY_OWNER}:${head}" --json number --jq '.[0].number')"
+          if [ -z "$number" ] || [ "$number" = "null" ]; then
+            body="$(mktemp)"
+            cat > "$body" <<EOF
           Published ${VERSION}. This merges \`${head}\` back into main.
 
           The release branch carries the version bump and the generated changelog. main changes when this pull request is merged.
           EOF
-          gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$head" --title "Release ${VERSION}" --body-file "$body"
+            url="$(gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$head" --title "Release ${VERSION}" --body-file "$body")"
+            number="${url##*/}"
+          else
+            url="$(gh pr view "$number" --repo "$GITHUB_REPOSITORY" --json url --jq '.url')"
+            echo "pull request #${number} is already open"
+          fi
+          if [[ ! "$number" =~ ^[0-9]+$ ]]; then
+            echo "Could not determine the pull request number for ${url}" >&2
+            echo "::error::Could not determine the pull request number for ${url}"
+            exit 1
+          fi
+          echo "pull request: ${url}"
+          # Merge commit, not squash: keep release/<version> history and tag ancestry.
+          if ! gh pr merge "$number" --repo "$GITHUB_REPOSITORY" --merge; then
+            echo "Refused to merge ${url}" >&2
+            echo "::error::Refused to merge ${url}"
+            exit 1
+          fi
+          echo "merged ${url}"
