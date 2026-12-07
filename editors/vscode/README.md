@@ -98,6 +98,10 @@ app,: Application {
 
 `[[service]]` inserts the body of `templates.service`. `[[link,api,db,"reads",1,"#c4552a"]]` passes arguments in order. The body reads them as `[[1]]`, `[[2]]`, and so on. A quoted argument keeps its quotes unless the hole is already inside a string, so an edge label is written `"[[3]]"`. Placeholders are not expanded inside comments or block strings. `[[name]]` is legal D2. `{{name}}` is not, because `{` opens a map.
 
+## Calc
+
+Inside `vars`, `|calc ...|` is replaced with a literal when the file compiles. Use `||calc ...||` when the expression contains `|`. `${name}` is resolved only inside that block; a missing name is empty, `${x} | 10` defaults, and colors are written as `"#rrggbb"`. Operators, contrast, and `ms` / `s` / `/s` units are in the repository README. `examples/calc.d2t` is a working diagram.
+
 ## Snippets
 
 Type the prefix, then Tab. Snippets work in `.d2t`. The color, icon and class snippets are also offered in `.d2` files, as suggestions, when a D2 extension such as `d2lang.d2lang` provides the `d2` language; set `d2t.snippetsForD2Files` to `false` to turn that off. The template snippets, which use `[[...]]`, are `.d2t` only. d2t still does not claim the `d2` language, and does nothing else to `.d2` unless `d2t.enableForD2Files` is on.
@@ -140,6 +144,7 @@ These files ship inside the extension, under `examples/`:
 | `examples/classes.d2t` | A template used as a class, and inside `style` |
 | `examples/templates.d2t` | Templates with no diagram of their own |
 | `examples/import.d2t` | `...@templates.d2t` spread |
+| `examples/calc.d2t` | Colors, width, and connection timing from `vars` `calc` blocks |
 
 ## CLI
 
