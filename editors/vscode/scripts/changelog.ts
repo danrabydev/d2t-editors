@@ -136,11 +136,23 @@ function checkChanges(changes: Change[], version: string): void {
   }
 }
 
+export const UNRELEASED = "Unreleased";
+
+export function isUnreleased(version: string): boolean {
+  return version === UNRELEASED;
+}
+
 function validate(releases: Release[]): void {
   if (releases.length === 0) throw new Error("changelog has no releases");
   const seen = new Set<string>();
   let previous: ReturnType<typeof parseSemver> = null;
-  for (const release of releases) {
+  for (let index = 0; index < releases.length; index++) {
+    const release = releases[index]!;
+    if (isUnreleased(release.version)) {
+      if (index !== 0) throw new Error("Unreleased must be the first entry");
+      if (!release.summary && !release.changes?.length) throw new Error("Unreleased has no notes");
+      continue;
+    }
     const version = parseSemver(release.version);
     if (!version) throw new Error(`version ${release.version} must be major.minor.patch`);
     if (seen.has(release.version)) throw new Error(`duplicate version ${release.version}`);
@@ -181,13 +193,18 @@ export function addRelease(doc: Changelog, release: Release): Changelog {
   if (doc.releases.some((existing) => existing.version === release.version)) {
     throw new Error(`changelog already has ${release.version}`);
   }
-  if (doc.releases.length > 0) {
-    const head = parseSemver(doc.releases[0].version);
-    if (!head || compareSemver(version, head) <= 0) {
-      throw new Error(`version ${release.version} must be greater than ${doc.releases[0].version}`);
+  const head = doc.releases.find((existing) => !isUnreleased(existing.version));
+  if (head) {
+    const headVersion = parseSemver(head.version);
+    if (!headVersion || compareSemver(version, headVersion) <= 0) {
+      throw new Error(`version ${release.version} must be greater than ${head.version}`);
     }
   }
   if (!release.summary && !release.changes?.length) throw new Error(`release ${release.version} has no notes`);
+  // Unreleased stays at the top. The cut does not fold those notes into the version.
+  if (doc.releases[0] && isUnreleased(doc.releases[0].version)) {
+    return { releases: [doc.releases[0], release, ...doc.releases.slice(1)] };
+  }
   return { releases: [release, ...doc.releases] };
 }
 

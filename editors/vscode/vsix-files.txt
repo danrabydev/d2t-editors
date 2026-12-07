@@ -11,6 +11,8 @@ examples/import.d2t
 examples/paper.d2t
 examples/params.d2t
 examples/relocate.d2t
+examples/style/app.d2css
+examples/style/app.d2t
 examples/styles.d2t
 examples/template.d2t
 examples/templates.d2t
@@ -22,4 +24,5 @@ snippets/colors.json
 snippets/icon-sets.json
 snippets/icons.json
 snippets/templates.json
+syntaxes/d2css.tmLanguage.json
 syntaxes/d2t.tmLanguage.json

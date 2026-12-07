@@ -8,7 +8,7 @@ import { linkImports, type ReadFile } from "../../../src/imports.ts";
 import { confineReader, escapesRoot } from "../../../src/confine.ts";
 import { formatWithD2Async, lintGeneratedAsync } from "../../../src/lint.ts";
 import { templateCallSpans, templateSites, type ForeignTemplate } from "../../../src/templates.ts";
-import { isD2tFile, parseCompileOn, shouldCompile, siblingName, type Trigger } from "./policy.ts";
+import { d2tForStylesheet, isD2cssFile, isD2tFile, parseCompileOn, shouldCompile, siblingName, type Trigger } from "./policy.ts";
 import { PreviewManager } from "./preview.ts";
 import { loadSnippets, snippetBody, typedPrefix, type SnippetDef } from "./snippets.ts";
 import { D2Locator, INSTALL_ACTION, INSTALL_URL, MIN_TESTED, SET_PATH_ACTION, noticeFor, type D2Notice, type D2Resolution } from "./d2.ts";
@@ -105,7 +105,8 @@ export function activate(context: vscode.ExtensionContext) {
   };
 
   const watcher = vscode.workspace.createFileSystemWatcher("**/*.d2t");
-  context.subscriptions.push(watcher, diagnostics, status, output);
+  const cssWatcher = vscode.workspace.createFileSystemWatcher("**/*.d2css");
+  context.subscriptions.push(watcher, cssWatcher, diagnostics, status, output);
   context.subscriptions.push(
     watcher.onDidCreate((uri) => {
       touch(uri);
@@ -125,14 +126,37 @@ export function activate(context: vscode.ExtensionContext) {
       for (const importer of dependentsOf(uri.fsPath)) schedule(vscode.Uri.file(importer), "dependent");
     }),
   );
+  // index.d2css restyles index.d2t. Writing the .d2 does not touch the .d2css, so this cannot loop.
+  const recompileStylesheet = (uri: vscode.Uri, trigger: Trigger) => {
+    if (uri.scheme !== "file") return;
+    const d2t = d2tForStylesheet(uri.fsPath);
+    if (!d2t || !fs.existsSync(d2t)) return;
+    schedule(vscode.Uri.file(d2t), trigger);
+    const follow: Trigger = trigger === "type" ? "type" : "dependent";
+    for (const importer of dependentsOf(d2t)) schedule(vscode.Uri.file(importer), follow);
+  };
+  context.subscriptions.push(
+    cssWatcher.onDidCreate((uri) => recompileStylesheet(uri, "disk")),
+    cssWatcher.onDidChange((uri) => recompileStylesheet(uri, "disk")),
+    cssWatcher.onDidDelete((uri) => recompileStylesheet(uri, "disk")),
+  );
   context.subscriptions.push(
     vscode.workspace.onDidChangeTextDocument((event) => {
-      if (event.document.languageId !== "d2t" || event.contentChanges.length === 0) return;
+      if (event.contentChanges.length === 0) return;
+      if (isD2cssFile(event.document.uri.fsPath)) {
+        recompileStylesheet(event.document.uri, "type");
+        return;
+      }
+      if (event.document.languageId !== "d2t") return;
       touch(event.document.uri);
       schedule(event.document.uri, "type", event.document.getText());
       for (const importer of dependentsOf(event.document.uri.fsPath)) schedule(vscode.Uri.file(importer), "type");
     }),
     vscode.workspace.onDidSaveTextDocument((document) => {
+      if (isD2cssFile(document.uri.fsPath)) {
+        recompileStylesheet(document.uri, "save");
+        return;
+      }
       if (document.languageId !== "d2t") return;
       touch(document.uri);
       schedule(document.uri, "save", document.getText());

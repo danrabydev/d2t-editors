@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { changelogEntries, previousRelease, releaseConflict, replaceRootVersion, resolveVersion, assertPreviewCompatible, type MergedPull, type ReleasePoint } from "./cut-release.ts";
+import { changelogEntries, closedPullsPath, previousRelease, releaseConflict, replaceRootVersion, resolveVersion, assertPreviewCompatible, type MergedPull, type ReleasePoint } from "./cut-release.ts";
 
 test("bump and an exact version", () => {
   assert.equal(resolveVersion("0.3.2", "patch", ""), "0.3.3");
@@ -47,6 +47,15 @@ test("changelog entries are merged pull request titles since the previous releas
   assert.deepEqual(changelogEntries(pulls, new Set(["bbb", "aaa"])), ["feat: legend (#3)", "Release prep: 0.3.2 (#5)"]);
   assert.deepEqual(changelogEntries(pulls, new Set()), ["No pull requests merged since the previous release."]);
   assert.deepEqual(changelogEntries([{ number: 4, title: "already (#4)", mergedAt: "2026-12-02T00:00:00Z", mergeCommitSha: "c" }], new Set(["c"])), ["already (#4)"]);
+  const stacked = { number: 13, title: "feat: apply stylesheet rules on compiled D2", mergedAt: "2026-12-07T13:46:49Z", mergeCommitSha: "b55860f" };
+  assert.deepEqual(changelogEntries([stacked], new Set(["b55860f"])), ["feat: apply stylesheet rules on compiled D2 (#13)"]);
+});
+
+test("closed pull requests are listed without a base=main filter", () => {
+  const path = closedPullsPath("danrabydev/d2t-editors", 2);
+  assert.match(path, /state=closed/);
+  assert.match(path, /page=2/);
+  assert.equal(path.includes("base="), false);
 });
 
 test("version replacement touches only the root package version fields", () => {

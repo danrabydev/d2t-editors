@@ -8,7 +8,7 @@ Once this version is on the Visual Studio Marketplace, install it as a pre-relea
 
 The `.d2t` file stays valid D2, so `d2 fmt` and the D2 parser still accept it. This extension previews it live, and compiles it to ordinary nested D2 when you ask (or on save or as you type, if you set `d2t.compileOn`).
 
-**Preview.** Open a `.d2t` and click the preview button in the editor title, or run **d2t: Open Preview to the Side**. The file is compiled in memory and rendered by `d2` into a panel. It refreshes as you type and when any `.d2t` or `.d2` it imports changes (an unsaved `.d2t` import counts; a `.d2` import refreshes when it is saved). An error keeps the last diagram, dimmed, with the message and a Problems entry. No `.d2` file is written. The preview needs `d2`, uses `d2t.d2Path`, and is off in Restricted Mode.
+**Preview.** Open a `.d2t` and click the preview button in the editor title, or run **d2t: Open Preview to the Side**. The file is compiled in memory and rendered by `d2` into a panel. It refreshes as you type, when any `.d2t` or `.d2` it imports changes (an unsaved `.d2t` import counts; a `.d2` import refreshes when it is saved), and when its sibling `.d2css` changes. An error keeps the last diagram, dimmed, with the message and a Problems entry. No `.d2` file is written. The preview needs `d2`, uses `d2t.d2Path`, and is off in Restricted Mode. A malformed file reports one diagnostic and returns; it does not freeze the preview.
 
 - **Zoom and pan.** Toolbar buttons for zoom out, zoom in, **Fit** and **100%**. Ctrl/Cmd with the mouse wheel zooms at the pointer. Ctrl/Cmd with `+`, `-` and `0` zoom in, out and reset to 100%, and `F` fits. Drag to pan, or use the scrollbars or the arrow keys (Shift for bigger steps). Clicking the diagram toggles Fit and 100%. Your zoom and position are kept when the preview refreshes, and when the panel is hidden and shown again. The same actions are commands: **d2t: Preview: Zoom In**, **Zoom Out**, **Actual Size (100%)** and **Fit to Window**.
 - **Refresh.** The **Refresh** button or **d2t: Refresh Preview** renders again now. It also looks for `d2` again (useful right after installing it) and re-reads imported `.d2` files from disk.
@@ -98,9 +98,68 @@ app,: Application {
 
 `[[service]]` inserts the body of `templates.service`. `[[link,api,db,"reads",1,"#c4552a"]]` passes arguments in order. The body reads them as `[[1]]`, `[[2]]`, and so on. A quoted argument keeps its quotes unless the hole is already inside a string, so an edge label is written `"[[3]]"`. Placeholders are not expanded inside comments or block strings. `[[name]]` is legal D2. `{{name}}` is not, because `{` opens a map.
 
-## Calc
+## Styles
 
-Inside `vars`, `|calc ...|` is replaced with a literal when the file compiles. Use `||calc ...||` when the expression contains `|`. `${name}` is resolved only inside that block; a missing name is empty, `${x} | 10` defaults, and colors are written as `"#rrggbb"`. Operators, contrast, and `ms` / `s` / `/s` units are in the repository README. `examples/calc.d2t` is a working diagram.
+Rules fill in `style` and other fields after the file compiles. A value you wrote on the shape beats a rule. A shape word in a selector matches that shape's `shape:` value (`circle`, and `sql_table` is the same shape as `sql-table`).
+
+Put rules in any of these places. `index.d2t` and `index.d2` both read `index.d2css` in the same directory.
+
+1. A root `stylesheet:` block in the `.d2t`.
+2. A root `$selector` block. `$#a.b { ... }` is the id selector `#a.b`. The `#` sits against the `$`.
+3. The sibling `.d2css`.
+
+Saving the `.d2css` recompiles that diagram and refreshes an open preview. You do not edit the `.d2t` first.
+
+```d2
+stylesheet: {
+  circle: { style.fill: "#ffcc00" }
+  "#a.b": { style.stroke: red }
+}
+$#a.b {
+  style.stroke-width: 2
+}
+```
+
+`"$#a.b": { }` and the stylesheet entry `"#a.b": { }` are the same selector. Both already worked in 0.3.4.
+
+```d2css
+# a comment
+circle { style.fill: ${accent} }
+.node > #b > .node { style.fill: "#eeeeee" }
+#a -> #b { style.stroke: red }
+```
+
+In `.d2css`, `#` plus a space, or `#` at the end of a line, is a comment. `#id` is a selector.
+
+- A shape word matches `shape:`.
+- `.class` matches `class:`.
+- `#a.b` at the start of a selector is the path from the root.
+- After `>` or a space, `#b` is the element whose own key is `b`, not the root shape `b`.
+- A space is a descendant. `>` is a child.
+- An edge is `#a -> #b`. `<-`, `<->`, and `--` work the same way. `[0]` picks one edge. With no index, every edge matches.
+
+A value on the shape beats a rule. A rule beats a value that came from a class. A glob you wrote beats a rule. A rule cannot set `shape` or `class`. `examples/style/` is a short diagram with a sibling `.d2css`.
+
+## Calculations
+
+In `vars`, a `|calc ...|` block becomes a literal when the file compiles. `${name}` works inside that block, and again in an ordinary value such as `style.fill`.
+
+```d2
+vars: {
+  base: "#336699"
+  unit: 4
+  accent: |calc darken(${base}, 10)|
+  w: |calc ${unit} * 4|
+}
+box: {
+  style.fill: ${accent}
+  style.stroke-width: ${w}
+}
+```
+
+Use `||calc ...||` when the expression itself contains `|`. A missing name is empty. Operators, `darken`, `contrast`, and `ms` / `s` / `/s` are in the repository README. `examples/calc.d2t` is a working diagram.
+
+A bad expression does not hang the preview. You get one error in the Problems panel, and the preview shows the same text. Messages you will see: `unterminated variable`, `unterminated string`, `invalid hex color`, `Unterminated block`, and `unexpected "}"`. Quote a hex color (`"#336699"`). A `#` with a space after it is a D2 comment, not part of the expression.
 
 ## Snippets
 
@@ -145,6 +204,7 @@ These files ship inside the extension, under `examples/`:
 | `examples/templates.d2t` | Templates with no diagram of their own |
 | `examples/import.d2t` | `...@templates.d2t` spread |
 | `examples/calc.d2t` | Colors, width, and connection timing from `vars` `calc` blocks |
+| `examples/style/app.d2t` | A sibling `app.d2css`: shapes, `#path`, and an edge |
 
 ## CLI
 

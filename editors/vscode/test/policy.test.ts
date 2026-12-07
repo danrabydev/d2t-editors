@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isD2tFile, parseCompileOn, shouldCompile, siblingName, type CompileOn, type Trigger } from "../src/policy.ts";
+import { d2tForStylesheet, isD2cssFile, isD2tFile, parseCompileOn, shouldCompile, siblingName, type CompileOn, type Trigger } from "../src/policy.ts";
 
 const triggers: Trigger[] = ["type", "save", "disk", "startup", "dependent", "settings", "manual"];
 const table = (compileOn: CompileOn, watch: boolean, open: boolean) =>
@@ -45,4 +45,13 @@ test("extension matching and the sibling name ignore case", () => {
   assert.equal(siblingName("/p/My Diagram.d2t"), "My Diagram.d2");
   assert.equal(siblingName("C:\\p\\A.D2T"), "A.d2");
   assert.equal(siblingName("/p/a.d2t.d2t"), "a.d2t.d2");
+});
+
+test("a stylesheet names the sibling .d2t", () => {
+  assert.equal(isD2cssFile("/p/index.d2css"), true);
+  assert.equal(isD2cssFile("/p/index.D2CSS"), true);
+  assert.equal(isD2cssFile("/p/index.d2t"), false);
+  assert.equal(d2tForStylesheet("/p/index.d2css"), "/p/index.d2t");
+  assert.equal(d2tForStylesheet("C:\\p\\App.D2CSS"), "C:\\p\\App.d2t");
+  assert.equal(d2tForStylesheet("/p/index.d2t"), null);
 });

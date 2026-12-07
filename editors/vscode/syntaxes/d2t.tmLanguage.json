@@ -6,6 +6,15 @@
       "include": "#comment"
     },
     {
+      "include": "#stylesheet-block"
+    },
+    {
+      "include": "#dollar-block"
+    },
+    {
+      "include": "#quoted-selector"
+    },
+    {
       "include": "#block-string"
     },
     {
@@ -90,6 +99,59 @@
     "number": {
       "name": "constant.numeric.d2",
       "match": "\\b\\d+(?:\\.\\d+)?\\b"
+    },
+    "style-decl": {
+      "match": "\\b([A-Za-z_][A-Za-z0-9_-]*(?:\\.[A-Za-z_][A-Za-z0-9_-]*)*)\\s*:",
+      "captures": {
+        "1": {
+          "name": "support.type.property-name.d2t"
+        }
+      }
+    },
+    "stylesheet-block": {
+      "name": "meta.stylesheet.d2t",
+      "begin": "(?i)(^[ \\t]*)(stylesheet)\\s*:\\s*\\{",
+      "end": "^\\1\\}",
+      "beginCaptures": {
+        "2": {
+          "name": "keyword.control.stylesheet.d2t"
+        }
+      },
+      "patterns": [
+        { "include": "#comment" },
+        { "include": "#string" },
+        { "include": "#style-decl" }
+      ]
+    },
+    "dollar-block": {
+      "name": "meta.selector.d2t",
+      "begin": "(^[ \\t]*)(\\$#?[A-Za-z_][A-Za-z0-9_.-]*)\\s*\\{",
+      "end": "^\\1\\}",
+      "beginCaptures": {
+        "2": {
+          "name": "entity.name.tag.selector.d2t"
+        }
+      },
+      "patterns": [
+        { "include": "#comment" },
+        { "include": "#string" },
+        { "include": "#style-decl" }
+      ]
+    },
+    "quoted-selector": {
+      "name": "meta.selector.d2t",
+      "begin": "(^[ \\t]*)(\"(?:\\$#|#)[^\"]*\"|'(?:\\$#|#)[^']*')\\s*:\\s*\\{",
+      "end": "^\\1\\}",
+      "beginCaptures": {
+        "2": {
+          "name": "entity.name.tag.selector.d2t"
+        }
+      },
+      "patterns": [
+        { "include": "#comment" },
+        { "include": "#string" },
+        { "include": "#style-decl" }
+      ]
     }
   }
 }

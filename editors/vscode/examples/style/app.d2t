@@ -1,0 +1,23 @@
+direction: right
+
+classes: {
+  muted: {
+    style.fill: "#eeeeee"
+  }
+}
+
+app: Application {
+  api: API {
+    shape: hexagon
+    class: muted
+  }
+  db: Database {
+    shape: cylinder
+    style.fill: "#cccccc"
+  }
+  cache: Cache {
+    shape: cylinder
+  }
+}
+
+app.api -> app.db: queries

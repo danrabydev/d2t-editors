@@ -243,7 +243,9 @@ function finalize(board: Board): void {
   const drop = new Set<string>();
   for (const node of board.nodes) {
     let parentPath = node.parent;
-    while (parentPath) {
+    const seen = new Set<string>();
+    while (parentPath && !seen.has(parentPath.toLowerCase())) {
+      seen.add(parentPath.toLowerCase());
       const parent = byPath.get(parentPath.toLowerCase());
       if (!parent) break;
       if (parent.effectiveShape === "sql-table" || parent.effectiveShape === "class") {
@@ -397,9 +399,16 @@ class Scan {
   }
 
   parseEntries(board: Board, node: BoardNode | null, mode: Mode, glob: GlobBuild | null, captureStrips: boolean): void {
+    let guard = -1;
     for (;;) {
       this.skipPadding();
       if (this.i >= this.n || this.ch() === "}") break;
+      // skipStatement stops on `)` or `]` without consuming them. Bump so the scan cannot stick.
+      if (this.i === guard) {
+        this.i++;
+        continue;
+      }
+      guard = this.i;
       const start = this.i;
       if (this.s.startsWith("...", this.i)) {
         this.parseSpread(board, node);

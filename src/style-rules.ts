@@ -155,6 +155,7 @@ function parseD2css(text: string, origin: RuleOrigin, file: string): StyleRule[]
   const rules: StyleRule[] = [];
   let i = 0;
   while (i < text.length) {
+    const lap = i;
     i = skipCss(text, i);
     if (i >= text.length) break;
     const at = position(text, i);
@@ -165,7 +166,7 @@ function parseD2css(text: string, origin: RuleOrigin, file: string): StyleRule[]
       break;
     }
     const block = readBrace(text, i);
-    i = block.end;
+    i = stepped(text, lap, block.end);
     const decls = flattenDecls(block.body);
     const parts = splitTop(sel.text, ",");
     for (const part of parts.length ? parts : [sel.text]) rules.push(...compileRule(part, decls, origin, file, at));
@@ -177,14 +178,22 @@ function extractD2tRules(source: string, filename: string | undefined): StyleRul
   const rules: StyleRule[] = [];
   let i = 0;
   while (i < source.length) {
+    const lap = i;
     i = skipD2(source, i);
     if (i >= source.length) break;
     const at = position(source, i);
-    const key = readD2Key(source, i);
-    if (!key) {
-      i = skipD2Statement(source, i);
+    // `}` is not a key. skipD2Statement stops on it without consuming, which used to spin.
+    if (source[i] === "}") {
+      rules.push(rule("}", [], "file", filename, at, `unexpected "}"`));
+      i++;
       continue;
     }
+    const key = readD2Key(source, i, true);
+    if (!key) {
+      i = stepped(source, i, skipD2Statement(source, i));
+      continue;
+    }
+    const keyEnd = key.end;
     i = skipH(source, key.end);
     let value: string | null = null;
     if (source[i] === ":") {
@@ -208,15 +217,17 @@ function extractD2tRules(source: string, filename: string | undefined): StyleRul
       i = body.end;
     }
     i = skipD2Line(source, i);
+    if (i <= keyEnd) i = stepped(source, keyEnd, i);
     const name = key.text;
     if (name === "stylesheet" && block != null) {
-      const start = source.indexOf(block, key.end);
-      rules.push(...parseStylesheetBlock(source, start < 0 ? key.end : start, block, filename));
+      const start = source.indexOf(block, keyEnd);
+      rules.push(...parseStylesheetBlock(source, start < 0 ? keyEnd : start, block, filename));
       continue;
     }
     if (name.startsWith("$") && block != null && value == null) {
       rules.push(...compileRule(dollarSelector(name), flattenDecls(block), "file", filename, at));
     }
+    if (i === lap) i = Math.min(source.length, lap + 1);
   }
   return rules;
 }
@@ -225,11 +236,15 @@ function parseStylesheetBlock(source: string, start: number, block: string, file
   const rules: StyleRule[] = [];
   let i = 0;
   while (i < block.length) {
+    const lap = i;
     i = skipD2(block, i);
     if (i >= block.length) break;
     const at = position(source, start + i);
     const key = readD2Key(block, i);
-    if (!key) break;
+    if (!key) {
+      i = stepped(block, i, skipD2Statement(block, i));
+      continue;
+    }
     i = skipH(block, key.end);
     if (block[i] === ":") {
       i++;
@@ -240,13 +255,14 @@ function parseStylesheetBlock(source: string, start: number, block: string, file
       if (block[look] === "{") i = look;
     }
     if (block[i] !== "{") {
-      i = skipD2Statement(block, i);
+      i = stepped(block, i, skipD2Statement(block, i));
       continue;
     }
     const body = readBrace(block, i);
     i = body.end;
     const decls = flattenDecls(body.body);
     rules.push(...compileRule(key.text, decls, "file", file, at));
+    if (i === lap) i = Math.min(block.length, lap + 1);
   }
   return rules;
 }
@@ -306,13 +322,14 @@ function flattenDecls(body: string): StyleDeclaration[] {
 function walkDecls(body: string, prefix: string, out: StyleDeclaration[]): void {
   let i = 0;
   while (i < body.length) {
+    const lap = i;
     i = skipDeclPad(body, i);
     if (i >= body.length) break;
     const key = readProp(body, i);
     if (!key) break;
     i = skipH(body, key.end);
     if (body[i] !== ":") {
-      i = key.end + 1;
+      i = stepped(body, lap, key.end + 1);
       continue;
     }
     i = skipH(body, i + 1);
@@ -328,6 +345,7 @@ function walkDecls(body: string, prefix: string, out: StyleDeclaration[]): void 
     out.push({ property: normalizeProp(prop), value: value.text });
     i = value.end;
     if (body[i] === ";") i++;
+    if (i <= lap) i = Math.min(body.length, lap + 1);
   }
 }
 
@@ -443,7 +461,9 @@ function parseCompound(text: string, index: number): { compound: Compound; end: 
 function bucketOf(node: NodeSelector): BucketKey {
   const compound = node.compounds[node.compounds.length - 1];
   if (!compound) return { kind: "any", value: "" };
-  if (compound.right === "path" && compound.path) return { kind: "path", value: compound.path.toLowerCase() };
+  // A leading `#a.b` is an absolute path. After a combinator the same token is the
+  // element's own key, so it cannot be looked up as a root path.
+  if (compound.right === "path" && compound.path && node.compounds.length === 1) return { kind: "path", value: compound.path.toLowerCase() };
   if (compound.right === "class" && compound.classes.length) {
     return { kind: "class", value: compound.classes[compound.classes.length - 1]!.toLowerCase() };
   }
@@ -544,17 +564,48 @@ function readDeclValue(text: string, index: number): { text: string; end: number
     return { text: text.slice(index, end), end };
   }
   let i = index;
-  while (i < text.length && text[i] !== "\n" && text[i] !== ";" && text[i] !== "#" && text[i] !== "}" && text[i] !== "{") i++;
+  while (i < text.length) {
+    const c = text[i] ?? "";
+    if (c === "\n" || c === ";" || c === "}" || c === "#") break;
+    // `${name}` is one value. A bare `{` still ends the value.
+    if (c === "$" && text[i + 1] === "{") {
+      const close = text.indexOf("}", i + 2);
+      const lineEnd = text.indexOf("\n", i);
+      if (close >= 0 && (lineEnd < 0 || close < lineEnd)) {
+        i = close + 1;
+        continue;
+      }
+    }
+    if (c === "{") break;
+    i++;
+  }
   let end = i;
   while (end > index && (text[end - 1] === " " || text[end - 1] === "\t")) end--;
   return { text: text.slice(index, end), end: i };
 }
 
-function readD2Key(text: string, index: number): { text: string; end: number } | null {
+function readD2Key(text: string, index: number, rootDollar = false): { text: string; end: number } | null {
   let i = index;
   if (text[i] === '"' || text[i] === "'") {
     const end = endQuote(text, i);
     return { text: unquote(text.slice(i, end)), end };
+  }
+  // Root `$#a.b` is the selector `#a.b`. A `#` after whitespace is still a comment.
+  if (rootDollar && text[i] === "$" && text[i + 1] === "#") {
+    let j = i + 2;
+    while (j < text.length) {
+      const c = text[j] ?? "";
+      if (/[A-Za-z0-9_-]/.test(c)) {
+        j++;
+        continue;
+      }
+      if (c === "." && /[A-Za-z_]/.test(text[j + 1] ?? "")) {
+        j++;
+        continue;
+      }
+      break;
+    }
+    return { text: text.slice(i, j), end: j };
   }
   const start = i;
   while (i < text.length) {
@@ -687,6 +738,11 @@ function skipD2Statement(text: string, index: number): number {
     i++;
   }
   return i;
+}
+
+/** A scanner that did not move must step one character. Otherwise a stuck index spins. */
+function stepped(text: string, before: number, next: number): number {
+  return next > before ? next : Math.min(text.length, before + 1);
 }
 
 function skipWs(text: string, index: number): number {

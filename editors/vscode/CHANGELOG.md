@@ -1,10 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- fix: the style pass no longer hangs on a stray root `}` or a half-typed `$#id` block
+- fix: `#id` after a combinator matches that element's own key, and `$#id` is the short form of an id selector
+- feat: saving a sibling `.d2css` recompiles the diagram and refreshes open previews
+- feat: highlight `.d2css` files and root `stylesheet` / `$selector` blocks
+- docs: styles and calculations guides
+
 ## 0.3.4
 
 - Release 0.3.3 (#10)
 - ci: merge the release back-merge pull request in the pipeline (#11)
 - feat: add no-op calc and stylesheet hooks (#12)
+- feat: apply stylesheet rules on compiled D2 (#13)
 
 ## 0.3.3
 

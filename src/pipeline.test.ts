@@ -14,7 +14,7 @@ import type { ReadFile } from "./imports.ts";
 import { applyRules } from "./style-apply.ts";
 import { emitStyleBlock } from "./style-block.ts";
 import { collectRules, siblingD2css, stylesheetPaths } from "./style-rules.ts";
-import { applyStylePass } from "./styles.ts";
+import { applyStylePass, styledResult } from "./styles.ts";
 
 const root = join(import.meta.dirname, "..");
 const bin = join(root, "bin", "d2t.mjs");
@@ -110,6 +110,39 @@ test("stylesheet paths stay beside the diagram and calc is untouched", () => {
   assert.match(finished, /app\.style\.fill: red/);
   assert.equal(applyStylePass(compiled.d2, { filename: join(dir, "index.d2"), source: compiled.d2, readFile }), finished);
   assert.equal(evaluate("1 + 1", { get: () => undefined }), 2);
+});
+
+test("calc, an id selector, and a stray } finish together", { timeout: 5000 }, () => {
+  const source = `vars: {
+  base: "#336699"
+  unit: 4
+  accent: |calc darken(\${base}, 10)|
+  w: |calc \${unit} * 4|
+}
+$#a {
+  style.fill: \${accent}
+}
+a: { style.stroke-width: \${w} }
+# comment stays a comment
+}
+`;
+  const dir = mkdtempSync(join(tmpdir(), "d2t-mix-"));
+  const filename = join(dir, "s.d2t");
+  const started = Date.now();
+  const compiled = compile(source, { banner: false, filename, readFile });
+  const styled = styledResult(compiled, { filename, source, readFile });
+  assert.ok(Date.now() - started < 1000, `${Date.now() - started}ms`);
+  const messages = styled.diagnostics.map((item) => item.message);
+  assert.deepEqual(
+    messages.filter((message) => message.includes('unexpected "}"')),
+    ['stylesheet: unexpected "}"'],
+  );
+  assert.equal(messages.some((message) => /unterminated/.test(message)), false);
+  assert.match(styled.d2, /accent: "#[0-9a-f]{6}"/);
+  assert.match(styled.d2, /w: 16/);
+  assert.match(styled.d2, /^a\.style\.fill: \$\{accent\}$/m);
+  assert.match(styled.d2, /style\.stroke-width: \$\{w}/);
+  assert.equal(styled.d2.includes("$#"), false);
 });
 
 test("--help documents --no-sibling-d2css", () => {

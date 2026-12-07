@@ -32,6 +32,16 @@ export function isD2tFile(file: string): boolean {
   return /\.d2t$/i.test(file);
 }
 
+export function isD2cssFile(file: string): boolean {
+  return /\.d2css$/i.test(file);
+}
+
+/** `index.d2css` is the stylesheet for `index.d2t` in the same directory. */
+export function d2tForStylesheet(file: string): string | null {
+  if (!isD2cssFile(file)) return null;
+  return file.replace(/\.d2css$/i, ".d2t");
+}
+
 export function siblingName(file: string): string {
   const base = file.split(/[\\/]/).pop() as string;
   return base.replace(/\.d2t$/i, "") + ".d2";
