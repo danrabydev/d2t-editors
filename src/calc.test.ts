@@ -96,6 +96,7 @@ test("multiline calc is evaluated and calc outside vars is left untouched", () =
   const outside = resolved("x: |calc 1 + 1|\nclasses: {\n  box: {\n    style.fill: |calc \"#ffffff\"|\n  }\n}\n");
   assert.match(outside, /\|calc 1 \+ 1\|/);
   assert.match(outside, /\|calc "#ffffff"\|/);
+  assert.match(resolved('vars: {\n  note: |calc "see # not a comment"|\n}\n'), /note: "see # not a comment"/);
 });
 
 test("cycles name every step, and a name in another container is not a cycle", () => {
@@ -168,13 +169,15 @@ test("the calc example compiles to D2 0.10.1", () => {
   assert.equal(mirror, source);
   const out = compile(source, { banner: false, filename: join(import.meta.dirname, "../examples/calc.d2t") });
   assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
+  assert.match(source, /contrast\(\$\{fill\}, \$\{paper\}\)/);
   assert.match(out.d2, /gap: 100\n/);
-  assert.match(out.d2, /fill: "#[0-9a-f]{6}"/);
-  assert.match(out.d2, /text: "#[0-9a-f]{6}"/);
+  assert.match(out.d2, /fill: "#102335"/);
+  assert.match(out.d2, /text: "#f7f5f2"/);
+  assert.match(out.d2, /style\.fill: \$\{fill\}/);
+  assert.match(out.d2, /style\.font-color: \$\{text\}/);
   assert.match(out.d2, /pace: 1200ms/);
   assert.match(out.d2, /spin: 2\/s/);
   assert.match(out.d2, /delay: 1\.2s/);
-  assert.match(out.d2, /style\.fill: \$\{fill\}/);
   assert.match(out.d2, /icon\.style\.animated: \$\{spin\}/);
   assert.match(out.d2, /icon\.style\.animated: \$\{pace\}/);
   assert.doesNotMatch(out.d2, /\|calc/);

@@ -7,7 +7,7 @@ vars: {
   ink: "#17324d"
   paper: "#f7f5f2"
   fill: |calc darken(${ink}, 6)|
-  text: |calc contrast(${paper}, ${fill})|
+  text: |calc contrast(${fill}, ${paper})|
   hot: |calc lighten(#c4552a, 8)|
   pace: |calc 200ms + 1s|
   spin: |calc 1/s + 1/s|
