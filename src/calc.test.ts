@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import path from "node:path";
 import { join } from "node:path";
 import { test } from "node:test";
 import { resolveCalc } from "./calc.ts";
@@ -133,11 +134,13 @@ test("compile reports calc failures and still emits a calc label that is not in 
 });
 
 test("calc runs after an imported vars block and after a template expands", () => {
+  const app = path.resolve("/proj/app.d2t");
+  const lib = path.resolve(path.dirname(app), "lib.d2t");
   const readFile: ReadFile = (file) => {
-    if (file === "/proj/lib.d2t") return { ok: true, text: "vars: {\n  n: |calc 2 * 3|\n}\n" };
+    if (file === lib) return { ok: true, text: "vars: {\n  n: |calc 2 * 3|\n}\n" };
     return { ok: false, reason: "missing" };
   };
-  const imported = compile("...@lib.d2t\nbox,: Box\n", { filename: "/proj/app.d2t", readFile });
+  const imported = compile("...@lib.d2t\nbox,: Box\n", { filename: app, readFile });
   assert.equal(imported.ok, true, JSON.stringify(imported.diagnostics));
   assert.match(imported.d2, /n: 6/);
 
