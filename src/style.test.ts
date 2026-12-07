@@ -437,15 +437,19 @@ test("imported edges use d2's indexes", () => {
   const localOut = pass(local, { filename: join(dir, "local.d2") });
   assert.match(localOut, /^\(a -> b\)\[0\]\.style\.stroke: "#ff0000"$/m);
   assert.equal(localOut.includes("[1]"), false);
-  if (!TEST_D2) return;
-  for (const [name, text] of [
-    ["first.d2", firstOut],
-    ["local.d2", localOut],
-  ] as const) {
-    const file = join(dir, name);
-    writeFileSync(file, text);
-    const validated = spawnSync(TEST_D2, ["validate", file], { encoding: "utf8" });
-    assert.equal(validated.status, 0, `${name}\n${validated.stdout}${validated.stderr}`);
+  if (TEST_D2) {
+    const outputs: Array<[string, string]> = [
+      ["first.d2", firstOut],
+      ["local.d2", localOut],
+    ];
+    for (const [name, text] of outputs) {
+      const file = join(dir, name);
+      writeFileSync(file, text);
+      const validated: { status: number | null; stdout: string; stderr: string } = spawnSync(TEST_D2, ["validate", file], {
+        encoding: "utf8",
+      });
+      assert.equal(validated.status, 0, `${name}\n${validated.stdout}\n${validated.stderr}`);
+    }
   }
 });
 
