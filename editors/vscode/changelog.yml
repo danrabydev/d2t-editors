@@ -2,6 +2,11 @@
 # editors/vscode/CHANGELOG.md is generated from this file.
 # Edit this file, then run: node --experimental-strip-types editors/vscode/scripts/changelog.ts
 releases:
+  - version: "0.3.4"
+    changes:
+      - "Release 0.3.3 (#10)"
+      - "ci: merge the release back-merge pull request in the pipeline (#11)"
+      - "feat: add no-op calc and stylesheet hooks (#12)"
   - version: "0.3.3"
     changes:
       - "test: fix flaky macOS zoom host test (#7)"

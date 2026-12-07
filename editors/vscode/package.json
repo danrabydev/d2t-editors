@@ -2,7 +2,7 @@
   "name": "d2t",
   "displayName": "d2t",
   "description": "Watch .d2t files, compile them to D2, and rename stable ids — including parent ids.",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "preview": true,
   "publisher": "danrabydev",
   "license": "SEE LICENSE IN LICENSE",

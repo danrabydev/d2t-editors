@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.4
+
+- Release 0.3.3 (#10)
+- ci: merge the release back-merge pull request in the pipeline (#11)
+- feat: add no-op calc and stylesheet hooks (#12)
+
 ## 0.3.3
 
 - test: fix flaky macOS zoom host test (#7)
