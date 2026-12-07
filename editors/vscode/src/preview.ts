@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import { compile, MAX_SOURCE_BYTES } from "../../../src/compiler.ts";
+import { styledResult } from "../../../src/styles.ts";
 import type { ReadFile } from "../../../src/imports.ts";
 import { type D2Locator, type D2Resolution, noticeFor } from "./d2.ts";
 import {
@@ -215,7 +216,12 @@ class Panel {
       this.post({ type: "error", text: `Source exceeds ${MAX_SOURCE_BYTES} bytes` });
       return;
     }
-    const result = compile(source, { banner: false, filename: this.file, readFile: this.host.readerFor(this.file, source) });
+    const readFile = this.host.readerFor(this.file, source);
+    const result = styledResult(compile(source, { banner: false, filename: this.file, readFile }), {
+      filename: this.file,
+      source,
+      readFile,
+    });
     this.deps = new Set(result.imports.map(keyOf));
     const diagnostics = result.diagnostics.map((d) => this.host.toDiagnostic(d));
     const publish = (extra: vscode.Diagnostic[] = []) => this.host.diagnostics.set(uri, [...diagnostics, ...extra]);

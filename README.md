@@ -130,6 +130,7 @@ node d2t/bin/d2t.mjs watch ./diagrams --render --layout elk
 | `--map` | Write `<name>.d2t.map.json` (ids, paths, source lines). |
 | `--stdout` | Print one file's D2 to stdout. |
 | `--no-banner` | Omit the generated-file comment. |
+| `--no-sibling-d2css` | Skip the same-name `.d2css` beside the diagram (`index.d2` and `index.d2t` both use `index.d2css`). |
 
 `d2` must be on `PATH` for `--render`, or set `D2_BIN` to an absolute path of an executable named `d2`. `--layout` accepts only `dagre` or `elk`. See [SECURITY.md](SECURITY.md).
 

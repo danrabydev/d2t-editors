@@ -5,6 +5,7 @@ import { compile, formatDiagnostic, MAX_SOURCE_BYTES, type CompileResult } from 
 import { confineReader, escapesRoot, insideRoot } from "./confine.ts";
 import type { ReadFile } from "./imports.ts";
 import { lintGenerated } from "./lint.ts";
+import { styledResult } from "./styles.ts";
 
 interface Flags {
   command: "compile" | "watch" | "help";
@@ -19,6 +20,7 @@ interface Flags {
   stdout: boolean;
   force: boolean;
   intervalMs: number;
+  skipSiblingD2css: boolean;
 }
 
 const HELP = `d2t — compile stable-identity D2 (.d2t) to ordinary D2 (.d2)
@@ -37,6 +39,9 @@ Options
       --stdout          Print D2 to stdout (single input or stdin)
       --map             Also write a <name>.d2t.map.json source map
       --no-banner       Do not prepend a generated-file comment
+      --no-sibling-d2css
+                        Skip the same-name .d2css beside the diagram.
+                        index.d2 and index.d2t both use index.d2css.
       --force           Write .d2 even when the compile has errors
       --render          After a successful write, run \`d2\` to make an SVG
       --layout <name>   Offline layout passed to d2: dagre or elk. tala is refused.
@@ -79,6 +84,7 @@ function parseArgs(argv: string[]): Flags {
     stdout: false,
     force: false,
     intervalMs: 250,
+    skipSiblingD2css: false,
   };
   const args = [...argv];
   if (args[0] === "help" || args[0] === "--help" || args[0] === "-h") {
@@ -96,6 +102,7 @@ function parseArgs(argv: string[]): Flags {
     }
     if (a === "--map") flags.map = true;
     else if (a === "--no-banner") flags.banner = false;
+    else if (a === "--no-sibling-d2css") flags.skipSiblingD2css = true;
     else if (a === "--force") flags.force = true;
     else if (a === "--render") flags.render = true;
     else if (a === "--stdout") flags.stdout = true;
@@ -261,7 +268,13 @@ function importBoundary(src: string, flags: Flags, root: string): string {
 }
 
 function compileSource(filename: string, source: string, flags: Flags, boundary: string, nearFile?: string): CompileResult {
-  const result = compile(source, { banner: flags.banner, filename, readFile: confineReader(boundary, readD2t) });
+  const readFile = confineReader(boundary, readD2t);
+  const result = styledResult(compile(source, { banner: flags.banner, filename, readFile }), {
+    filename,
+    source,
+    skipSiblingD2css: flags.skipSiblingD2css,
+    readFile,
+  });
   if (result.templateOnly || !result.ok) return result;
   return lintResult(result, nearFile);
 }

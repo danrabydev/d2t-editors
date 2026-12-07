@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import { collectSymbols, compile, formatDiagnostic, MAX_SOURCE_BYTES, renameAt } from "../../../src/compiler.ts";
+import { styledResult } from "../../../src/styles.ts";
 import { suggest } from "../../../src/complete.ts";
 import { linkImports, type ReadFile } from "../../../src/imports.ts";
 import { confineReader, escapesRoot } from "../../../src/confine.ts";
@@ -304,7 +305,12 @@ async function writeDiagram(
     diagnostics.set(uri, [note(uri, "d2t only writes a sibling .d2 inside the open workspace")]);
     return [];
   }
-  const result = compile(source, { banner: settings().get<boolean>("banner", true), filename: uri.fsPath, readFile: readD2t({ path: uri.fsPath, text: source }) });
+  const readFile = readD2t({ path: uri.fsPath, text: source });
+  const result = styledResult(compile(source, { banner: settings().get<boolean>("banner", true), filename: uri.fsPath, readFile }), {
+    filename: uri.fsPath,
+    source,
+    readFile,
+  });
   const diags = result.diagnostics.map((d) => toDiagnostic(d));
   const name = path.basename(uri.fsPath);
   if (result.templateOnly && result.ok) {
