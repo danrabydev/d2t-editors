@@ -1,36 +1,1655 @@
-/** One shape on a board, addressed by its D2 path. */
-export interface BoardShape {
+/**
+ * Plain D2, parsed into one model per board.
+ *
+ * Nodes keep their path, parent, children, classes, shape, and fields
+ * (last write wins, with the declaration offset). Indexes are `byPath`,
+ * `byClass`, and `byShape`. Edges remember direction and index.
+ * `@file` imports stay as data under their prefix; they are not inlined.
+ */
+
+import path from "node:path";
+import type { Diagnostic } from "./compiler.ts";
+import type { ReadFile } from "./imports.ts";
+
+/** One authored field. `path` is a normalized dotted name such as `style.fill`. */
+export interface Field {
   path: string;
-  label: string | null;
-  classes: string[];
+  /** Text after the colon, as written. */
+  value: string;
+  offset: number;
+  glob: boolean;
 }
 
-/** One connection on a board. Endpoints are D2 paths. */
-export interface BoardConnection {
+export interface BoardNode {
+  path: string;
+  parent: string | null;
+  children: string[];
+  label: string | null;
+  /** Class names from the author's `class` field, in order. */
+  classes: string[];
+  /** Author-written shape. Null when the diagram leaves it unset. */
+  shape: string | null;
+  /**
+   * Shape a selector sees: the author shape, otherwise the last class shape,
+   * otherwise `rectangle`. Hyphens and underscores are aliases.
+   */
+  effectiveShape: string;
+  fields: Field[];
+  /** Indexes into `board.edges`. */
+  inEdges: number[];
+  outEdges: number[];
+}
+
+export interface BoardEdge {
   from: string;
   to: string;
+  /** `<-` is stored as `->` with the endpoints swapped. */
+  direction: "->" | "<->" | "--";
+  /** Index among the same from, to, and direction, in the order d2 uses. */
+  index: number;
   label: string | null;
   classes: string[];
+  fields: Field[];
+  /** Byte offset of the edge, or of the import that spread it. */
+  offset: number;
+  /** Tie-break when two edges share an offset. */
+  seq: number;
 }
 
-/** One D2 board. `name === null` is the base board. */
+export interface GlobSegment {
+  kind: "exact" | "star" | "glob" | "deep" | "global";
+  text: string;
+}
+
+export interface AuthorGlob {
+  /** Container the glob was written in. Empty is the board root. */
+  scope: string;
+  segments: GlobSegment[];
+  global: boolean;
+  filters: { negate: boolean; key: string; value: string }[];
+  /** Normalized field paths this glob sets. */
+  fields: string[];
+  edge: null | {
+    src: GlobSegment[];
+    dir: "->" | "<-" | "<->" | "--";
+    dst: GlobSegment[];
+    index: number | "*";
+  };
+  /** When set, the glob applies only to these lowercase paths (an import). */
+  only: Set<string> | null;
+}
+
+/** A plain D2 import. Partial imports carry the object path after the file. */
+export interface BoardImport {
+  kind: "spread" | "regular";
+  /** Spread lands here. A regular import is the key that receives the file. */
+  prefix: string;
+  spec: string;
+  file: string;
+  partial: string[];
+  quoted: boolean;
+  /** Byte offset of the import statement. Edges spread here, not after every local edge. */
+  offset: number;
+}
+
 export interface Board {
+  /** Null on the base board. Otherwise `layers.next`, `scenarios.name`, `steps.1`. */
   name: string | null;
-  shapes: BoardShape[];
-  connections: BoardConnection[];
+  kind: "base" | "layer" | "scenario" | "step";
+  nodes: BoardNode[];
+  edges: BoardEdge[];
+  byPath: Map<string, BoardNode>;
+  byClass: Map<string, BoardNode[]>;
+  byShape: Map<string, BoardNode[]>;
+  globs: AuthorGlob[];
+  /** Lowercase class name to the fields in that class body. */
+  classDefs: Map<string, Field[]>;
+  /** Reserved fields written on the board itself (`direction`, a spread file's `shape`). */
+  rootFields: Field[];
+  imports: BoardImport[];
 }
 
-/** Plain D2, split into boards. `boards[0]` is the base board. */
 export interface BoardModel {
+  /** `boards[0]` is the base board. Later boards are layers, scenarios, or steps. */
   boards: Board[];
-  /** Plain D2 import specs (`...@file.d2`, `key: @file.d2`), in source order. */
-  imports: string[];
+  imports: BoardImport[];
+  diagnostics: Diagnostic[];
+  /** Spans of root `stylesheet` and `$` blocks to delete from this text. */
+  strips: { start: number; end: number }[];
 }
 
-/** Parses finished plain D2. The base board is empty. */
-export function parseD2(d2: string): BoardModel {
+export interface ParseOptions {
+  /**
+   * Drop a root `stylesheet` block and root `$selector` blocks from the model
+   * and record them in `strips`. Used for compiled `.d2t` output.
+   */
+  omitStyleSyntax?: boolean;
+}
+
+const RESERVED = new Set([
+  "shape",
+  "style",
+  "class",
+  "label",
+  "icon",
+  "tooltip",
+  "link",
+  "near",
+  "width",
+  "height",
+  "direction",
+  "constraint",
+  "top",
+  "left",
+  "grid-rows",
+  "grid-columns",
+  "grid-gap",
+  "vertical-gap",
+  "horizontal-gap",
+]);
+
+const KEYWORDS = new Set(["vars", "classes", "layers", "scenarios", "steps"]);
+
+/** `sql_table` and `sql-table` are the same shape. Comparison is lowercase. */
+export function canonicalShape(name: string): string {
+  return unquote(name).trim().toLowerCase().replaceAll("_", "-");
+}
+
+/** `style.fill` and `Style.Fill` are one path. */
+export function normalizeProp(prop: string): string {
+  return prop
+    .split(".")
+    .map((part) => part.trim().toLowerCase())
+    .filter(Boolean)
+    .join(".");
+}
+
+export function parseD2(d2: string, options: ParseOptions = {}): BoardModel {
+  const board = emptyBoard(null, "base");
+  const model: BoardModel = { boards: [board], imports: board.imports, diagnostics: [], strips: [] };
+  const scan = new Scan(d2, model);
+  scan.parseEntries(board, null, "map", null, options.omitStyleSyntax === true);
+  finalize(board);
+  for (const extra of model.boards) {
+    if (extra !== board) finalize(extra);
+  }
+  return model;
+}
+
+/**
+ * Read `@file` imports into `board` under their prefix.
+ * A partial import keeps that object's subtree. Missing files are skipped.
+ * The diagram text is not rewritten.
+ */
+export function loadImports(model: BoardModel, readFile: ReadFile, fromFile: string): void {
+  const board = model.boards[0];
+  if (!board) return;
+  absorbImports(board, readFile, fromFile, new Set(), 0, model.diagnostics);
+  finalize(board);
+}
+
+export function globBlocksNode(board: Board, node: BoardNode, prop: string): boolean {
+  const want = normalizeProp(prop);
+  for (const glob of board.globs) {
+    if (glob.edge || !glob.fields.includes(want)) continue;
+    if (globMatchesNode(glob, node)) return true;
+  }
+  return false;
+}
+
+export function globBlocksEdge(board: Board, edge: BoardEdge, prop: string): boolean {
+  const want = normalizeProp(prop);
+  for (const glob of board.globs) {
+    if (!glob.edge || !glob.fields.includes(want)) continue;
+    if (globMatchesEdge(glob, edge, board)) return true;
+  }
+  return false;
+}
+
+function emptyBoard(name: string | null, kind: Board["kind"]): Board {
   return {
-    boards: [{ name: null, shapes: [], connections: [] }],
+    name,
+    kind,
+    nodes: [],
+    edges: [],
+    byPath: new Map(),
+    byClass: new Map(),
+    byShape: new Map(),
+    globs: [],
+    classDefs: new Map(),
+    rootFields: [],
     imports: [],
   };
+}
+
+function makeNode(nodePath: string, parent: string | null): BoardNode {
+  return {
+    path: nodePath,
+    parent,
+    children: [],
+    label: null,
+    classes: [],
+    shape: null,
+    effectiveShape: "rectangle",
+    fields: [],
+    inEdges: [],
+    outEdges: [],
+  };
+}
+
+function finalize(board: Board): void {
+  applyEffective(board);
+  const byPath = new Map(board.nodes.map((node) => [node.path.toLowerCase(), node]));
+  const drop = new Set<string>();
+  for (const node of board.nodes) {
+    let parentPath = node.parent;
+    while (parentPath) {
+      const parent = byPath.get(parentPath.toLowerCase());
+      if (!parent) break;
+      if (parent.effectiveShape === "sql-table" || parent.effectiveShape === "class") {
+        drop.add(node.path.toLowerCase());
+        break;
+      }
+      parentPath = parent.parent;
+    }
+  }
+  if (drop.size) {
+    board.nodes = board.nodes.filter((node) => !drop.has(node.path.toLowerCase()));
+    board.edges = board.edges.filter(
+      (edge) => !drop.has(edge.from.toLowerCase()) && !drop.has(edge.to.toLowerCase()),
+    );
+  }
+  reindexEdges(board);
+  rebuild(board);
+}
+
+function applyEffective(board: Board): void {
+  for (const node of board.nodes) {
+    let shape = node.shape;
+    if (!shape) {
+      for (const name of node.classes) {
+        const def = board.classDefs.get(name.toLowerCase());
+        const field = def?.find((item) => item.path === "shape" && item.value);
+        if (field?.value) shape = unquote(field.value);
+      }
+    }
+    node.effectiveShape = canonicalShape(shape ?? "rectangle");
+  }
+}
+
+function rebuild(board: Board): void {
+  board.byPath = new Map();
+  board.byClass = new Map();
+  board.byShape = new Map();
+  for (const node of board.nodes) {
+    node.children = [];
+    node.inEdges = [];
+    node.outEdges = [];
+    board.byPath.set(node.path.toLowerCase(), node);
+  }
+  for (const node of board.nodes) {
+    if (!node.parent) continue;
+    const parent = board.byPath.get(node.parent.toLowerCase());
+    if (!parent) node.parent = null;
+    else parent.children.push(node.path);
+  }
+  for (const node of board.nodes) {
+    for (const name of node.classes) push(board.byClass, name.toLowerCase(), node);
+    push(board.byShape, node.effectiveShape, node);
+  }
+  board.edges.forEach((edge, index) => {
+    board.byPath.get(edge.from.toLowerCase())?.outEdges.push(index);
+    board.byPath.get(edge.to.toLowerCase())?.inEdges.push(index);
+  });
+}
+
+function push<T>(map: Map<string, T[]>, key: string, value: T): void {
+  const list = map.get(key);
+  if (list) list.push(value);
+  else map.set(key, [value]);
+}
+
+function ensure(board: Board, parentPath: string, segments: string[]): BoardNode {
+  let path = parentPath;
+  let parent: string | null = parentPath || null;
+  let node: BoardNode | undefined = parentPath ? board.byPath.get(parentPath.toLowerCase()) : undefined;
+  for (const seg of segments) {
+    const next = path ? `${path}.${seg}` : seg;
+    const found = board.byPath.get(next.toLowerCase());
+    if (found) {
+      node = found;
+      path = found.path;
+      parent = found.path;
+      continue;
+    }
+    const created = makeNode(next, parent);
+    board.nodes.push(created);
+    board.byPath.set(next.toLowerCase(), created);
+    node = created;
+    path = next;
+    parent = next;
+  }
+  if (!node) throw new Error("d2 board: empty shape path");
+  return node;
+}
+
+function setField(node: BoardNode, prop: string, value: string, offset: number): void {
+  const fieldPath = normalizeProp(prop);
+  const field: Field = { path: fieldPath, value, offset, glob: false };
+  const at = node.fields.findIndex((item) => item.path === fieldPath);
+  if (at >= 0) node.fields[at] = field;
+  else node.fields.push(field);
+  if (fieldPath === "shape") node.shape = unquote(value);
+  if (fieldPath === "class" || fieldPath === "classes") node.classes = parseClassList(value);
+}
+
+function setRootField(board: Board, prop: string, value: string, offset: number): void {
+  const fieldPath = normalizeProp(prop);
+  const field: Field = { path: fieldPath, value, offset, glob: false };
+  const at = board.rootFields.findIndex((item) => item.path === fieldPath);
+  if (at >= 0) board.rootFields[at] = field;
+  else board.rootFields.push(field);
+}
+
+function parseClassList(raw: string): string[] {
+  const text = raw.trim();
+  const inner = text.startsWith("[") ? text.slice(1, text.endsWith("]") ? -1 : undefined) : text;
+  return inner
+    .split(/[;\n]/)
+    .map((part) => unquote(part.trim()))
+    .filter(Boolean);
+}
+
+function unquote(value: string): string {
+  const text = value.trim();
+  if (text.length >= 2 && ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'")))) {
+    return text.slice(1, -1).replace(/\\(.)/g, "$1");
+  }
+  return text;
+}
+
+interface Seg {
+  text: string;
+}
+
+interface GlobBuild {
+  segments: GlobSegment[];
+  scope: string;
+  filters: AuthorGlob["filters"];
+  fields: string[];
+  global: boolean;
+}
+
+type Mode = "map" | "fields" | "glob" | "classes";
+
+class Scan {
+  private readonly s: string;
+  private readonly n: number;
+  private i = 0;
+  private readonly edgeCount = new Map<string, number>();
+
+  private readonly model: BoardModel;
+
+  constructor(text: string, model: BoardModel) {
+    this.s = text;
+    this.n = text.length;
+    this.model = model;
+  }
+
+  parseEntries(board: Board, node: BoardNode | null, mode: Mode, glob: GlobBuild | null, captureStrips: boolean): void {
+    for (;;) {
+      this.skipPadding();
+      if (this.i >= this.n || this.ch() === "}") break;
+      const start = this.i;
+      if (this.s.startsWith("...", this.i)) {
+        this.parseSpread(board, node);
+        continue;
+      }
+      if (this.ch() === "&" || this.s.startsWith("!&", this.i)) {
+        if (mode === "glob" && glob) this.parseFilter(glob);
+        else this.skipStatement();
+        this.finishTail();
+        continue;
+      }
+      if (this.ch() === "(") {
+        if (!this.parseEdgeGroup(board, node, start)) this.skipStatement();
+        continue;
+      }
+      const key = this.readKeyPath();
+      if (!key) {
+        this.skipStatement();
+        this.finishTail();
+        continue;
+      }
+      if (this.parseEdgeChain(board, node, key, start)) continue;
+      const head = key.length === 1 ? key[0].text : "";
+      const headKey = head.toLowerCase();
+      if (mode === "map" && KEYWORDS.has(headKey) && key.length === 1) {
+        this.parseKeyword(board, headKey);
+        continue;
+      }
+      if (captureStrips && !node && mode === "map" && key.length === 1 && headKey === "stylesheet") {
+        this.consumeRestOfEntry();
+        this.model.strips.push({ start, end: this.i });
+        continue;
+      }
+      if (captureStrips && !node && mode === "map" && key.length === 1 && head.startsWith("$")) {
+        const dollarTail = this.readTail();
+        if (dollarTail.label == null && dollarTail.block) {
+          this.consumeOpened(dollarTail);
+          this.finishTail();
+          this.model.strips.push({ start, end: this.i });
+          continue;
+        }
+        this.absorbMap(board, node, key, dollarTail, start);
+        continue;
+      }
+      const tail = this.readTail();
+      if (mode === "classes" && node === null) {
+        const dummy = makeNode(head, null);
+        if (tail.block) this.parseBlock(board, dummy, "fields", null, false);
+        board.classDefs.set(head.toLowerCase(), dummy.fields);
+        this.finishTail();
+        continue;
+      }
+      if (mode === "glob" && glob) {
+        this.absorbGlobEntry(board, glob, key, tail);
+        continue;
+      }
+      if (mode === "fields") {
+        this.absorbField(board, node, key, tail);
+        continue;
+      }
+      this.absorbMap(board, node, key, tail, start);
+    }
+  }
+
+  private absorbMap(board: Board, node: BoardNode | null, key: Seg[], tail: Tail, start: number): void {
+    const globAt = key.findIndex((seg) => seg.text.includes("*"));
+    const fieldAt = key.findIndex((seg) => RESERVED.has(seg.text.toLowerCase()) && !seg.text.includes("*"));
+    if (globAt >= 0 && (fieldAt < 0 || globAt < fieldAt)) {
+      const pattern = fieldAt < 0 ? key : key.slice(0, fieldAt);
+      const built = this.startGlob(node, pattern);
+      if (fieldAt >= 0 && tail.label != null) built.fields.push(normalizeProp(key.slice(fieldAt).map((seg) => seg.text).join(".")));
+      if (tail.block) this.parseBlock(board, null, "glob", built, false);
+      if (built.fields.length) board.globs.push(this.finishGlob(built));
+      this.finishTail();
+      return;
+    }
+    if (fieldAt === 0) {
+      const prop = key.map((seg) => seg.text).join(".");
+      if (tail.block) {
+        if (node) this.parseFieldTree(node, prop);
+        else {
+          const holder = makeNode("", null);
+          this.parseFieldTree(holder, prop);
+          for (const field of holder.fields) setRootField(board, field.path, field.value, field.offset);
+        }
+      } else if (tail.label != null) {
+        if (node) setField(node, prop, tail.label, start);
+        else setRootField(board, prop, tail.label, start);
+      }
+      this.finishTail();
+      return;
+    }
+    if (fieldAt > 0) {
+      const target = ensure(board, node?.path ?? "", key.slice(0, fieldAt).map((seg) => seg.text));
+      const prop = key.slice(fieldAt).map((seg) => seg.text).join(".");
+      if (tail.label != null) setField(target, prop, tail.label, start);
+      if (tail.block) this.parseFieldTree(target, prop);
+      this.finishTail();
+      return;
+    }
+    const target = ensure(board, node?.path ?? "", key.map((seg) => seg.text));
+    if (tail.label != null) {
+      if (tail.label.startsWith("@")) {
+        const spec = readImportSpec(tail.label);
+        if (spec) {
+          board.imports.push({
+            kind: "regular",
+            prefix: target.path,
+            spec: spec.spec,
+            file: spec.file,
+            partial: spec.partial,
+            quoted: spec.quoted,
+            offset: start,
+          });
+        } else target.label = tail.label;
+      } else target.label = unquote(tail.label);
+    }
+    if (tail.block) this.parseBlock(board, target, "map", null, false);
+    this.finishTail();
+  }
+
+  private absorbField(board: Board, node: BoardNode | null, key: Seg[], tail: Tail): void {
+    const prop = key.map((seg) => seg.text).join(".");
+    if (!node) {
+      this.consumeOpened(tail);
+      return;
+    }
+    if (tail.block) this.parseFieldTree(node, prop);
+    else if (tail.label != null) setField(node, prop, tail.label, this.i);
+    this.finishTail();
+  }
+
+  private absorbGlobEntry(board: Board, glob: GlobBuild, key: Seg[], tail: Tail): void {
+    const globAt = key.findIndex((seg) => seg.text.includes("*"));
+    if (globAt >= 0) {
+      const nested = this.startGlob(null, key);
+      nested.segments = [...glob.segments, ...nested.segments];
+      nested.filters = [...glob.filters, ...nested.filters];
+      nested.scope = glob.scope;
+      nested.global = glob.global || nested.global;
+      if (tail.block) this.parseBlock(board, null, "glob", nested, false);
+      if (nested.fields.length) board.globs.push(this.finishGlob(nested));
+      this.finishTail();
+      return;
+    }
+    const prop = key.map((seg) => seg.text).join(".");
+    if (tail.block) {
+      const dummy = makeNode("", null);
+      this.parseFieldTree(dummy, prop);
+      for (const field of dummy.fields) if (!glob.fields.includes(field.path)) glob.fields.push(field.path);
+    } else if (tail.label != null) {
+      const fieldPath = normalizeProp(prop);
+      if (!glob.fields.includes(fieldPath)) glob.fields.push(fieldPath);
+    }
+    this.finishTail();
+  }
+
+  /** Read a `{ ... }` that is a nested field map, prefixing `prop`. */
+  private parseFieldTree(node: BoardNode, prop: string): void {
+    if (this.ch() !== "{") return;
+    this.i++;
+    for (;;) {
+      this.skipPadding();
+      if (this.i >= this.n || this.ch() === "}") break;
+      const key = this.readKeyPath();
+      if (!key) {
+        this.skipStatement();
+        continue;
+      }
+      const tail = this.readTail();
+      const child = `${prop}.${key.map((seg) => seg.text).join(".")}`;
+      if (tail.block) this.parseFieldTree(node, child);
+      else if (tail.label != null) setField(node, child, tail.label, this.i);
+      this.finishTail();
+    }
+    if (this.ch() === "}") this.i++;
+  }
+
+  private parseKeyword(board: Board, keyword: string): void {
+    const tail = this.readTail();
+    if (keyword === "vars") {
+      this.consumeOpened(tail);
+      this.finishTail();
+      return;
+    }
+    if (keyword === "classes") {
+      if (tail.block) this.parseBlock(board, null, "classes", null, false);
+      this.finishTail();
+      return;
+    }
+    const kind = keyword === "layers" ? "layer" : keyword === "scenarios" ? "scenario" : "step";
+    if (!tail.block) {
+      this.finishTail();
+      return;
+    }
+    this.i++;
+    for (;;) {
+      this.skipPadding();
+      if (this.i >= this.n || this.ch() === "}") break;
+      const key = this.readKeyPath();
+      if (!key) {
+        this.skipStatement();
+        continue;
+      }
+      const name = key.map((seg) => seg.text).join(".");
+      const childTail = this.readTail();
+      const sub = emptyBoard(`${keyword}.${name}`, kind);
+      if (childTail.block) this.parseBlock(sub, null, "map", null, false);
+      this.model.boards.push(sub);
+      this.finishTail();
+    }
+    if (this.ch() === "}") this.i++;
+    this.finishTail();
+  }
+
+  private parseSpread(board: Board, node: BoardNode | null): void {
+    const offset = this.i;
+    this.i += 3;
+    this.hspace();
+    if (this.ch() !== "@") return;
+    this.i++;
+    const spec = this.readSpecToken();
+    if (!spec) return;
+    const parts = splitSpec(spec.spec, spec.quoted);
+    board.imports.push({
+      kind: "spread",
+      prefix: node?.path ?? "",
+      spec: spec.spec,
+      file: parts.file,
+      partial: parts.partial,
+      quoted: spec.quoted,
+      offset,
+    });
+    this.finishTail();
+  }
+
+  private parseFilter(glob: GlobBuild): void {
+    const negate = this.s.startsWith("!&", this.i);
+    this.i += negate ? 2 : 1;
+    this.hspace();
+    const key = this.readKeyPath();
+    this.hspace();
+    let value = "";
+    if (this.ch() === ":") {
+      this.i++;
+      this.hspace();
+      if (this.ch() && !"{};#\n\r".includes(this.ch())) value = unquote(this.readScalar());
+    }
+    if (key) glob.filters.push({ negate, key: key.map((seg) => seg.text).join(".").toLowerCase(), value });
+  }
+
+  private parseEdgeGroup(board: Board, node: BoardNode | null, start: number): boolean {
+    const save = this.i;
+    this.i++;
+    this.hspace();
+    const first = this.readKeyPath();
+    this.hspace();
+    const arrow = this.matchArrow();
+    if (!first || !arrow) {
+      this.i = save;
+      return false;
+    }
+    const endpoints = [first];
+    const arrows = [arrow];
+    this.i += arrow.length;
+    for (;;) {
+      this.hspace();
+      const next = this.readKeyPath();
+      if (!next) break;
+      endpoints.push(next);
+      this.hspace();
+      if (this.ch() === ")") break;
+      const op = this.matchArrow();
+      if (!op) break;
+      arrows.push(op);
+      this.i += op.length;
+    }
+    this.hspace();
+    if (this.ch() === ")") this.i++;
+    let index: number | "*" | null = null;
+    let field = "";
+    if (this.ch() === "[") {
+      const suffix = this.readBracket();
+      const matched = /^\[(\*|\d+)\](?:\.(.*))?$/.exec(suffix.trim());
+      if (matched) {
+        index = matched[1] === "*" ? "*" : Number(matched[1]);
+        field = matched[2] ?? "";
+      }
+    }
+    while (this.ch() === "." || (this.ch() === " " && this.s.slice(this.i).match(/^\s+\./))) {
+      this.hspace();
+      if (this.ch() !== ".") break;
+      this.i++;
+      this.hspace();
+      const extra = this.readKeyPath();
+      if (!extra) break;
+      field = field ? `${field}.${extra.map((seg) => seg.text).join(".")}` : extra.map((seg) => seg.text).join(".");
+    }
+    const tail = this.readTail();
+    const globbed = endpoints.some((ep) => ep.some((seg) => seg.text.includes("*")));
+    if (globbed) {
+      if (endpoints.length >= 2) {
+        const built: GlobBuild = {
+          segments: [],
+          scope: (node?.path ?? "").toLowerCase(),
+          filters: [],
+          fields: [],
+          global: false,
+        };
+        if (field && tail.label != null) built.fields.push(normalizeProp(field));
+        if (tail.block) {
+          const dummy = makeNode("", null);
+          this.parseBlock(board, dummy, "fields", null, false);
+          for (const item of dummy.fields) if (!built.fields.includes(item.path)) built.fields.push(item.path);
+        }
+        if (built.fields.length) {
+          board.globs.push({
+            scope: built.scope,
+            segments: [],
+            global: false,
+            filters: [],
+            fields: built.fields,
+            edge: {
+              src: toSegments(endpoints[0]),
+              dir: canonOp(arrows[0] ?? "->"),
+              dst: toSegments(endpoints[1]),
+              index: index ?? "*",
+            },
+            only: null,
+          });
+        }
+      }
+      this.finishTail();
+      return true;
+    }
+    for (let pair = 0; pair < arrows.length; pair++) {
+      const left = qualify(node?.path ?? "", endpoints[pair]);
+      const right = qualify(node?.path ?? "", endpoints[pair + 1] ?? []);
+      if (!left || !right) continue;
+      const canon = canonEnds(left, arrows[pair] ?? "->", right);
+      const edge =
+        index == null || index === "*"
+          ? this.addEdge(board, canon.from, canon.to, canon.direction, tail.label, start)
+          : this.ensureEdge(board, canon.from, canon.to, canon.direction, index, tail.label, start);
+      if (field && tail.label != null && (index == null || index === "*" || edge.index === index)) {
+        this.setEdgeField(edge, field, tail.label, start);
+      }
+      if (tail.block && pair === 0) this.parseEdgeBlock(board, edge);
+    }
+    this.finishTail();
+    return true;
+  }
+
+  private parseEdgeChain(board: Board, node: BoardNode | null, first: Seg[], offset: number): boolean {
+    const save = this.i;
+    this.hspace();
+    const arrow = this.matchArrow();
+    if (!arrow) {
+      this.i = save;
+      return false;
+    }
+    const endpoints = [first];
+    const arrows = [arrow];
+    this.i += arrow.length;
+    for (;;) {
+      this.hspace();
+      const next = this.readKeyPath();
+      if (!next) break;
+      endpoints.push(next);
+      const mark = this.i;
+      this.hspace();
+      const op = this.matchArrow();
+      if (!op) {
+        this.i = mark;
+        break;
+      }
+      arrows.push(op);
+      this.i += op.length;
+    }
+    const tail = this.readTail();
+    const globbed = endpoints.some((ep) => ep.some((seg) => seg.text.includes("*")));
+    if (globbed) {
+      if (endpoints.length >= 2 && (tail.block || tail.label != null)) {
+        const fields: string[] = [];
+        if (tail.block) {
+          const dummy = makeNode("", null);
+          this.parseBlock(board, dummy, "fields", null, false);
+          for (const item of dummy.fields) fields.push(item.path);
+        }
+        if (fields.length) {
+          board.globs.push({
+            scope: (node?.path ?? "").toLowerCase(),
+            segments: [],
+            global: false,
+            filters: [],
+            fields,
+            edge: {
+              src: toSegments(endpoints[0]),
+              dir: canonOp(arrows[0] ?? "->"),
+              dst: toSegments(endpoints[1]),
+              index: "*",
+            },
+            only: null,
+          });
+        }
+      }
+      this.finishTail();
+      return true;
+    }
+    let shared: BoardEdge | null = null;
+    for (let pair = 0; pair < arrows.length; pair++) {
+      const left = qualify(node?.path ?? "", endpoints[pair]);
+      const right = qualify(node?.path ?? "", endpoints[pair + 1] ?? []);
+      if (!left || !right) continue;
+      const canon = canonEnds(left, arrows[pair] ?? "->", right);
+      const edge = this.addEdge(board, canon.from, canon.to, canon.direction, pair === 0 ? tail.label : null, offset);
+      if (pair === 0) shared = edge;
+    }
+    if (shared && tail.block) this.parseEdgeBlock(board, shared);
+    this.finishTail();
+    return true;
+  }
+
+  private parseEdgeBlock(board: Board, edge: BoardEdge): void {
+    if (this.ch() !== "{") return;
+    this.i++;
+    const dummy = makeNode(edge.from, null);
+    this.parseEntries(board, dummy, "fields", null, false);
+    if (this.ch() === "}") this.i++;
+    for (const field of dummy.fields) this.setEdgeField(edge, field.path, field.value, field.offset);
+    if (dummy.classes.length) edge.classes = dummy.classes;
+    if (dummy.label && !edge.label) edge.label = dummy.label;
+  }
+
+  private addEdge(
+    board: Board,
+    from: string,
+    to: string,
+    direction: BoardEdge["direction"],
+    label: string | null,
+    offset: number,
+  ): BoardEdge {
+    const key = edgeKey(from, to, direction);
+    const index = this.edgeCount.get(key) ?? 0;
+    this.edgeCount.set(key, index + 1);
+    ensure(board, "", from.split("."));
+    ensure(board, "", to.split("."));
+    const fromNode = board.byPath.get(from.toLowerCase());
+    const toNode = board.byPath.get(to.toLowerCase());
+    const edge: BoardEdge = {
+      from: fromNode?.path ?? from,
+      to: toNode?.path ?? to,
+      direction,
+      index,
+      label: label == null ? null : unquote(label),
+      classes: [],
+      fields: [],
+      offset,
+      seq: takeSeq(),
+    };
+    board.edges.push(edge);
+    return edge;
+  }
+
+  private ensureEdge(
+    board: Board,
+    from: string,
+    to: string,
+    direction: BoardEdge["direction"],
+    index: number,
+    label: string | null,
+    offset: number,
+  ): BoardEdge {
+    const found = board.edges.find(
+      (edge) =>
+        edge.from.toLowerCase() === from.toLowerCase() &&
+        edge.to.toLowerCase() === to.toLowerCase() &&
+        edge.direction === direction &&
+        edge.index === index,
+    );
+    if (found) {
+      if (label != null && !found.label) found.label = unquote(label);
+      return found;
+    }
+    while ((this.edgeCount.get(edgeKey(from, to, direction)) ?? 0) < index) {
+      this.addEdge(board, from, to, direction, null, offset);
+    }
+    if ((this.edgeCount.get(edgeKey(from, to, direction)) ?? 0) === index) return this.addEdge(board, from, to, direction, label, offset);
+    return this.addEdge(board, from, to, direction, label, offset);
+  }
+
+  private setEdgeField(edge: BoardEdge, prop: string, value: string, offset: number): void {
+    const fieldPath = normalizeProp(prop);
+    const field: Field = { path: fieldPath, value, offset, glob: false };
+    const at = edge.fields.findIndex((item) => item.path === fieldPath);
+    if (at >= 0) edge.fields[at] = field;
+    else edge.fields.push(field);
+    if (fieldPath === "class" || fieldPath === "classes") edge.classes = parseClassList(value);
+    if (fieldPath === "label" && !edge.label) edge.label = unquote(value);
+  }
+
+  private startGlob(node: BoardNode | null, pattern: Seg[]): GlobBuild {
+    const segments = toSegments(pattern);
+    return {
+      segments,
+      scope: (node?.path ?? "").toLowerCase(),
+      filters: [],
+      fields: [],
+      global: segments.some((seg) => seg.kind === "global"),
+    };
+  }
+
+  private finishGlob(built: GlobBuild): AuthorGlob {
+    return {
+      scope: built.scope,
+      segments: built.segments,
+      global: built.global,
+      filters: built.filters,
+      fields: built.fields,
+      edge: null,
+      only: null,
+    };
+  }
+
+  private parseBlock(board: Board, node: BoardNode | null, mode: Mode, glob: GlobBuild | null, captureStrips: boolean): void {
+    if (this.ch() !== "{") return;
+    this.i++;
+    if (mode === "fields" && node) {
+      // Field blocks are flattened by parseFieldTree when the key is known.
+      // Here the caller already consumed `{` only for map/class/glob/edge.
+    }
+    this.parseEntries(board, node, mode, glob, captureStrips);
+    if (this.ch() === "}") this.i++;
+  }
+
+  private consumeOpened(tail: Tail): void {
+    if (!tail.block || this.ch() !== "{") return;
+    const start = this.i;
+    this.readBalanced("{", "}");
+    if (this.i === start) this.skipStatement();
+  }
+
+  private consumeRestOfEntry(): void {
+    const tail = this.readTail();
+    this.consumeOpened(tail);
+    this.finishTail();
+  }
+
+  private readTail(): Tail {
+    this.hspace();
+    let label: string | null = null;
+    if (this.ch() === ":") {
+      this.i++;
+      this.hspace();
+      if (this.ch() && !"{};#\n\r".includes(this.ch())) label = this.readScalar();
+    }
+    const save = this.i;
+    this.hspace();
+    if (this.ch() === "\r" || this.ch() === "\n") {
+      const look = this.i;
+      if (this.ch() === "\r") this.i++;
+      if (this.ch() === "\n") this.i++;
+      this.hspace();
+      if (this.ch() !== "{") this.i = look;
+    }
+    if (this.ch() === "{") return { label, block: true };
+    this.i = this.ch() === "{" ? this.i : save;
+    return { label, block: this.ch() === "{" };
+  }
+
+  private ch(k = 0): string {
+    return this.s[this.i + k] ?? "";
+  }
+
+  private hspace(): void {
+    for (;;) {
+      const c = this.ch();
+      if (c === " " || c === "\t") {
+        this.i++;
+        continue;
+      }
+      if (c === "\\" && (this.ch(1) === "\n" || this.ch(1) === "\r")) {
+        this.i++;
+        if (this.ch() === "\r") this.i++;
+        if (this.ch() === "\n") this.i++;
+        continue;
+      }
+      break;
+    }
+  }
+
+  private skipPadding(): void {
+    for (;;) {
+      this.hspace();
+      if (this.s.startsWith('"""', this.i)) {
+        this.i += 3;
+        const close = this.s.indexOf('"""', this.i);
+        this.i = close < 0 ? this.n : close + 3;
+        continue;
+      }
+      if (this.ch() === "#") {
+        while (this.i < this.n && this.ch() !== "\n") this.i++;
+        continue;
+      }
+      if (this.ch() === ";") {
+        this.i++;
+        continue;
+      }
+      if (this.ch() === "\r" || this.ch() === "\n") {
+        this.i++;
+        continue;
+      }
+      break;
+    }
+  }
+
+  private finishTail(): void {
+    this.hspace();
+    if (this.ch() === "#") while (this.i < this.n && this.ch() !== "\n") this.i++;
+  }
+
+  private matchArrow(): string | null {
+    const s = this.s;
+    let j = this.i;
+    const startHead = s[j] === "<" || s[j] === "*";
+    if (startHead) j++;
+    if (s[j] !== "-") return null;
+    const dashes = j;
+    while (s[j] === "-") j++;
+    const hyphens = j - dashes;
+    const endHead = s[j] === ">" || s[j] === "*";
+    if (endHead) j++;
+    if (hyphens < 1) return null;
+    if (!startHead && !endHead && hyphens < 2) return null;
+    if (s[j - (endHead ? 1 : 0)] === "-" && s[this.i] === "*" && !endHead && hyphens < 2) return null;
+    return s.slice(this.i, j);
+  }
+
+  private isKeyStop(): boolean {
+    const c = this.ch();
+    if (!c) return true;
+    if ("{:};#()[]\n\r".includes(c)) return true;
+    if (c === ".") return true;
+    return this.matchArrow() !== null;
+  }
+
+  private readQuoted(q: '"' | "'"): string {
+    const start = this.i;
+    this.i++;
+    while (this.i < this.n) {
+      if (this.ch() === "\\") {
+        this.i += 2;
+        continue;
+      }
+      if (this.ch() === q) {
+        this.i++;
+        break;
+      }
+      if (this.ch() === "\n") break;
+      this.i++;
+    }
+    return this.s.slice(start, this.i);
+  }
+
+  private readBlockString(): string | null {
+    if (this.ch() !== "|") return null;
+    const save = this.i;
+    const start = this.i;
+    let j = this.i + 1;
+    let fences = "";
+    while (this.s[j] === "|" || this.s[j] === "`") {
+      fences += this.s[j];
+      j++;
+    }
+    let k = j;
+    while (/[A-Za-z0-9_+-]/.test(this.s[k] ?? "")) k++;
+    const nxt = this.s[k] ?? "";
+    if (nxt && nxt !== " " && nxt !== "\t" && nxt !== "\n" && nxt !== "\r") {
+      this.i = save;
+      return null;
+    }
+    this.i = k;
+    while (this.ch() === " " || this.ch() === "\t") this.i++;
+    if (this.ch() === "\r") this.i++;
+    if (this.ch() === "\n") this.i++;
+    const closer = `${fences}|`;
+    while (this.i < this.n) {
+      let p = this.i;
+      while (this.s[p] === " " || this.s[p] === "\t") p++;
+      if (this.s.startsWith(closer, p)) {
+        let q = p + closer.length;
+        while (this.s[q] === " " || this.s[q] === "\t") q++;
+        const after = this.s[q] ?? "";
+        if (!after || after === "\n" || after === "\r" || after === "#" || after === "{") {
+          this.i = p + closer.length;
+          return this.s.slice(start, this.i);
+        }
+      }
+      while (this.i < this.n && this.ch() !== "\n") this.i++;
+      if (this.ch() === "\n") this.i++;
+    }
+    return this.s.slice(start, this.i);
+  }
+
+  private readUnquoted(): Seg | null {
+    if (this.i >= this.n || this.isKeyStop()) return null;
+    const start = this.i;
+    let end = this.i;
+    while (this.i < this.n) {
+      if (this.ch() === "\\") {
+        this.i += this.ch(1) ? 2 : 1;
+        end = this.i;
+        continue;
+      }
+      if (this.ch() === " " || this.ch() === "\t") {
+        let j = this.i;
+        while (this.s[j] === " " || this.s[j] === "\t") j++;
+        const save = this.i;
+        this.i = j;
+        const stop = this.isKeyStop() || this.ch() === "";
+        this.i = save;
+        if (stop) break;
+      }
+      if (this.isKeyStop()) break;
+      this.i++;
+      end = this.i;
+    }
+    if (end === start) return null;
+    const raw = this.s.slice(start, end);
+    return { text: raw.replace(/\\(.)/g, "$1") };
+  }
+
+  private readKeySegment(): Seg | null {
+    if (this.ch() === '"') return { text: unquote(this.readQuoted('"')) };
+    if (this.ch() === "'") return { text: unquote(this.readQuoted("'")) };
+    if (this.ch() === "|") {
+      const raw = this.readBlockString();
+      if (raw !== null) return { text: raw };
+    }
+    return this.readUnquoted();
+  }
+
+  private readKeyPath(): Seg[] | null {
+    const first = this.readKeySegment();
+    if (!first) return null;
+    const segs = [first];
+    for (;;) {
+      const save = this.i;
+      this.hspace();
+      if (this.ch() !== ".") {
+        this.i = save;
+        break;
+      }
+      this.i++;
+      this.hspace();
+      const seg = this.readKeySegment();
+      if (!seg) {
+        this.i = save;
+        break;
+      }
+      segs.push(seg);
+    }
+    return segs;
+  }
+
+  private readScalar(): string {
+    if (this.ch() === '"') return this.readQuoted('"');
+    if (this.ch() === "'") return this.readQuoted("'");
+    if (this.ch() === "|") {
+      const block = this.readBlockString();
+      if (block !== null) return block;
+    }
+    if (this.ch() === "[") return this.readBracket();
+    const from = this.i;
+    while (this.i < this.n) {
+      const c = this.ch();
+      if (c === "\\") {
+        this.i += this.ch(1) ? 2 : 1;
+        continue;
+      }
+      if (c === "\n" || c === "#" || c === "{" || c === "}" || c === ";") break;
+      this.i++;
+    }
+    let end = this.i;
+    while (end > from && (this.s[end - 1] === " " || this.s[end - 1] === "\t")) end--;
+    this.i = end;
+    return this.s.slice(from, end);
+  }
+
+  private readBracket(): string {
+    const start = this.i;
+    this.readBalanced("[", "]");
+    return this.s.slice(start, this.i);
+  }
+
+  private readBalanced(open: string, close: string): void {
+    if (this.ch() !== open) return;
+    this.i++;
+    let depth = 1;
+    while (this.i < this.n && depth > 0) {
+      if (this.ch() === '"') {
+        this.readQuoted('"');
+        continue;
+      }
+      if (this.ch() === "'") {
+        this.readQuoted("'");
+        continue;
+      }
+      if (this.s.startsWith('"""', this.i)) {
+        this.i += 3;
+        const closeAt = this.s.indexOf('"""', this.i);
+        this.i = closeAt < 0 ? this.n : closeAt + 3;
+        continue;
+      }
+      if (this.ch() === "#") {
+        while (this.i < this.n && this.ch() !== "\n") this.i++;
+        continue;
+      }
+      if (this.ch() === "|") {
+        if (this.readBlockString() !== null) continue;
+      }
+      if (this.ch() === "\\") {
+        this.i += 2;
+        continue;
+      }
+      if (this.ch() === open) depth++;
+      else if (this.ch() === close) depth--;
+      this.i++;
+    }
+  }
+
+  private readSpecToken(): { spec: string; quoted: boolean } | null {
+    if (this.ch() === '"' || this.ch() === "'") {
+      const raw = this.readQuoted(this.ch() as '"' | "'");
+      return { spec: unquote(raw), quoted: true };
+    }
+    const start = this.i;
+    while (this.i < this.n && /[A-Za-z0-9_./\\-]/.test(this.ch())) this.i++;
+    if (this.i === start) return null;
+    return { spec: this.s.slice(start, this.i), quoted: false };
+  }
+
+  private skipStatement(): void {
+    let depthB = 0;
+    let depthK = 0;
+    let depthP = 0;
+    while (this.i < this.n) {
+      if (this.ch() === '"') {
+        this.readQuoted('"');
+        continue;
+      }
+      if (this.ch() === "'") {
+        this.readQuoted("'");
+        continue;
+      }
+      if (this.ch() === "#") {
+        while (this.i < this.n && this.ch() !== "\n") this.i++;
+        continue;
+      }
+      if (this.ch() === "|") {
+        if (this.readBlockString() !== null) continue;
+      }
+      const c = this.ch();
+      if (c === "{") depthB++;
+      else if (c === "}") {
+        if (depthB === 0) break;
+        depthB--;
+      } else if (c === "[") depthK++;
+      else if (c === "]") {
+        if (depthK === 0) break;
+        depthK--;
+      } else if (c === "(") depthP++;
+      else if (c === ")") {
+        if (depthP === 0) break;
+        depthP--;
+      } else if ((c === "\n" || c === ";") && depthB === 0 && depthK === 0 && depthP === 0) break;
+      this.i++;
+    }
+  }
+}
+
+interface Tail {
+  label: string | null;
+  block: boolean;
+}
+
+function toSegments(segs: Seg[]): GlobSegment[] {
+  return segs.map((seg) => {
+    const text = seg.text;
+    if (text === "*") return { kind: "star", text };
+    if (text === "**") return { kind: "deep", text };
+    if (text === "***") return { kind: "global", text };
+    if (text.includes("*")) return { kind: "glob", text: text.toLowerCase() };
+    return { kind: "exact", text: text.toLowerCase() };
+  });
+}
+
+function qualify(container: string, segs: Seg[]): string {
+  const rel = segs.map((seg) => seg.text).join(".");
+  if (!rel) return "";
+  return container ? `${container}.${rel}` : rel;
+}
+
+function canonOp(op: string): "->" | "<-" | "<->" | "--" {
+  const left = op.startsWith("<");
+  const right = op.endsWith(">");
+  if (left && right) return "<->";
+  if (right) return "->";
+  if (left) return "<-";
+  return "--";
+}
+
+function canonEnds(left: string, op: string, right: string): { from: string; to: string; direction: BoardEdge["direction"] } {
+  const dir = canonOp(op);
+  if (dir === "<-") return { from: right, to: left, direction: "->" };
+  if (dir === "<->") return { from: left, to: right, direction: "<->" };
+  if (dir === "--") return { from: left, to: right, direction: "--" };
+  return { from: left, to: right, direction: "->" };
+}
+
+function edgeKey(from: string, to: string, direction: string): string {
+  return `${from.toLowerCase()}\0${to.toLowerCase()}\0${direction}`;
+}
+
+let edgeSerial = 0;
+
+function takeSeq(): number {
+  edgeSerial += 1;
+  return edgeSerial;
+}
+
+/** Number each pair in source order. Imported edges keep the import's offset. */
+function reindexEdges(board: Board): void {
+  const groups = new Map<string, BoardEdge[]>();
+  const sorted = [...board.edges].sort((a, b) => a.offset - b.offset || a.seq - b.seq);
+  for (const edge of sorted) {
+    const key = edgeKey(edge.from, edge.to, edge.direction);
+    const list = groups.get(key) ?? [];
+    edge.index = list.length;
+    list.push(edge);
+    groups.set(key, list);
+  }
+  board.edges = sorted;
+}
+
+const MAX_IMPORT_DEPTH = 32;
+
+/**
+ * d2 merges an imported edge into the same index when that connection already
+ * exists earlier in the file. Extra imported edges are inserted at the import,
+ * ahead of edges written after it.
+ */
+function spliceImportedEdges(board: Board, importOffset: number, incoming: BoardEdge[]): void {
+  const groups = new Map<string, BoardEdge[]>();
+  for (const edge of incoming) {
+    const key = edgeKey(edge.from, edge.to, edge.direction);
+    const list = groups.get(key) ?? [];
+    list.push(edge);
+    groups.set(key, list);
+  }
+  for (const [key, group] of groups) {
+    group.sort((a, b) => a.index - b.index || a.seq - b.seq);
+    const prior = board.edges
+      .filter((edge) => edgeKey(edge.from, edge.to, edge.direction) === key && edge.offset < importOffset)
+      .sort((a, b) => a.offset - b.offset || a.seq - b.seq);
+    for (let i = 0; i < group.length; i++) {
+      const src = group[i];
+      if (i < prior.length) {
+        const dst = prior[i];
+        if (src.label != null) dst.label = src.label;
+        for (const field of src.fields) {
+          const at = dst.fields.findIndex((item) => item.path === field.path);
+          if (at >= 0) dst.fields[at] = { ...field };
+          else dst.fields.push({ ...field });
+        }
+        if (src.classes.length) dst.classes = [...src.classes];
+      } else {
+        board.edges.push({
+          ...src,
+          fields: src.fields.map((field) => ({ ...field })),
+          classes: [...src.classes],
+          offset: importOffset,
+          seq: takeSeq(),
+        });
+      }
+    }
+  }
+}
+
+function splitSpec(spec: string, quoted: boolean): { file: string; partial: string[] } {
+  if (quoted) {
+    const file = spec.endsWith(".d2") || spec.endsWith(".d2t") ? spec : `${spec}.d2`;
+    return { file, partial: [] };
+  }
+  const marked = /^(.*\.d2)(?:\.(.*))?$/.exec(spec);
+  if (marked) return { file: marked[1], partial: marked[2] ? marked[2].split(".").filter(Boolean) : [] };
+  const slash = Math.max(spec.lastIndexOf("/"), spec.lastIndexOf("\\"));
+  const base = spec.slice(slash + 1);
+  const dot = base.indexOf(".");
+  if (dot < 0) return { file: spec.endsWith(".d2t") ? spec : `${spec}.d2`, partial: [] };
+  return {
+    file: `${spec.slice(0, slash + 1)}${base.slice(0, dot)}.d2`,
+    partial: base.slice(dot + 1).split(".").filter(Boolean),
+  };
+}
+
+function readImportSpec(label: string): { spec: string; file: string; partial: string[]; quoted: boolean } | null {
+  const text = label.trim();
+  if (!text.startsWith("@")) return null;
+  const body = text.slice(1).trim();
+  const quoted = (body.startsWith('"') && body.endsWith('"')) || (body.startsWith("'") && body.endsWith("'"));
+  const spec = quoted ? unquote(body) : body;
+  const parts = splitSpec(spec, quoted);
+  return { spec, file: parts.file, partial: parts.partial, quoted };
+}
+
+function globMatchesNode(glob: AuthorGlob, node: BoardNode): boolean {
+  if (glob.only && !glob.only.has(node.path.toLowerCase())) return false;
+  if (!filtersOk(glob, node)) return false;
+  if (glob.global) return true;
+  return matchParts(glob.segments, relativeParts(glob.scope, node.path));
+}
+
+function globMatchesEdge(glob: AuthorGlob, edge: BoardEdge, board: Board): boolean {
+  if (!glob.edge) return false;
+  if (glob.edge.index !== "*" && glob.edge.index !== edge.index) return false;
+  const dir = glob.edge.dir;
+  let src = edge.from;
+  let dst = edge.to;
+  let direction = edge.direction;
+  if (dir === "<-") {
+    src = edge.to;
+    dst = edge.from;
+    direction = "->";
+  }
+  if (dir === "<-" && edge.direction !== "->") return false;
+  if (dir !== "<-" && dir !== direction) return false;
+  if (glob.only && (!glob.only.has(src.toLowerCase()) || !glob.only.has(dst.toLowerCase()))) return false;
+  const srcNode = board.byPath.get(src.toLowerCase());
+  const dstNode = board.byPath.get(dst.toLowerCase());
+  if (!srcNode || !dstNode) return false;
+  return matchParts(glob.edge.src, relativeParts(glob.scope, src)) && matchParts(glob.edge.dst, relativeParts(glob.scope, dst));
+}
+
+function filtersOk(glob: AuthorGlob, node: BoardNode): boolean {
+  for (const filter of glob.filters) {
+    let match = false;
+    if (filter.key === "shape") match = node.effectiveShape === canonicalShape(filter.value);
+    else if (filter.key === "class") match = node.classes.some((name) => name.toLowerCase() === filter.value.toLowerCase());
+    else return false;
+    if (filter.negate) match = !match;
+    if (!match) return false;
+  }
+  return true;
+}
+
+function relativeParts(scope: string, nodePath: string): string[] {
+  const pathKey = nodePath.toLowerCase();
+  const scopeKey = scope.toLowerCase();
+  const rel = !scopeKey ? pathKey : pathKey === scopeKey ? "" : pathKey.startsWith(`${scopeKey}.`) ? pathKey.slice(scopeKey.length + 1) : null;
+  if (rel == null) return ["\u0000"];
+  return rel ? rel.split(".") : [];
+}
+
+function matchParts(segments: GlobSegment[], parts: string[]): boolean {
+  return matchAt(segments, parts, 0, 0);
+}
+
+function matchAt(segments: GlobSegment[], parts: string[], seg: number, part: number): boolean {
+  if (seg === segments.length) return part === parts.length;
+  const current = segments[seg];
+  if (current.kind === "global") return matchAt(segments, parts, seg + 1, part) || parts.length > 0;
+  if (current.kind === "deep") {
+    for (let k = part + 1; k <= parts.length; k++) if (matchAt(segments, parts, seg + 1, k)) return true;
+    return false;
+  }
+  if (part >= parts.length) return false;
+  if (current.kind === "star") return matchAt(segments, parts, seg + 1, part + 1);
+  if (current.kind === "exact") return parts[part] === current.text && matchAt(segments, parts, seg + 1, part + 1);
+  return globText(current.text, parts[part]) && matchAt(segments, parts, seg + 1, part + 1);
+}
+
+function globText(pattern: string, text: string): boolean {
+  const body = pattern
+    .split("*")
+    .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
+    .join(".*");
+  return new RegExp(`^${body}$`, "i").test(text);
+}
+
+function absorbImports(
+  board: Board,
+  readFile: ReadFile,
+  fromFile: string,
+  stack: Set<string>,
+  depth: number,
+  diagnostics: Diagnostic[],
+): void {
+  const pending = [...board.imports].sort((a, b) => a.offset - b.offset);
+  for (const spec of pending) {
+    if (spec.file.endsWith(".d2t")) continue;
+    const abs = path.resolve(path.dirname(fromFile), spec.file);
+    if (stack.has(abs)) continue;
+    const got = readFile(abs);
+    if (!got.ok) continue;
+    const parsed = parseD2(got.text);
+    const imported = parsed.boards[0];
+    if (!imported) continue;
+    if (depth + 1 >= MAX_IMPORT_DEPTH) {
+      if (imported.imports.some((item) => !item.file.endsWith(".d2t"))) {
+        diagnostics.push({
+          severity: "warning",
+          message: `stylesheet: import nesting exceeds ${MAX_IMPORT_DEPTH}`,
+          line: 1,
+          column: 1,
+          offset: 0,
+          length: 1,
+        });
+      }
+    } else {
+      absorbImports(imported, readFile, abs, new Set([...stack, abs]), depth + 1, diagnostics);
+    }
+    finalize(imported);
+    mergeImport(board, imported, spec);
+  }
+}
+
+function mergeImport(board: Board, imported: Board, spec: BoardImport): void {
+  const root = spec.partial.join(".");
+  const target = root ? imported.byPath.get(root.toLowerCase()) : null;
+  if (root && !target) return;
+  const fields = root ? (target?.fields ?? []) : imported.rootFields;
+  const taken = root ? descendants(imported, target!) : [...imported.nodes];
+  const takenRoot = root;
+  const dest = spec.prefix;
+  if (spec.kind === "regular") {
+    const node = ensure(board, "", dest.split(".").filter(Boolean));
+    applyImportedFields(node, fields);
+  } else if (spec.prefix) {
+    const node = board.byPath.get(spec.prefix.toLowerCase());
+    if (node) applyImportedFields(node, fields);
+  }
+  const mapPath = new Map<string, string>();
+  const ordered = root ? taken : imported.nodes;
+  for (const node of ordered) {
+    if (root && node.path.toLowerCase() === root.toLowerCase()) continue;
+    const rel = relativePath(node.path, takenRoot);
+    if (rel == null) continue;
+    const next = joinPath(dest, rel);
+    mapPath.set(node.path.toLowerCase(), next);
+    const existing = board.byPath.get(next.toLowerCase());
+    if (!existing) {
+      const parentRel = node.parent ? relativePath(node.parent, takenRoot) : null;
+      const parent = parentRel == null ? dest || null : joinPath(dest, parentRel) || null;
+      const created = makeNode(next, parent || null);
+      created.label = node.label;
+      created.classes = [...node.classes];
+      created.shape = node.shape;
+      created.fields = node.fields.map((field) => ({ ...field }));
+      board.nodes.push(created);
+      board.byPath.set(next.toLowerCase(), created);
+    } else applyImportedFields(existing, node.fields);
+  }
+  const incoming: BoardEdge[] = [];
+  for (const edge of [...imported.edges].sort((a, b) => a.index - b.index || a.seq - b.seq)) {
+    const from = rewriteEnd(edge.from, takenRoot, dest, mapPath);
+    const to = rewriteEnd(edge.to, takenRoot, dest, mapPath);
+    if (!from || !to) continue;
+    if (!board.byPath.has(from.toLowerCase())) ensure(board, "", from.split("."));
+    if (!board.byPath.has(to.toLowerCase())) ensure(board, "", to.split("."));
+    incoming.push({
+      from: board.byPath.get(from.toLowerCase())?.path ?? from,
+      to: board.byPath.get(to.toLowerCase())?.path ?? to,
+      direction: edge.direction,
+      index: edge.index,
+      label: edge.label,
+      classes: [...edge.classes],
+      fields: edge.fields.map((field) => ({ ...field })),
+      offset: spec.offset,
+      seq: edge.seq,
+    });
+  }
+  spliceImportedEdges(board, spec.offset, incoming);
+  const only = new Set<string>([...mapPath.values()].map((item) => item.toLowerCase()));
+  if (spec.kind === "regular") only.add(dest.toLowerCase());
+  for (const glob of imported.globs) {
+    if (!glob.global && root && glob.scope && !glob.scope.startsWith(root.toLowerCase()) && glob.scope !== root.toLowerCase()) continue;
+    const scopeRel = glob.global ? "" : relativePath(glob.scope, takenRoot.toLowerCase());
+    const scope = glob.global ? "" : joinPath(dest, scopeRel ?? "").toLowerCase();
+    board.globs.push({
+      ...glob,
+      scope,
+      filters: glob.filters.map((filter) => ({ ...filter })),
+      fields: [...glob.fields],
+      segments: glob.segments.map((seg) => ({ ...seg })),
+      edge: glob.edge
+        ? { ...glob.edge, src: glob.edge.src.map((seg) => ({ ...seg })), dst: glob.edge.dst.map((seg) => ({ ...seg })) }
+        : null,
+      only: glob.global ? null : only,
+    });
+  }
+  for (const [name, classFields] of imported.classDefs) {
+    if (!board.classDefs.has(name)) board.classDefs.set(name, classFields.map((field) => ({ ...field })));
+  }
+}
+
+function applyImportedFields(node: BoardNode, fields: Field[]): void {
+  for (const field of fields) {
+    if (node.fields.some((item) => item.path === field.path)) continue;
+    setField(node, field.path, field.value, field.offset);
+  }
+  if (!node.label) {
+    const label = fields.find((field) => field.path === "label");
+    if (label) node.label = unquote(label.value);
+  }
+}
+
+function descendants(board: Board, root: BoardNode): BoardNode[] {
+  const out: BoardNode[] = [];
+  const walk = (nodePath: string) => {
+    const node = board.byPath.get(nodePath.toLowerCase());
+    if (!node) return;
+    out.push(node);
+    for (const child of node.children) walk(child);
+  };
+  for (const child of root.children) walk(child);
+  return out;
+}
+
+function relativePath(full: string, root: string): string | null {
+  if (!root) return full;
+  const pathKey = full.toLowerCase();
+  const rootKey = root.toLowerCase();
+  if (pathKey === rootKey) return "";
+  if (!pathKey.startsWith(`${rootKey}.`)) return null;
+  return full.slice(root.length + 1);
+}
+
+function joinPath(prefix: string, rel: string): string {
+  if (!prefix) return rel;
+  if (!rel) return prefix;
+  return `${prefix}.${rel}`;
+}
+
+function rewriteEnd(end: string, root: string, dest: string, mapPath: Map<string, string>): string | null {
+  const mapped = mapPath.get(end.toLowerCase());
+  if (mapped) return mapped;
+  if (!root && dest) return joinPath(dest, end);
+  if (!root && !dest) return end;
+  const rel = relativePath(end, root);
+  if (rel == null) return null;
+  return joinPath(dest, rel);
 }

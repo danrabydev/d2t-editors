@@ -1,8 +1,628 @@
 /**
  * `|calc ...|` and `||calc ...||` block strings inside `vars`.
- * This runs at the end of compile, after imports and templates expand.
- * The text is returned unchanged.
+ * Runs at the end of compile, after imports and templates expand.
+ * `${}` is substituted only inside those block strings. A missing name is empty.
  */
+
+import {
+  CalcError,
+  MAX_CALC_CHARS,
+  type CalcScope,
+  type CalcValue,
+  evaluate,
+  formatCalcValue,
+  offsetToLine,
+  parseLiteral,
+} from "./evaluate.ts";
+
+export { CalcError };
+
+interface Container {
+  parent: Container | null;
+  vars: Map<string, Decl>;
+  children: Container[];
+}
+
+interface Decl {
+  name: string;
+  container: Container;
+  start: number;
+  end: number;
+  contentStart: number;
+  /** Trimmed calc expression. Null when the binding is an ordinary D2 scalar. */
+  expr: string | null;
+  raw: string;
+  ready: boolean;
+  value?: CalcValue;
+}
+
+interface BlockHit {
+  start: number;
+  end: number;
+  tag: string;
+  contentStart: number;
+  contentEnd: number;
+}
+
+function failAt(src: string, offset: number, length: number, message: string): never {
+  const at = offsetToLine(src, offset);
+  throw new CalcError(message, at.line, at.column, offset, Math.max(1, length));
+}
+
+function inlineCloser(s: string, from: number, closer: string): number {
+  let lineEnd = from;
+  while (lineEnd < s.length && s[lineEnd] !== "\n" && s[lineEnd] !== "\r") lineEnd++;
+  let p = from;
+  while (p < lineEnd) {
+    const at = s.indexOf(closer, p);
+    if (at < 0 || at >= lineEnd) return -1;
+    let q = at + closer.length;
+    while (s[q] === " " || s[q] === "\t") q++;
+    const after = s[q] ?? "";
+    if (!after || after === "\n" || after === "\r" || after === "#" || after === "{" || after === "}" || after === ";") return at;
+    p = at + 1;
+  }
+  return -1;
+}
+
+/** Same block-string shape the compiler accepts, including a same-line closer. */
+function scanBlockString(s: string, i: number): BlockHit | null {
+  if (s[i] !== "|") return null;
+  const start = i;
+  let j = i + 1;
+  let fences = "";
+  while (s[j] === "|" || s[j] === "`") {
+    fences += s[j];
+    j++;
+  }
+  let k = j;
+  while (/[A-Za-z0-9_+-]/.test(s[k] ?? "")) k++;
+  const nxt = s[k] ?? "";
+  if (nxt && nxt !== " " && nxt !== "\t" && nxt !== "\n" && nxt !== "\r") return null;
+  let p = k;
+  while (s[p] === " " || s[p] === "\t") p++;
+  const closer = `${fences}|`;
+  const tag = s.slice(j, k);
+  if (s[p] !== "\n" && s[p] !== "\r") {
+    const at = inlineCloser(s, p, closer);
+    if (at >= 0) return { start, end: at + closer.length, tag, contentStart: p, contentEnd: at };
+  } else {
+    if (s[p] === "\r") p++;
+    if (s[p] === "\n") p++;
+  }
+  const contentStart = p;
+  while (p < s.length) {
+    let q = p;
+    while (s[q] === " " || s[q] === "\t") q++;
+    if (s.startsWith(closer, q)) {
+      let r = q + closer.length;
+      while (s[r] === " " || s[r] === "\t") r++;
+      const after = s[r] ?? "";
+      if (!after || after === "\n" || after === "\r" || after === "#" || after === "{") {
+        return { start, end: q + closer.length, tag, contentStart, contentEnd: q };
+      }
+    }
+    while (p < s.length && s[p] !== "\n") p++;
+    if (s[p] === "\n") p++;
+  }
+  return { start, end: s.length, tag, contentStart, contentEnd: s.length };
+}
+
+function isArrowAt(s: string, i: number): boolean {
+  let j = i;
+  const startHead = s[j] === "<" || s[j] === "*";
+  if (startHead) j++;
+  if (s[j] !== "-") return false;
+  const dashes = j;
+  while (s[j] === "-") j++;
+  const hyphens = j - dashes;
+  const endHead = s[j] === ">" || s[j] === "*";
+  if (endHead) j++;
+  if (hyphens < 1) return false;
+  if (!startHead && !endHead && hyphens < 2) return false;
+  if (s[i] === "*" && !endHead && hyphens < 2) return false;
+  return true;
+}
+
+class Cursor {
+  i = 0;
+  readonly s: string;
+
+  constructor(s: string) {
+    this.s = s;
+  }
+
+  get n() {
+    return this.s.length;
+  }
+
+  skipHspace() {
+    while (this.s[this.i] === " " || this.s[this.i] === "\t") this.i++;
+  }
+
+  skipTrivia() {
+    for (;;) {
+      this.skipHspace();
+      if (this.s.startsWith('"""', this.i)) {
+        this.i += 3;
+        const close = this.s.indexOf('"""', this.i);
+        this.i = close < 0 ? this.n : close + 3;
+        continue;
+      }
+      if (this.s[this.i] === "#") {
+        while (this.i < this.n && this.s[this.i] !== "\n") this.i++;
+        continue;
+      }
+      const c = this.s[this.i];
+      if (c === ";" || c === "\n" || c === "\r") {
+        this.i++;
+        continue;
+      }
+      break;
+    }
+  }
+
+  readQuoted(): string {
+    const q = this.s[this.i];
+    const start = this.i;
+    this.i++;
+    if (q === "'") {
+      while (this.i < this.n) {
+        if (this.s[this.i] === "'" && this.s[this.i + 1] === "'") {
+          this.i += 2;
+          continue;
+        }
+        if (this.s[this.i] === "'" || this.s[this.i] === "\n") {
+          if (this.s[this.i] === "'") this.i++;
+          break;
+        }
+        this.i++;
+      }
+      return this.s.slice(start, this.i);
+    }
+    while (this.i < this.n) {
+      if (this.s[this.i] === "\\") {
+        this.i += this.s[this.i + 1] ? 2 : 1;
+        continue;
+      }
+      if (this.s[this.i] === '"' || this.s[this.i] === "\n") {
+        if (this.s[this.i] === '"') this.i++;
+        break;
+      }
+      this.i++;
+    }
+    return this.s.slice(start, this.i);
+  }
+
+  readKeySegment(): string | null {
+    if (this.s[this.i] === '"' || this.s[this.i] === "'") {
+      const raw = this.readQuoted();
+      const q = raw[0];
+      if ((q === '"' || q === "'") && raw.endsWith(q) && raw.length >= 2) return raw.slice(1, -1);
+      return raw.slice(1);
+    }
+    if (this.i >= this.n || this.isStop(this.s[this.i] ?? "") || isArrowAt(this.s, this.i)) return null;
+    const start = this.i;
+    while (this.i < this.n) {
+      if (this.s[this.i] === "\\") {
+        this.i += this.s[this.i + 1] ? 2 : 1;
+        continue;
+      }
+      if (this.s[this.i] === " " || this.s[this.i] === "\t" || this.isStop(this.s[this.i] ?? "") || isArrowAt(this.s, this.i)) break;
+      this.i++;
+    }
+    if (this.i === start) return null;
+    return this.s.slice(start, this.i);
+  }
+
+  isStop(c: string): boolean {
+    return c === "." || c === ":" || c === "{" || c === "}" || c === "[" || c === "]" || c === "#" || c === ";" || c === "\n" || c === "\r" || c === "(" || c === ")" || c === ",";
+  }
+
+  readKeyPath(): string | null {
+    const first = this.readKeySegment();
+    if (first === null) return null;
+    let name = first;
+    for (;;) {
+      const save = this.i;
+      this.skipHspace();
+      if (this.s[this.i] !== ".") {
+        this.i = save;
+        break;
+      }
+      this.i++;
+      this.skipHspace();
+      const seg = this.readKeySegment();
+      if (seg === null) {
+        this.i = save;
+        break;
+      }
+      name += `.${seg}`;
+    }
+    return name;
+  }
+
+  readScalar(): { raw: string; start: number; end: number } {
+    const start = this.i;
+    while (this.i < this.n) {
+      const c = this.s[this.i] ?? "";
+      if (c === "\\") {
+        this.i += this.s[this.i + 1] ? 2 : 1;
+        continue;
+      }
+      if (c === "$" && this.s[this.i + 1] === "{") {
+        this.i += 2;
+        let depth = 1;
+        while (this.i < this.n && depth > 0) {
+          if (this.s[this.i] === "{") depth++;
+          else if (this.s[this.i] === "}") depth--;
+          if (depth === 0) break;
+          this.i++;
+        }
+        if (this.s[this.i] === "}") this.i++;
+        continue;
+      }
+      if (c === "\n" || c === "\r" || c === "#" || c === ";" || c === "{" || c === "}") break;
+      this.i++;
+    }
+    let end = this.i;
+    while (end > start && (this.s[end - 1] === " " || this.s[end - 1] === "\t")) end--;
+    return { raw: this.s.slice(start, end), start, end };
+  }
+
+  /** Consume a non-vars statement, including a nested block as its own container. */
+  consumeRest(container: Container) {
+    let paren = 0;
+    let bracket = 0;
+    while (this.i < this.n) {
+      const c = this.s[this.i] ?? "";
+      if (c === '"' || c === "'") {
+        this.readQuoted();
+        continue;
+      }
+      if (this.s.startsWith('"""', this.i)) {
+        this.i += 3;
+        const close = this.s.indexOf('"""', this.i);
+        this.i = close < 0 ? this.n : close + 3;
+        continue;
+      }
+      if (c === "|") {
+        const block = scanBlockString(this.s, this.i);
+        if (block) {
+          this.i = block.end;
+          continue;
+        }
+      }
+      if (c === "#") {
+        while (this.i < this.n && this.s[this.i] !== "\n") this.i++;
+        continue;
+      }
+      if (c === "(") {
+        paren++;
+        this.i++;
+        continue;
+      }
+      if (c === ")") {
+        if (paren > 0) paren--;
+        this.i++;
+        continue;
+      }
+      if (c === "[") {
+        bracket++;
+        this.i++;
+        continue;
+      }
+      if (c === "]") {
+        if (bracket > 0) bracket--;
+        this.i++;
+        continue;
+      }
+      if (c === "{" && paren === 0 && bracket === 0) {
+        this.i++;
+        const child = makeContainer(container);
+        container.children.push(child);
+        this.parseDiagram(child);
+        if (this.s[this.i] === "}") this.i++;
+        return;
+      }
+      if ((c === "\n" || c === ";" || c === "}") && paren === 0 && bracket === 0) return;
+      this.i++;
+    }
+  }
+
+  parseDiagram(container: Container) {
+    for (;;) {
+      this.skipTrivia();
+      if (this.i >= this.n || this.s[this.i] === "}") return;
+      const before = this.i;
+      this.parseDiagramStatement(container);
+      if (this.i === before) this.i++;
+    }
+  }
+
+  parseDiagramStatement(container: Container) {
+    if (this.s.startsWith("...", this.i) || this.s[this.i] === "&" || this.s.startsWith("!&", this.i)) {
+      this.consumeRest(container);
+      return;
+    }
+    const start = this.i;
+    const key = this.readKeyPath();
+    if (key === null) {
+      this.consumeRest(container);
+      return;
+    }
+    this.skipHspace();
+    if (isArrowAt(this.s, this.i)) {
+      this.i = start;
+      this.consumeRest(container);
+      return;
+    }
+    if (this.s[this.i] === ":") {
+      this.i++;
+      this.skipHspace();
+    }
+    if (this.opensBlock()) {
+      this.i++;
+      this.openBlock(container, key);
+      return;
+    }
+    if (this.s[this.i] === "|" || this.s[this.i] === '"' || this.s[this.i] === "'" || this.s[this.i] === "[") {
+      this.readDiagramValue();
+      if (this.opensBlock()) {
+        this.i++;
+        this.openBlock(container, key);
+      }
+      return;
+    }
+    if (this.s[this.i] && this.s[this.i] !== "\n" && this.s[this.i] !== "\r" && this.s[this.i] !== "#" && this.s[this.i] !== ";" && this.s[this.i] !== "}") {
+      this.readScalar();
+    }
+  }
+
+  opensBlock(): boolean {
+    if (this.s[this.i] === "{") return true;
+    if (this.s[this.i] !== "\n" && this.s[this.i] !== "\r") return false;
+    const mark = this.i;
+    if (this.s[this.i] === "\r") this.i++;
+    if (this.s[this.i] === "\n") this.i++;
+    this.skipHspace();
+    if (this.s[this.i] === "{") return true;
+    this.i = mark;
+    return false;
+  }
+
+  readDiagramValue() {
+    if (this.s[this.i] === "|") {
+      const block = scanBlockString(this.s, this.i);
+      if (block) {
+        this.i = block.end;
+        return;
+      }
+    }
+    if (this.s[this.i] === '"' || this.s[this.i] === "'") {
+      this.readQuoted();
+      return;
+    }
+    if (this.s[this.i] === "[") {
+      let depth = 0;
+      while (this.i < this.n) {
+        const c = this.s[this.i] ?? "";
+        if (c === '"' || c === "'") {
+          this.readQuoted();
+          continue;
+        }
+        if (c === "[") depth++;
+        else if (c === "]") {
+          depth--;
+          this.i++;
+          if (depth === 0) return;
+          continue;
+        }
+        this.i++;
+      }
+    }
+  }
+
+  openBlock(container: Container, name: string) {
+    if (name === "vars") {
+      this.parseVars(container, "");
+      if (this.s[this.i] === "}") this.i++;
+      return;
+    }
+    const child = makeContainer(container);
+    container.children.push(child);
+    this.parseDiagram(child);
+    if (this.s[this.i] === "}") this.i++;
+  }
+
+  parseVars(container: Container, prefix: string) {
+    for (;;) {
+      this.skipTrivia();
+      if (this.i >= this.n || this.s[this.i] === "}") return;
+      const before = this.i;
+      if (this.s.startsWith("...", this.i)) {
+        this.consumeRest(container);
+        if (this.i === before) this.i++;
+        continue;
+      }
+      const key = this.readKeyPath();
+      if (key === null) {
+        this.consumeRest(container);
+        if (this.i === before) this.i++;
+        continue;
+      }
+      const name = prefix ? `${prefix}.${key}` : key;
+      this.skipHspace();
+      if (this.s[this.i] === ":") {
+        this.i++;
+        this.skipHspace();
+      }
+      if (this.s[this.i] === "{") {
+        this.i++;
+        container.vars.delete(name);
+        this.parseVars(container, name);
+        if (this.s[this.i] === "}") this.i++;
+        continue;
+      }
+      if (this.opensBlock()) {
+        this.i++;
+        container.vars.delete(name);
+        this.parseVars(container, name);
+        if (this.s[this.i] === "}") this.i++;
+        continue;
+      }
+      this.defineValue(container, name);
+      if (this.i === before) this.i++;
+    }
+  }
+
+  defineValue(container: Container, name: string) {
+    const c = this.s[this.i] ?? "";
+    if (c === "|" ) {
+      const block = scanBlockString(this.s, this.i);
+      if (block) {
+        this.i = block.end;
+        if (block.tag === "calc") this.defineCalc(container, name, block);
+        else this.defineScalar(container, name, this.s.slice(block.contentStart, block.contentEnd), block.start, block.end);
+        return;
+      }
+    }
+    if (c === '"' || c === "'") {
+      const start = this.i;
+      const raw = this.readQuoted();
+      this.defineScalar(container, name, raw, start, this.i);
+      return;
+    }
+    if (!c || c === "\n" || c === "\r" || c === "#" || c === ";" || c === "}") {
+      this.defineScalar(container, name, "", this.i, this.i);
+      return;
+    }
+    const scalar = this.readScalar();
+    this.defineScalar(container, name, scalar.raw, scalar.start, scalar.end);
+  }
+
+  defineCalc(container: Container, name: string, block: BlockHit) {
+    const rawInner = this.s.slice(block.contentStart, block.contentEnd);
+    if (rawInner.length > MAX_CALC_CHARS) {
+      failAt(this.s, block.contentStart, rawInner.length, `expression exceeds ${MAX_CALC_CHARS} characters`);
+    }
+    const lead = rawInner.length - rawInner.trimStart().length;
+    const expr = rawInner.trim();
+    if (!expr) failAt(this.s, block.start, block.end - block.start, "empty calc expression");
+    this.defineScalar(container, name, "", block.start, block.end);
+    const decl = container.vars.get(name);
+    if (!decl) return;
+    decl.expr = expr;
+    decl.contentStart = block.contentStart + lead;
+    decl.raw = "";
+  }
+
+  defineScalar(container: Container, name: string, raw: string, start: number, end: number) {
+    for (const key of [...container.vars.keys()]) {
+      if (key === name || key.startsWith(`${name}.`)) container.vars.delete(key);
+    }
+    container.vars.set(name, {
+      name,
+      container,
+      start,
+      end,
+      contentStart: start,
+      expr: null,
+      raw,
+      ready: false,
+    });
+  }
+}
+
+function makeContainer(parent: Container | null): Container {
+  return { parent, vars: new Map(), children: [] };
+}
+
+function lookup(container: Container | null, name: string): Decl | undefined {
+  for (let cursor = container; cursor; cursor = cursor.parent) {
+    const decl = cursor.vars.get(name);
+    if (decl) return decl;
+  }
+  return undefined;
+}
+
+function resolveAll(src: string, root: Container): { start: number; end: number; text: string }[] {
+  const stack: Decl[] = [];
+  const scopeFor = (container: Container): CalcScope => ({
+    get(name: string) {
+      const decl = lookup(container, name);
+      if (!decl) return undefined;
+      return force(src, decl, stack, scopeFor);
+    },
+  });
+  const visit = (container: Container) => {
+    for (const decl of container.vars.values()) {
+      if (decl.expr !== null) force(src, decl, stack, scopeFor);
+    }
+    for (const child of container.children) visit(child);
+  };
+  visit(root);
+  const reps: { start: number; end: number; text: string }[] = [];
+  const collect = (container: Container) => {
+    for (const decl of container.vars.values()) {
+      if (decl.expr === null) continue;
+      reps.push({ start: decl.start, end: decl.end, text: formatCalcValue(decl.value) });
+    }
+    for (const child of container.children) collect(child);
+  };
+  collect(root);
+  return reps;
+}
+
+function force(
+  src: string,
+  decl: Decl,
+  stack: Decl[],
+  scopeFor: (container: Container) => CalcScope,
+): CalcValue | undefined {
+  if (decl.ready) return decl.value;
+  if (stack.includes(decl)) {
+    const at = stack.indexOf(decl);
+    const names = [...stack.slice(at).map((item) => item.name), decl.name];
+    failAt(src, decl.start, decl.end - decl.start, `Calc cycle: ${names.join(" → ")}`);
+  }
+  stack.push(decl);
+  try {
+    let value: CalcValue | undefined;
+    if (decl.expr === null) {
+      try {
+        value = parseLiteral(decl.raw);
+      } catch (err) {
+        if (!(err instanceof CalcError)) throw err;
+        failAt(src, decl.start, Math.max(1, decl.end - decl.start), `Calc error in \`${decl.name}\`: ${err.message}`);
+      }
+    } else {
+      try {
+        value = evaluate(decl.expr, scopeFor(decl.container));
+      } catch (err) {
+        if (!(err instanceof CalcError)) throw err;
+        if (err.message.startsWith("Calc cycle")) throw err;
+        const offset = decl.contentStart + err.offset;
+        failAt(src, offset, err.length, `Calc error in \`${decl.name}\`: ${err.message}`);
+      }
+    }
+    decl.ready = true;
+    decl.value = value;
+    return value;
+  } finally {
+    stack.pop();
+  }
+}
+
+/** Replace calc block strings in `vars` with D2 literals. Calc elsewhere is unchanged. */
 export function resolveCalc(d2: string): string {
-  return d2;
+  const cursor = new Cursor(d2);
+  const root = makeContainer(null);
+  cursor.parseDiagram(root);
+  const reps = resolveAll(d2, root);
+  if (reps.length === 0) return d2;
+  reps.sort((a, b) => b.start - a.start);
+  let out = d2;
+  for (const rep of reps) out = out.slice(0, rep.start) + rep.text + out.slice(rep.end);
+  return out;
 }

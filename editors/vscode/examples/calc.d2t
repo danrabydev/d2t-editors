@@ -1,0 +1,39 @@
+# Vars can compute colors, widths, and how fast a connection icon travels.
+direction: right
+
+vars: {
+  steps: 2
+  gap: |calc ${steps} * 40 + 20|
+  ink: "#17324d"
+  paper: "#f7f5f2"
+  fill: |calc darken(${ink}, 6)|
+  text: |calc contrast(${fill}, ${paper})|
+  hot: |calc lighten(#c4552a, 8)|
+  pace: |calc 200ms + 1s|
+  spin: |calc 1/s + 1/s|
+  delay: |calc 1s + 200ms|
+}
+
+api,: API {
+  style.fill: ${fill}
+  style.font-color: ${text}
+  width: ${gap}
+}
+
+cache,: Cache {
+  style.fill: ${paper}
+  style.stroke: ${hot}
+}
+
+db,: Database {
+  shape: cylinder
+  style.fill: ${hot}
+}
+
+api -> cache: hits {
+  icon.style.animated: ${spin}
+}
+
+api -> db: queries {
+  icon.style.animated: ${pace}
+}

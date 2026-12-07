@@ -776,8 +776,11 @@ function endBlockString(source: string, i: number): number {
   if (nxt && nxt !== " " && nxt !== "\t" && nxt !== "\n") return i;
   let p = k;
   while (source[p] === " " || source[p] === "\t") p++;
-  if (source[p] === "\n") p++;
   const closer = `${fences}|`;
+  if (source[p] !== "\n") {
+    const at = inlineBlockCloser(source, p, closer);
+    if (at >= 0) return at + closer.length;
+  } else p++;
   while (p < source.length) {
     let q = p;
     while (source[q] === " " || source[q] === "\t") q++;
@@ -791,6 +794,23 @@ function endBlockString(source: string, i: number): number {
     if (source[p] === "\n") p++;
   }
   return source.length;
+}
+
+/** A closer on the opening line, when only a statement ending follows it. */
+function inlineBlockCloser(source: string, from: number, closer: string): number {
+  let lineEnd = from;
+  while (lineEnd < source.length && source[lineEnd] !== "\n") lineEnd++;
+  let p = from;
+  while (p < lineEnd) {
+    const at = source.indexOf(closer, p);
+    if (at < 0 || at >= lineEnd) return -1;
+    let q = at + closer.length;
+    while (source[q] === " " || source[q] === "\t") q++;
+    const after = source[q] ?? "";
+    if (!after || after === "\n" || after === "#" || after === "{" || after === "}" || after === ";") return at;
+    p = at + 1;
+  }
+  return -1;
 }
 
 function inside(source: string, start: number, end: number, cuts: Cut[]): string {

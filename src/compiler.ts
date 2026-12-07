@@ -13,7 +13,7 @@
  * globs and for layout engines such as Tala.
  */
 
-import { resolveCalc } from "./calc.ts";
+import { CalcError, resolveCalc } from "./calc.ts";
 import { linkImports, type ReadFile } from "./imports.ts";
 import { expandTemplates, locate } from "./templates.ts";
 
@@ -371,9 +371,18 @@ class Parser {
     }
     this.i = k;
     while (this.ch() === " " || this.ch() === "\t") this.i++;
-    if (this.ch() === "\r") this.i++;
-    if (this.ch() === "\n") this.i++;
     const closer = `${fences}|`;
+    const broke = this.ch() === "\n" || this.ch() === "\r";
+    if (!broke) {
+      const at = this.inlineCloser(closer);
+      if (at >= 0) {
+        this.i = at + closer.length;
+        return this.s.slice(start, this.i);
+      }
+    } else {
+      if (this.ch() === "\r") this.i++;
+      if (this.ch() === "\n") this.i++;
+    }
     while (this.i < this.n) {
       let p = this.i;
       while (this.s[p] === " " || this.s[p] === "\t") p++;
@@ -391,6 +400,25 @@ class Parser {
     }
     this.diag(start, this.i - start, "error", "Unterminated block string");
     return this.s.slice(start, this.i);
+  }
+
+  /** A closer on the opening line, when only a statement ending follows it. */
+  inlineCloser(closer: string): number {
+    let lineEnd = this.i;
+    while (lineEnd < this.n && this.s[lineEnd] !== "\n" && this.s[lineEnd] !== "\r") lineEnd++;
+    let p = this.i;
+    while (p < lineEnd) {
+      const at = this.s.indexOf(closer, p);
+      if (at < 0 || at >= lineEnd) return -1;
+      let q = at + closer.length;
+      while (this.s[q] === " " || this.s[q] === "\t") q++;
+      const after = this.s[q] ?? "";
+      if (!after || after === "\n" || after === "\r" || after === "#" || after === "{" || after === "}" || after === ";") {
+        return at;
+      }
+      p = at + 1;
+    }
+    return -1;
   }
 
   readBalanced(open: string, close: string) {
@@ -1315,9 +1343,25 @@ function edgeRefs(edge: EdgeRec, index: Map<string, Obj>): { hoist: boolean; bad
 }
 
 function withCalc(result: CompileResult): CompileResult {
-  const d2 = resolveCalc(result.d2);
-  if (d2 === result.d2) return result;
-  return { ...result, d2 };
+  try {
+    const d2 = resolveCalc(result.d2);
+    if (d2 === result.d2) return result;
+    return { ...result, d2, passthrough: false };
+  } catch (err) {
+    if (!(err instanceof CalcError)) throw err;
+    const diagnostics = [
+      ...result.diagnostics,
+      {
+        severity: "error" as const,
+        message: err.message,
+        line: err.line,
+        column: err.column,
+        offset: err.offset,
+        length: err.length,
+      },
+    ];
+    return { ...result, ok: false, diagnostics };
+  }
 }
 
 export function compile(source: string, options: CompileOptions = {}): CompileResult {

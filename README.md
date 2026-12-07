@@ -29,6 +29,25 @@ box: {
 
 `[[me]]` is replaced with the body of `templates.me` before the stable-id compile, and the `templates` block is not copied into the `.d2`. A template may contain `[[other]]`. `[[link,api,db,"reads"]]` passes positional arguments, used in the body as `[[1]]`, `[[2]]`, `[[3]]`. A quoted argument keeps its quotes unless the hole itself is inside a string, so an edge label is written `"[[3]]"`. Placeholders are not expanded inside comments or block strings. `[[me]]` is legal D2, so `d2 fmt` leaves it alone. `{{me}}` is not: `{` opens a map.
 
+## Calc
+
+Inside `vars`, a block string tagged `calc` is replaced with a literal at the end of compile, after imports and templates expand. Use `||calc ...||` when the expression itself contains `|`.
+
+```d2
+vars: {
+  steps: 2
+  gap: |calc ${steps} * 40 + 20|
+  ink: "#17324d"
+  fill: |calc darken(${ink}, 6)|
+  pace: |calc 200ms + 1s|
+  spin: |calc 2/s|
+}
+```
+
+`${name}` is resolved only inside `calc`. Everywhere else, `${...}` is left for D2. The name comes from the nearest `vars` block up the container chain, then the root. A missing name is empty, not an error, so `${x} | 10` is a default. A cycle is an error (`Calc cycle: a → b → a`).
+
+`+ - * /` follow the usual precedence, and parentheses group. Comparisons (`== != < > <= >=`) are strict: `1 == "1"` is false. `!` is boolean not. `&` and `|` return an operand the way `&&` and `||` do. `c ? a : b` is conditional. `0`, `""`, a missing name, and `false` are falsy. Colors can be hex, a CSS color name, `rgb()`, `rgba()`, `hsl()`, `lighten(c, pct)`, `darken(c, pct)`, or `contrast(bg, fg, large)`. Every color is written as a quoted `"#rrggbb"`, because a bare `#` would start a comment. `rgba` with alpha below 1 is an error; use `style.opacity`. Durations are `ms` and `s`, and the result keeps the left operand's unit (`1s + 200ms` is `1.2s`). `/s` is a rate (`2/s`); a rate and a duration cannot be mixed. An expression is at most 1000 characters and 32 levels deep. Division by zero is an error. A whole number is written as an integer (`4 / 2` is `2`, not `2.0`). A `calc` block outside `vars` is left unchanged. `examples/calc.d2t` compiles to a diagram D2 0.10.1 accepts, including `icon.style.animated` values `2/s` and `1200ms`.
+
 ## Imports
 
 D2 imports are copied into the generated file unchanged. `d2` resolves them:
@@ -140,6 +159,39 @@ A piped compile reads stdin and writes stdout:
 node d2t/bin/d2t.mjs compile < diagram.d2t > diagram.d2
 ```
 
+## Styles
+
+After compile, d2t can append explicit D2 for rules you wrote. The pass reads finished plain D2. It does not create classes or globs, and it is not CSS: there is no specificity and no `!important`. The last matching rule wins.
+
+A `.d2t` file may use a root `stylesheet` block, a root `$selector` block, or a sibling `.d2css` (`index.d2t` and `index.d2` both use `index.d2css` in that file's own directory). A plain `.d2` file uses only the sibling `.d2css`. Imported `.d2t` files contribute their sibling `.d2css` first, then this file's sibling, then rules written in the file. `--no-sibling-d2css` skips only the sibling. `stylesheet` and `$` blocks are removed from the generated `.d2`.
+
+```d2
+stylesheet: {
+  circle: {
+    style.fill: "#ffcc00"
+  }
+  "#app > .muted": {
+    style.stroke: red
+  }
+  "#api -> #db[0]": {
+    style.stroke: "#2266aa"
+  }
+}
+```
+
+```d2css
+circle {
+  style.fill: ${brand}
+}
+#app.db {
+  style.stroke-width: 2
+}
+```
+
+Selectors are a shape (`circle`, `sql_table`, and the same name with hyphens or underscores), a `#path`, or a `.class`. Whitespace is a descendant combinator and `>` is a child. An edge is `src -> dest`, `src <- dest`, `src <-> dest`, or `src -- dest`, with an optional `[n]` or `[*]` (the default is every edge). Quote a selector in a `stylesheet` block when it contains `#`, spaces, or an arrow. `$circle { ... }` is the short form for a shape.
+
+Declarations are D2 property paths and D2 values, copied as written (`style.fill: "#ffcc00"`, `${brand}`). A rule cannot set `shape` or `class`, because those are what selectors match on. An author value beats a rule. A rule beats a class value. An author glob beats a rule, so a field a glob sets is left alone. Writes are absolute paths in one block at the bottom (`a.b.style.fill: ...`, `(a -> b)[0].style.stroke: ...`). A path that is not in the diagram is skipped, so declaration order stays as you wrote it. No writes means the generated text is unchanged. Layers, scenarios, and steps are not styled yet: each is skipped with a warning instead of receiving the base board's writes. `examples/style/` is a small diagram that uses a sibling `.d2css`.
+
 ## Watcher and editors
 
 Unzip the preprocessor and run it with Node 22.18 or newer. No install step.
@@ -164,7 +216,7 @@ The VS Code extension ships snippets for colors (`colorvar-blue`, `palettevar-bl
 
 ## Examples
 
-`examples/` has the nested paper sample, a flat declaration list, a relocation, styles, templates, nested templates, `[[name, arg, ...]]` arguments, a template used as a class, and `examples/import.d2t` spreading `examples/templates.d2t`. From this directory:
+`examples/` has the nested paper sample, a flat declaration list, a relocation, styles, templates, nested templates, `[[name, arg, ...]]` arguments, a template used as a class, `examples/import.d2t` spreading `examples/templates.d2t`, `examples/calc.d2t` computing colors, width, and connection timing, and `examples/style/` for the stylesheet pass. From this directory:
 
 ```bash
 node bin/d2t.mjs compile examples --no-banner
