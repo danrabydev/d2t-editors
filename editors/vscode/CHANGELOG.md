@@ -8,6 +8,11 @@
 - feat: highlight `.d2css` files and root `stylesheet` / `$selector` blocks
 - docs: styles and calculations guides
 
+## 0.3.5
+
+- Release 0.3.4 (#16)
+- fix: style pass hang, relative #id, and $#id (#17)
+
 ## 0.3.4
 
 - Release 0.3.3 (#10)
