@@ -13,6 +13,7 @@
  * globs and for layout engines such as Tala.
  */
 
+import { resolveCalc } from "./calc.ts";
 import { linkImports, type ReadFile } from "./imports.ts";
 import { expandTemplates, locate } from "./templates.ts";
 
@@ -1313,6 +1314,12 @@ function edgeRefs(edge: EdgeRec, index: Map<string, Obj>): { hoist: boolean; bad
   return { hoist: true, bad: false };
 }
 
+function withCalc(result: CompileResult): CompileResult {
+  const d2 = resolveCalc(result.d2);
+  if (d2 === result.d2) return result;
+  return { ...result, d2 };
+}
+
 export function compile(source: string, options: CompileOptions = {}): CompileResult {
   if (source.length > MAX_SOURCE_BYTES) {
     return {
@@ -1382,7 +1389,7 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
     const changed = expansion.text !== normalized;
     let d2 = changed ? expansion.text : source;
     if (changed && d2.length && !d2.endsWith("\n")) d2 += "\n";
-    return {
+    return withCalc({
       ok: !diagnostics.some((d) => d.severity === "error"),
       passthrough: !changed,
       d2,
@@ -1392,7 +1399,7 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
       symbols: mapUses(pathSymbols(entries)),
       imports: linked.imports,
       templateOnly: linked.templateOnly,
-    };
+    });
   }
 
   const roots: Obj[] = [];
@@ -1679,7 +1686,7 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
 
   const diagnostics = allDiags();
   const symbols = mapUses(build.uses.filter((use) => build.index.has(use.symbol)));
-  return {
+  return withCalc({
     ok: !diagnostics.some((d) => d.severity === "error"),
     passthrough: false,
     d2,
@@ -1689,7 +1696,7 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
     symbols,
     imports: linked.imports,
     templateOnly: linked.templateOnly,
-  };
+  });
 }
 
 export function collectSymbols(source: string): SymbolUse[] {
