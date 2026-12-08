@@ -737,7 +737,7 @@
   {
     "id": "d2oracle/edit_test.go:1573#TestSet/edge_index_case",
     "phase": "passthrough",
-    "reason": "d2 accepts this connection. d2t reads an endpoint as a stable id and rejects the diagram because that id was not declared."
+    "reason": "d2 renders the original. d2t's rewrite makes `(Square -> Square.Square 2)[0]` run from a container to a descendant, which dagre refuses."
   },
   {
     "id": "d2oracle/edit_test.go:2513#TestSet/import/10",
@@ -772,7 +772,7 @@
   {
     "id": "d2oracle/edit_test.go:3599#TestRename/edges",
     "phase": "passthrough",
-    "reason": "d2 accepts this connection. d2t reads an endpoint as a stable id and rejects the diagram because that id was not declared."
+    "reason": "d2 renders the original. d2t's rewrite makes `(q -> q.+)[0]` run from a container to a descendant, which dagre refuses."
   },
   {
     "id": "d2oracle/edit_test.go:3626#TestRename/container",
@@ -847,7 +847,7 @@
   {
     "id": "d2oracle/edit_test.go:6821#TestDelete/delete_container_of_near",
     "phase": "passthrough",
-    "reason": "d2 accepts this connection. d2t reads an endpoint as a stable id and rejects the diagram because that id was not declared."
+    "reason": "d2t rewrites the diagram. dagre refuses near on `game loop.no collision` set to another object for both the original and the rewrite, so there is no SVG to compare."
   },
   {
     "id": "d2oracle/edit_test.go:6927#TestDelete/near",
@@ -877,7 +877,7 @@
   {
     "id": "d2oracle/edit_test.go:7086#TestDelete/children_edge_conflicts",
     "phase": "passthrough",
-    "reason": "d2 accepts this connection. d2t reads an endpoint as a stable id and rejects the diagram because that id was not declared."
+    "reason": "d2t changes the text. Both versions render, and the SVGs differ (4414 vs 4424 bytes)."
   },
   {
     "id": "d2oracle/edit_test.go:7105#TestDelete/children_multiple_conflicts",
@@ -907,7 +907,7 @@
   {
     "id": "d2oracle/edit_test.go:7661#TestDelete/shape_class",
     "phase": "passthrough",
-    "reason": "d2 accepts this connection. d2t reads an endpoint as a stable id and rejects the diagram because that id was not declared."
+    "reason": "d2 renders the original. d2t's rewrite is rejected because an edge group must contain a connection."
   },
   {
     "id": "d2oracle/edit_test.go:7783#TestDelete/left",
