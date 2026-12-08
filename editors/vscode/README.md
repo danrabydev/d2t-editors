@@ -2,9 +2,11 @@
 
 ![A plain column of shapes, then a template, one style rule, a calculation, and the stylesheet commented out.](../../docs/d2t-demo.gif)
 
-d2t gives each shape in a [D2](https://d2lang.com) diagram a stable name. You can change a label, or move a shape under a new parent, without breaking the connections that use that name. The `.d2t` file stays valid D2.
+d2t adds templates, calculated values, and stylesheets to [D2](https://d2lang.com) diagrams. It also gives each shape a stable name, so you can change a label, or move a shape under a new parent, without breaking the connections that use that name. The `.d2t` file stays valid D2.
 
 The extension previews the diagram as you edit, and writes an ordinary `.d2` file when you ask it to.
+
+The examples below use d2t's id syntax. `api,app: API` declares a shape with the id `api` inside `app`; [Stable ids](#stable-ids) explains it.
 
 ## Get started
 
@@ -16,90 +18,11 @@ The extension previews the diagram as you edit, and writes an ordinary `.d2` fil
 
 The [cheatsheet](CHEATSHEET.md) is one page of syntax, selectors, calc, commands, and settings. [Download the PDF](https://github.com/danrabydev/d2t-editors/raw/main/docs/d2t-cheatsheet.pdf).
 
-<!-- example: ids -->
-```d2t
-app,: Application {
-  api,app: API
-  db,app: Database
-}
-api -> db: reads
-```
+## Templates
 
-`api` and `db` are the stable names. `app` is the parent. `Application` is the label. That connection compiles to `app.api -> app.db`. Move `db` by changing its parent. The connection still says `api -> db`.
+A template is a piece of D2 you write once in `vars.templates` and reuse. `[[service]]` inserts the body of `vars.templates.service`.
 
-| Piece | Meaning |
-| --- | --- |
-| First name | Stable id. Connections use this. |
-| Second name | Parent id. `id,:` is a root. |
-| Nested key, no comma | The parent is the shape it is written inside. |
-| Label | Display text. Change it freely. The id stays. |
-
-Quote the whole key when an id needs a space. The comma still separates the id and the parent, inside the quotes. A root id has an empty parent, so the comma sits before the closing quote.
-
-<!-- example: quoted-root contains="my api": API -->
-```d2t
-"my api,": API
-```
-
-A child names its parent after that comma. Declare the parent first.
-
-<!-- example: quoted-child contains="my app"."my api" -->
-```d2t
-"my app,": Application
-"my api,my app": API
-```
-
-## Preview
-
-The preview compiles the open `.d2t` in memory and renders it. Nothing is written. It uses the installed `d2` when that program can be started, and otherwise the bundled SVG renderer (D2 v0.10.1). It refreshes as you type, when an imported `.d2t` or `.d2` changes, and when a sibling or imported `.d2css` changes. Saving that `.d2css` refreshes the preview. You do not have to edit the `.d2t` first.
-
-An error leaves the last diagram on screen, dimmed, and adds a Problems entry. A file that is still being typed reports the error and returns. The preview does not freeze.
-
-The preview needs a trusted workspace. In Restricted Mode, d2t still compiles, never runs `d2`, and does not load the bundled renderer, so the preview, validate, and `.d2t` format are off. Formatting a `.d2css` file does not run `d2`, so it stays available. **d2t: Check d2 Installation** shows which `d2` was found. **d2t: Refresh Preview** renders again and looks for `d2` again, which helps right after you install it. PNG and PDF export need the `d2` binary.
-
-Zoom from the toolbar, with Ctrl/Cmd and the wheel (at the pointer), or with Ctrl/Cmd `+`, `-`, and `0`. `F` fits the diagram. **Fit** and **100%** are on the toolbar and in the command palette. Drag to pan, or use the scrollbars or the arrow keys. Clicking the diagram toggles Fit and 100%. Zoom and pan stay put when the preview refreshes.
-
-**d2t: Save Preview as SVG...** writes the SVG `d2` produced. The dialog starts at `<name>.svg` next to the `.d2t`. The command stays disabled until a render succeeds.
-
-`vars: { d2-config: { ... } }` in the file, or in a `...@file.d2t` import, chooses the theme, layout, padding, sketch, and center. The preview does not override those with its own settings. When `dark-theme-id` is set, a dark VS Code theme (including high contrast) uses the dark theme, and the preview follows a theme change. A saved SVG keeps d2's own light and dark behavior. `layout-engine: tala` needs the TALA plugin installed for `d2`. Newer `d2` prefers `theme` and `dark-theme` over the `-id` names.
-
-<!-- example: preview -->
-```d2t
-vars: {
-  d2-config: {
-    layout-engine: elk
-    theme-id: 0
-    pad: 20
-  }
-}
-app,: Application {
-  api,app: API
-}
-```
-
-`d2` downloads `icon:` URLs while it renders.
-
-## Compile
-
-**d2t: Compile File** writes a sibling `.d2` next to the `.d2t`. **d2t: Compile All .d2t Files in Workspace** writes every one.
-
-`d2t.compileOn` chooses when that happens without a command:
-
-| Value | When the `.d2` is written |
-| --- | --- |
-| `off` | Only when you run a compile command. This is the default. |
-| `save` | When you save the `.d2t`. |
-| `change` | As you type. |
-
-`d2t.watch` (default on) compiles the whole workspace at startup and when a file changes on disk, including files that import the one that changed. It applies when `compileOn` is `save` or `change`. Turn it off to compile only files you have open.
-
-`d2t.validate` (default on) runs `d2 validate` before writing and keeps the last good `.d2` when d2 reports an error. `d2t.banner` (default on) puts a generated-file comment at the top of the `.d2`.
-
-## Templates and imports
-
-`[[service]]` inserts the body of `vars.templates.service`. `[[link,api,db,reads]]` passes arguments in order. The body reads them as `[[1]]`, `[[2]]`, and so on. A quoted argument keeps its quotes unless the hole is already inside a string, so an edge label is written `"[[3]]"`. `[[name]]` is legal D2. `{{name}}` is not, because `{` opens a map.
-
-A call has a link that jumps to that template. If the template was imported, the link opens that file. Hover the call to see the expanded body. Argument indexes are inlay hints (`1:api`, `2:db`) and follow **Editor: Inlay Hints**. The file text stays as you typed it.
+<!-- image: templates -->
 
 <!-- example: templates contains=shape: hexagon -->
 ```d2t
@@ -122,9 +45,15 @@ app,: Application {
 [[link,api,db,reads]]
 ```
 
-`...@templates.d2t` spreads another `.d2t`. Its templates are offered after `[[`, and editing that file recompiles this one. A template in this file hides an imported one of the same name. D2 imports (`...@colors.d2`, `box: @box.d2`) are left for `d2`. A file that is only templates writes no `.d2`.
+`[[link,api,db,reads]]` passes arguments in order, and the body reads them as `[[1]]`, `[[2]]`, and so on. A quoted argument keeps its quotes unless the hole is already inside a string, so an edge label is written `"[[3]]"`. `[[name]]` is legal D2. `{{name}}` is not, because `{` opens a map.
 
-Imports may read any open workspace folder, so a multi-root workspace can share a template file across folders. An absolute or UNC path is allowed only inside `d2t.sharedRoots`. A host that cannot read files reports that on the import line.
+Each call has a link that jumps to its template. If the template was imported, the link opens that file. Hover the call to see the expanded body. Argument indexes show up as inlay hints (`1:api`, `2:db`) and follow **Editor: Inlay Hints**. The file text stays as you typed it.
+
+## Imports
+
+`...@templates.d2t` spreads another `.d2t` into this one. Its templates are offered after `[[`, and editing that file recompiles this one.
+
+<!-- image: imports -->
 
 <!-- example: imports -->
 <!-- files: templates.d2t app.d2t -->
@@ -148,9 +77,15 @@ app,: Application {
 }
 ```
 
+A template in this file hides an imported one of the same name. D2 imports (`...@colors.d2`, `box: @box.d2`) are left for `d2`. A file that is only templates writes no `.d2`.
+
+Imports may read any open workspace folder, so a multi-root workspace can share a template file across folders. An absolute or UNC path is allowed only inside `d2t.sharedRoots`. A host that cannot read files reports that on the import line.
+
 ## Variables and calculations
 
 In `vars`, a `|calc ...|` block becomes a literal when the file compiles. `${name}` works inside that block. Outside it, `${name}` is left for D2, so `style.fill: ${fill}` reads the var d2 already knows. A missing name is empty. Use `||calc ...||` when the expression itself contains `|`.
+
+<!-- image: calcs -->
 
 <!-- example: calc contains=style.fill: ${fill} -->
 ```d2t
@@ -166,13 +101,17 @@ box,: Box {
 }
 ```
 
-`+ - * /` follow the usual precedence. Comparisons are strict (`1 == "1"` is false). `darken` and `lighten` move lightness by a number of points. `rgb`, `hsl`, and `contrast` produce a quoted `"#rrggbb"`. `rgba` with alpha below 1 is an error. Use `style.opacity` for transparency. Durations are `ms` and `s`. `2/s` is a rate. Quote a hex color (`"#336699"`). A `#` with a space after it is a comment, not part of the color.
+`+ - * /` follow the usual precedence. Comparisons are strict (`1 == "1"` is false). `darken` and `lighten` move lightness by a number of points. `rgb`, `hsl`, and `contrast` produce a quoted `"#rrggbb"`. `rgba` with alpha below 1 is an error, so use `style.opacity` for transparency. Durations are `ms` and `s`, and `2/s` is a rate.
 
-A bad expression does not hang the preview. You get one error in the Problems panel, and the preview shows that message. The [cheatsheet](CHEATSHEET.md) lists the operators. [examples/calc.d2t](examples/calc.d2t) is a working diagram.
+Quote a hex color (`"#336699"`). A `#` with a space after it is a comment, not part of the color.
+
+A bad expression doesn't hang the preview. You get one error in the Problems panel, and the preview shows that message. The [cheatsheet](CHEATSHEET.md) lists the operators, and [examples/calc.d2t](examples/calc.d2t) is a working diagram.
 
 ## Styles
 
-Rules fill in `style` and other fields after the file compiles. A value you wrote on that shape or connection beats a rule. A rule beats a value that came from a class. A glob you wrote beats a rule. The last matching rule wins. A rule cannot set `shape` or `class`.
+Rules fill in `style` and other fields after the file compiles, so you can keep colors and strokes out of the diagram itself. A value you wrote on that shape or connection beats a rule. A rule beats a value that came from a class. A glob you wrote beats a rule. The last matching rule wins. A rule cannot set `shape` or `class`.
+
+<!-- image: styles -->
 
 Put rules in any of these places. `index.d2t` and `index.d2` both read `index.d2css` in the same directory.
 
@@ -181,9 +120,29 @@ Put rules in any of these places. `index.d2t` and `index.d2` both read `index.d2
 3. The sibling `.d2css`.
 4. `stylesheet: @path/to/file.d2css`, at the root or inside a layer, scenario, or step. The path is relative to this file. A `#` at the start of the line comments it out. The same file twice in one scope is read once.
 
-Imported diagrams contribute their sibling `.d2css` first, then `@` imports, then this file's sibling, then rules in the file. Stylesheets follow D2 inheritance: they flow wherever D2 classes and vars flow. A layer starts with no shapes and applies the parent's rules, plus its own, only to shapes it declares. A scenario inherits the parent board and adds its own rules. A step continues the previous step. A rule in a layer does not style the root.
+Here is the sibling `.d2css` form:
+
+<!-- example: sibling -->
+<!-- files: app.d2t app.d2css -->
+<!-- contains: fill: "#ffcc00"|stroke: red -->
+```d2t
+app,: App {
+  api,app: API { shape: circle }
+}
+```
+
+```d2css
+circle {
+  style.fill: "#ffcc00"
+}
+#app.api {
+  style.stroke: red
+}
+```
 
 In `.d2css`, `#` plus a space, or `#` at the end of a line, is a comment. `#id` is a selector. Quote a selector in a `stylesheet` block when it contains `#`, spaces, or an arrow.
+
+### Selectors
 
 A shape word matches `shape:`. `sql_table` and `sql-table` are the same shape.
 
@@ -264,6 +223,8 @@ stylesheet: {
 }
 ```
 
+### Precedence
+
 The same class can style a shape and a connection. A value written on the connection wins, and so does a glob.
 
 <!-- example: precedence contains=fill: yellow|stroke: black|absent:    opacity: -->
@@ -291,27 +252,9 @@ stylesheet: {
 
 `a` takes the rule's fill and stroke. `b` keeps the fill you wrote. The glob keeps opacity. The class's blue and green do not come back.
 
-A sibling `.d2css` is the third place to put rules:
+### What gets written
 
-<!-- example: sibling -->
-<!-- files: app.d2t app.d2css -->
-<!-- contains: fill: "#ffcc00"|stroke: red -->
-```d2t
-app,: App {
-  api,app: API { shape: circle }
-}
-```
-
-```d2css
-circle {
-  style.fill: "#ffcc00"
-}
-#app.api {
-  style.stroke: red
-}
-```
-
-The compiled diagram gets one block per shape or connection, marked `# d2t:styles`. Shapes declared before the first board are written just above that board. A shape declared after a board gets its own `# d2t:styles` block later, before the next board that should see it, or at the bottom when no later board should. With no boards, the one block is at the bottom. Inside a board, each block sits after that board's own shapes and before a nested board. The root and each layer list every match. A scenario or step lists only what changed. `null` clears a value that a rule had set and that no class still supplies. A deleted shape or connection is left alone. If two live connections share an index, that write is skipped and a warning is reported. Each shape or connection is one target. `style` is nested. A label, tooltip, or link sits directly on that target. The block uses the full path, so it does not nest `app` around `api` (that would create a new shape). Targets follow the first write. A later rule replaces an earlier value.
+The compiled diagram gets one block per shape or connection, marked `# d2t:styles`. Each shape or connection is one target. `style` is nested. A label, tooltip, or link sits directly on that target. The block uses the full path, so it does not nest `app` around `api` (that would create a new shape). Targets follow the first write. A later rule replaces an earlier value.
 
 <!-- example: grouped -->
 ```d2
@@ -335,6 +278,12 @@ app.api: {
 }
 ```
 
+### Layers, scenarios, and steps
+
+Stylesheets follow D2 inheritance: they flow wherever D2 classes and vars flow. Imported diagrams contribute their sibling `.d2css` first, then `@` imports, then this file's sibling, then rules in the file. A layer starts with no shapes and applies the parent's rules, plus its own, only to shapes it declares. A scenario inherits the parent board and adds its own rules. A step continues the previous step. A rule in a layer does not style the root.
+
+<!-- image: board-styling -->
+
 [examples/style/app.d2t](examples/style/app.d2t) is a short diagram with a sibling [app.d2css](examples/style/app.d2css). [examples/style/boards.d2t](examples/style/boards.d2t) imports [theme.d2css](examples/style/theme.d2css) and styles a layer.
 
 <!-- example: import-layer contains=fill: "#336699"|absent:stylesheet: -->
@@ -355,17 +304,144 @@ circle {
 }
 ```
 
+Shapes declared before the first board are written just above that board. A shape declared after a board gets its own `# d2t:styles` block later, before the next board that should see it, or at the bottom when no later board should. With no boards, the one block is at the bottom. Inside a board, each block sits after that board's own shapes and before a nested board. The root and each layer list every match. A scenario or step lists only what changed. `null` clears a value that a rule had set and that no class still supplies. A deleted shape or connection is left alone. If two live connections share an index, that write is skipped and a warning is reported.
+
+## Stable ids
+
+Here is the id syntax the examples above rely on:
+
+<!-- example: ids -->
+```d2t
+app,: Application {
+  api,app: API
+  db,app: Database
+}
+api -> db: reads
+```
+
+`api` and `db` are the stable names. `app` is the parent. `Application` is the label. That connection compiles to `app.api -> app.db`. Move `db` by changing its parent. The connection still says `api -> db`.
+
+| Piece | Meaning |
+| --- | --- |
+| First name | Stable id. Connections use this. |
+| Second name | Parent id. `id,:` is a root. |
+| Nested key, no comma | The parent is the shape it is written inside. |
+| Label | Display text. Change it freely. The id stays. |
+
+Quote the whole key when an id needs a space. The comma still separates the id and the parent, inside the quotes. A root id has an empty parent, so the comma sits before the closing quote.
+
+<!-- example: quoted-root contains="my api": API -->
+```d2t
+"my api,": API
+```
+
+A child names its parent after that comma. Declare the parent first.
+
+<!-- example: quoted-child contains="my app"."my api" -->
+```d2t
+"my app,": Application
+"my api,my app": API
+```
+
+## Preview
+
+The preview compiles the open `.d2t` in memory and renders it. Nothing is written. It uses the installed `d2` when that program can be started, and otherwise the bundled SVG renderer (D2 v0.10.1). It refreshes as you type, when an imported `.d2t` or `.d2` changes, and when a sibling or imported `.d2css` changes. Saving that `.d2css` refreshes the preview. You do not have to edit the `.d2t` first.
+
+<!-- image: preview -->
+
+The preview needs a trusted workspace. In Restricted Mode, d2t still compiles, never runs `d2`, and does not load the bundled renderer, so the preview, validate, and `.d2t` format are off. Formatting a `.d2css` file does not run `d2`, so it stays available. **d2t: Check d2 Installation** shows which `d2` was found. **d2t: Refresh Preview** renders again and looks for `d2` again, which helps right after you install it. PNG and PDF export need the `d2` binary.
+
+Zoom from the toolbar, with Ctrl/Cmd and the wheel (at the pointer), or with Ctrl/Cmd `+`, `-`, and `0`. `F` fits the diagram. **Fit** and **100%** are on the toolbar and in the command palette. Drag to pan, or use the scrollbars or the arrow keys. Clicking the diagram toggles Fit and 100%. Zoom and pan stay put when the preview refreshes.
+
+**d2t: Save Preview as SVG...** writes the SVG `d2` produced. The dialog starts at `<name>.svg` next to the `.d2t`. The command stays disabled until a render succeeds.
+
+`vars: { d2-config: { ... } }` in the file, or in a `...@file.d2t` import, chooses the theme, layout, padding, sketch, and center. The preview does not override those with its own settings. When `dark-theme-id` is set, a dark VS Code theme (including high contrast) uses the dark theme, and the preview follows a theme change. A saved SVG keeps d2's own light and dark behavior. `layout-engine: tala` needs the TALA plugin installed for `d2`. Newer `d2` prefers `theme` and `dark-theme` over the `-id` names.
+
+<!-- example: preview -->
+```d2t
+vars: {
+  d2-config: {
+    layout-engine: elk
+    theme-id: 0
+    pad: 20
+  }
+}
+app,: Application {
+  api,app: API
+}
+```
+
+`d2` downloads `icon:` URLs while it renders.
+
+## Errors
+
+Errors reach you in a few places.
+
+<!-- image: diagnostics -->
+
+An error in the preview leaves the last diagram on screen, dimmed, and adds a Problems entry. A file that is still being typed reports the error and returns. The preview does not freeze. A bad `calc` expression gives one error in the Problems panel, and the preview shows that message.
+
+On compile, `d2t.validate` (default on) runs `d2 validate` before writing and keeps the last good `.d2` when d2 reports an error.
+
 ## Editing
 
 Completion offers D2 keywords and the stable ids already declared, including after `->` and `near:`. Inside `[[` it offers template names.
 
 Format Document on a `.d2t` file runs `d2 fmt` and puts `[[...]]` back unchanged, so `"#c4552a"` inside a call stays a color. Turn this off with `d2t.format.enable` if another formatter should handle `.d2t`.
 
-Format Document on a `.d2css` file is built in. It does not run `d2`, so it works in Restricted Mode and in a virtual workspace. It indents rules and nested blocks, keeps comments, and leaves the compiled styles unchanged. A file it cannot parse, or one over 1,000,000 bytes, is left as it is. `.d2t` and `.d2css` files show their own icons in the explorer and on the tab. A `.d2css` file highlights selectors, properties, strings, quoted colors such as `"#336699"`, numbers, and comments.
+Format Document on a `.d2css` file is built in. It does not run `d2`, so it works in Restricted Mode and in a virtual workspace. It indents rules and nested blocks, keeps comments, and leaves the compiled styles unchanged. A file it cannot parse, or one over 1,000,000 bytes, is left as it is.
+
+`.d2t` and `.d2css` files show their own icons in the explorer and on the tab. A `.d2css` file highlights selectors, properties, strings, quoted colors such as `"#336699"`, numbers, and comments.
 
 Rename (`F2`) follows the parsed id. Renaming `api` updates `api,app`, `auth,api`, `api -> users`, and `near: api`. It does not change `api2` or the word `api` inside a label.
 
+<!-- image: rename -->
+
 d2t does not claim the `d2` language. Install a D2 extension such as `d2lang.d2lang` for `.d2` files. `d2t.snippetsForD2Files` (default on) offers the color, icon, and class snippets there. `d2t.enableForD2Files` (default off) also gives `.d2` files d2t's rename, completion, and format.
+
+## Snippets
+
+Type the prefix, then Tab. Snippets work in `.d2t`. The color, icon, and class snippets are also offered in `.d2` files when a D2 extension provides the language. Template snippets are `.d2t` only.
+
+<!-- image: snippets -->
+
+| Prefix | Inserts |
+| --- | --- |
+| `colorvar-blue`, `colorvar-darkblue`, `colorvar-lightblue`, `colorvar-paleblue` | A var: `blue: "#0000ff"`. Same pattern for every color. |
+| `palettevar-blue` | `blue`, `darkblue`, `lightblue`, and `paleblue`. |
+| `color-blue` | Only the hex. Type it inside quotes. A bare `#` starts a comment. |
+| `all-color-vars` | Every color in all four shades. |
+| `color-legend` | A preview page of the palette. |
+| `icon-aws-compute-aws-lambda` | One icon URL. The prefix is the icon path in kebab case. |
+| `iconclass-aws-compute-aws-lambda` | A `classes` entry for that icon. |
+| `all-icon-classes` | One class per icon. `all-icon-classes-aws` (and the other catalogs) inserts one catalog. |
+| `icon-legend` | A preview page of the icons. |
+| `classes`, `class`, `nodeclass` | A `classes` block, `class: name`, and a node class. |
+| `templates`, `template` | A `vars.templates` block, and one template. |
+| `[[`, `param`, `edgeparam` | `[[name]]`, `[[1]]`, and a quoted edge-label hole `"[[3]]"`. |
+| `import` | `...@templates.d2t`. |
+| `linkclass` | Stroke, width, and an animated icon, with tab stops. |
+| `pattern-service`, `pattern-link` | The service and link templates from the examples. |
+
+The base colors are the CSS keywords red, orange, yellow, lime, green, teal, cyan, blue, indigo, purple, magenta, pink, brown, and gray. Dark is 40% toward black, light is 40% toward white, and pale is 80% toward white. The var lines quote the hex.
+
+The icon snippets cover the icons on [icons.d2lang.com](https://icons.d2lang.com). `d2` downloads an icon when it renders. Put `color-legend` and `icon-legend` in one file to preview the palette and the icons together.
+
+## Compile
+
+**d2t: Compile File** writes a sibling `.d2` next to the `.d2t`. **d2t: Compile All .d2t Files in Workspace** writes every one.
+
+`d2t.compileOn` chooses when that happens without a command:
+
+| Value | When the `.d2` is written |
+| --- | --- |
+| `off` | Only when you run a compile command. This is the default. |
+| `save` | When you save the `.d2t`. |
+| `change` | As you type. |
+
+`d2t.watch` (default on) compiles the whole workspace at startup and when a file changes on disk, including files that import the one that changed. It applies when `compileOn` is `save` or `change`. Turn it off to compile only files you have open.
+
+`d2t.banner` (default on) puts a generated-file comment at the top of the `.d2`.
 
 ## Commands
 
@@ -393,32 +469,6 @@ d2t does not claim the `d2` language. Install a D2 extension such as `d2lang.d2l
 | `d2t.sharedRoots` | none | Extra absolute, UNC, or URI folders imports may read. User, machine, or policy settings only. Ignored in an untrusted workspace. |
 | `d2t.snippetsForD2Files` | `true` | Color, icon, and class snippets in `.d2` files. |
 | `d2t.enableForD2Files` | `false` | Rename, completion, and format on `.d2` files. |
-
-## Snippets
-
-Type the prefix, then Tab. Snippets work in `.d2t`. The color, icon, and class snippets are also offered in `.d2` files when a D2 extension provides the language. Template snippets are `.d2t` only.
-
-| Prefix | Inserts |
-| --- | --- |
-| `colorvar-blue`, `colorvar-darkblue`, `colorvar-lightblue`, `colorvar-paleblue` | A var: `blue: "#0000ff"`. Same pattern for every color. |
-| `palettevar-blue` | `blue`, `darkblue`, `lightblue`, and `paleblue`. |
-| `color-blue` | Only the hex. Type it inside quotes. A bare `#` starts a comment. |
-| `all-color-vars` | Every color in all four shades. |
-| `color-legend` | A preview page of the palette. |
-| `icon-aws-compute-aws-lambda` | One icon URL. The prefix is the icon path in kebab case. |
-| `iconclass-aws-compute-aws-lambda` | A `classes` entry for that icon. |
-| `all-icon-classes` | One class per icon. `all-icon-classes-aws` (and the other catalogs) inserts one catalog. |
-| `icon-legend` | A preview page of the icons. |
-| `classes`, `class`, `nodeclass` | A `classes` block, `class: name`, and a node class. |
-| `templates`, `template` | A `vars.templates` block, and one template. |
-| `[[`, `param`, `edgeparam` | `[[name]]`, `[[1]]`, and a quoted edge-label hole `"[[3]]"`. |
-| `import` | `...@templates.d2t`. |
-| `linkclass` | Stroke, width, and an animated icon, with tab stops. |
-| `pattern-service`, `pattern-link` | The service and link templates from the examples. |
-
-The base colors are the CSS keywords red, orange, yellow, lime, green, teal, cyan, blue, indigo, purple, magenta, pink, brown, and gray. Dark is 40% toward black, light is 40% toward white, and pale is 80% toward white. The var lines quote the hex.
-
-The icon snippets cover the icons on [icons.d2lang.com](https://icons.d2lang.com). `d2` downloads an icon when it renders. Put `color-legend` and `icon-legend` in one file to preview the palette and the icons together.
 
 ## Examples
 
