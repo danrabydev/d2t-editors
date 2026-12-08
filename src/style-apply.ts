@@ -31,7 +31,7 @@ interface WinSet {
  */
 export function applyRules(model: BoardModel, rules: readonly StyleRule[]): StyleWrite[] {
   const board = model.boards[0];
-  if (!board || board.kind !== "base") return [];
+  if (!board) return [];
   const applied: WinSet = { wins: new Map(), targets: [], seen: new Set() };
   for (const rule of rules) {
     if (rule.error || !rule.parsed || !rule.declarations.length) continue;
@@ -255,8 +255,12 @@ function put(applied: WinSet, target: string, property: string, value: string): 
   applied.wins.set(key, { target, property, value });
 }
 
+export function connectionRef(from: string, direction: string, to: string, index: number): string {
+  return `(${quotePath(from)} ${direction} ${quotePath(to)})[${index}]`;
+}
+
 function edgeRef(edge: BoardEdge): string {
-  return `(${quotePath(edge.from)} ${edge.direction} ${quotePath(edge.to)})[${edge.index}]`;
+  return connectionRef(edge.from, edge.direction, edge.to, edge.index);
 }
 
 function quotePath(nodePath: string): string {

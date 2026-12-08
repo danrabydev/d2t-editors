@@ -318,15 +318,15 @@ function compileFile(src: string, flags: Flags, root: string): { status: number;
   if (result.templateOnly && result.ok) {
     if (!flags.stdout && fs.existsSync(dest)) fs.unlinkSync(dest);
     console.error(`[d2t] templates only ${src}`);
-    return { status: 0, imports: result.imports };
+    return { status: 0, imports: result.dependencies };
   }
   if (!result.ok && !flags.force) {
     console.error(`[d2t] skipped ${src} (${result.diagnostics.filter((d) => d.severity === "error").length} error)`);
-    return { status: 1, imports: result.imports };
+    return { status: 1, imports: result.dependencies };
   }
   if (flags.stdout) {
     process.stdout.write(result.d2);
-    return { status: result.ok ? 0 : 1, imports: result.imports };
+    return { status: result.ok ? 0 : 1, imports: result.dependencies };
   }
   writeAtomic(dest, result.d2);
   if (flags.map) writeMap(src, dest, result);
@@ -335,7 +335,7 @@ function compileFile(src: string, flags: Flags, root: string): { status: number;
   const note = result.passthrough ? "passthrough" : `${n} object${n === 1 ? "" : "s"}, ${e} connection${e === 1 ? "" : "s"}`;
   console.error(`[d2t] wrote ${dest} (${note})`);
   if (flags.render && result.ok) renderSvg(dest, flags);
-  return { status: result.ok ? 0 : 1, imports: result.imports };
+  return { status: result.ok ? 0 : 1, imports: result.dependencies };
 }
 
 function compileStdin(flags: Flags): number {

@@ -42,7 +42,7 @@ function pass(d2: string, extra: { filename?: string; source?: string; skip?: bo
 }
 
 function sheet(d2: string): string {
-  const marker = "# d2t stylesheet\n";
+  const marker = "# d2t:styles\n";
   const at = d2.indexOf(marker);
   return at < 0 ? "" : d2.slice(at + marker.length);
 }
@@ -264,7 +264,7 @@ app: App {
   const styled = styledResult(compiled, { filename, source, readFile });
   assert.equal(styled.ok, false);
   assert.match(styled.diagnostics.map((item) => item.message).join("\n"), /cannot set "shape"/);
-  const [body, block = ""] = styled.d2.split("# d2t stylesheet\n");
+  const [body, block = ""] = styled.d2.split("# d2t:styles\n");
   assert.equal(hasWrite(styled.d2, "app.api", "style.fill", "red"), true);
   assert.equal(block.includes("shape"), false);
   assert.equal(body.includes("stylesheet"), false);
@@ -377,7 +377,7 @@ test("the bottom block uses absolute paths and zero writes stay identical", () =
     written,
     `a: A
 
-# d2t stylesheet
+# d2t:styles
 app.api: {
   style: {
     stroke: "#c4552a"
@@ -398,16 +398,16 @@ odd."name here": {
   );
   assert.equal(written.includes("app: {\n  api:"), false);
   const edge = emitStyleBlock("a -> b\n", [{ target: "(a -> b)[0]", property: "style.stroke", value: "red" }]);
-  assert.equal(edge, "a -> b\n\n# d2t stylesheet\n(a -> b)[0]: {\n  style: {\n    stroke: red\n  }\n}\n");
+  assert.equal(edge, "a -> b\n\n# d2t:styles\n(a -> b)[0]: {\n  style: {\n    stroke: red\n  }\n}\n");
   const again = emitStyleBlock("a\n", [
     { target: "a", property: "style.fill", value: "red" },
     { target: "b", property: "style.fill", value: "blue" },
     { target: "a", property: "style.fill", value: "green" },
   ]);
-  assert.equal(again, "a\n\n# d2t stylesheet\na: {\n  style: {\n    fill: green\n  }\n}\nb: {\n  style: {\n    fill: blue\n  }\n}\n");
+  assert.equal(again, "a\n\n# d2t:styles\na: {\n  style: {\n    fill: green\n  }\n}\nb: {\n  style: {\n    fill: blue\n  }\n}\n");
 });
 
-test("layer, scenario, and step boards are skipped", () => {
+test("a root rule styles shapes inside a layer and a scenario", () => {
   const d2 = `a: A { shape: circle }
 layers: {
   next: {
@@ -422,13 +422,14 @@ scenarios: { alt: { c: C { shape: circle } } }
   writeFileSync(join(dir, "app.d2css"), "circle { style.fill: red }\n");
   const compiled = compile(d2, { banner: false, filename, readFile });
   const styled = styledResult(compiled, { filename, source: d2, readFile });
+  assert.equal(styled.ok, true, JSON.stringify(styled.diagnostics));
   assertWrite(styled.d2, "a", "style.fill", "red");
-  assert.equal(hasWrite(styled.d2, "b", "style.fill", "red"), false);
-  assert.equal(hasWrite(styled.d2, "c", "style.fill", "red"), false);
-  const warnings = styled.diagnostics.filter((item) => item.severity === "warning").map((item) => item.message);
-  assert.equal(warnings.some((message) => /layer board "layers.next"/.test(message)), true);
-  assert.equal(warnings.some((message) => /scenario board "scenarios.alt"/.test(message)), true);
-  assert.equal(styled.ok, true);
+  assertWrite(styled.d2, "b", "style.fill", "red");
+  assertWrite(styled.d2, "c", "style.fill", "red");
+  assert.equal(styled.d2.includes("layers:"), true);
+  const layerAt = styled.d2.indexOf("layers:");
+  const anchor = styled.d2.indexOf("# d2t:styles");
+  assert.ok(anchor >= 0 && anchor < layerAt, styled.d2);
 });
 
 test("$ rules and a plain .d2 file", () => {
@@ -592,7 +593,7 @@ test("later rules replace earlier ones in one block", () => {
   const dir = mkdtempSync(join(tmpdir(), "d2t-last-"));
   writeFileSync(join(dir, "a.d2css"), "circle { style.fill: red }\ncircle { style.fill: blue }\n");
   const out = pass("a: A { shape: circle }\n", { filename: join(dir, "a.d2") });
-  assert.equal(out, "a: A { shape: circle }\n\n# d2t stylesheet\na: {\n  style: {\n    fill: blue\n  }\n}\n");
+  assert.equal(out, "a: A { shape: circle }\n\n# d2t:styles\na: {\n  style: {\n    fill: blue\n  }\n}\n");
   const model = parseD2("a: A { shape: circle }\n");
   assert.equal(applyRules(model, []).length, 0);
   const rules = collectRules(model, { filename: join(dir, "a.d2"), readFile });

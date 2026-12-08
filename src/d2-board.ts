@@ -25,6 +25,8 @@ export interface BoardNode {
   parent: string | null;
   children: string[];
   label: string | null;
+  /** Byte offset of the statement that created this shape. */
+  offset: number;
   /** Class names from the author's `class` field, in order. */
   classes: string[];
   /** Author-written shape. Null when the diagram leaves it unset. */
@@ -35,6 +37,8 @@ export interface BoardNode {
    */
   effectiveShape: string;
   fields: Field[];
+  /** Every field write, including ones a later write replaced. Snapshots read this. */
+  history: Field[];
   /** Indexes into `board.edges`. */
   inEdges: number[];
   outEdges: number[];
@@ -50,6 +54,8 @@ export interface BoardEdge {
   label: string | null;
   classes: string[];
   fields: Field[];
+  /** Null when the edge was written as `a -> b`. A number is `(a -> b)[n]`. */
+  declaredIndex: number | null;
   /** Byte offset of the edge, or of the import that spread it. */
   offset: number;
   /** Tie-break when two edges share an offset. */
@@ -77,6 +83,66 @@ export interface AuthorGlob {
   };
   /** When set, the glob applies only to these lowercase paths (an import). */
   only: Set<string> | null;
+  /** Byte offset of the glob. */
+  offset: number;
+}
+
+/** Where a board's `{ ... }` sits in the text. */
+export interface BoardSpan {
+  /** Offset of the board key. */
+  start: number;
+  /** Offset of the opening `{`. */
+  open: number;
+  /** Offset of the closing `}`. */
+  close: number;
+}
+
+/** `stylesheet: @file.d2css` recorded on the board that wrote it. */
+export interface StylesheetRef {
+  spec: string;
+  start: number;
+  end: number;
+  line: number;
+  column: number;
+}
+
+/**
+ * A `stylesheet: { ... }` block or a `$selector` block inside a board.
+ * `selector` is empty for a stylesheet block. The body is the brace contents.
+ */
+export interface InlineStyle {
+  selector: string;
+  body: string;
+  line: number;
+  column: number;
+}
+
+/** `x: null` removes that shape and its descendants. */
+export interface NodeDelete {
+  path: string;
+  offset: number;
+}
+
+/** One connection edit, in source order. Indexed references are not new connections. */
+export interface EdgeOp {
+  kind: "add" | "delete" | "field";
+  from: string;
+  to: string;
+  direction: BoardEdge["direction"];
+  /** Null on a fresh `a -> b`. A number is an indexed reference. */
+  index: number | null;
+  label: string | null;
+  prop: string;
+  value: string;
+  offset: number;
+  seq: number;
+}
+
+/** A class body, with the offset of its header. Later classes of the same name replace earlier ones. */
+export interface ClassOp {
+  name: string;
+  fields: Field[];
+  offset: number;
 }
 
 /** A plain D2 import. Partial imports carry the object path after the file. */
@@ -96,6 +162,14 @@ export interface Board {
   /** Null on the base board. Otherwise `layers.next`, `scenarios.name`, `steps.1`. */
   name: string | null;
   kind: "base" | "layer" | "scenario" | "step";
+  /** Index of the parent board in `model.boards`. Null on the base board. */
+  parent: number | null;
+  /** Source order among boards that share a parent. */
+  order: number;
+  /** Null on the base board. Otherwise the board's braces. */
+  span: BoardSpan | null;
+  /** Offset of the `layers` / `scenarios` / `steps` keyword that opened this board. */
+  keywordAt: number | null;
   nodes: BoardNode[];
   edges: BoardEdge[];
   byPath: Map<string, BoardNode>;
@@ -104,9 +178,19 @@ export interface Board {
   globs: AuthorGlob[];
   /** Lowercase class name to the fields in that class body. */
   classDefs: Map<string, Field[]>;
+  /** Class bodies in source order, including ones a later body replaced. */
+  classOrder: ClassOp[];
   /** Reserved fields written on the board itself (`direction`, a spread file's `shape`). */
   rootFields: Field[];
   imports: BoardImport[];
+  /** `stylesheet: @file` imports written in this board, in source order. */
+  stylesheets: StylesheetRef[];
+  /** Stylesheet blocks and `$selector` blocks written in this board. */
+  inlineStyles: InlineStyle[];
+  /** Shapes removed with `x: null`. */
+  nodeDeletes: NodeDelete[];
+  /** Connection adds, deletes, and field writes, in source order. */
+  edgeOps: EdgeOp[];
 }
 
 export interface BoardModel {
@@ -114,8 +198,10 @@ export interface BoardModel {
   boards: Board[];
   imports: BoardImport[];
   diagnostics: Diagnostic[];
-  /** Spans of root `stylesheet` and `$` blocks to delete from this text. */
+  /** Spans of `stylesheet` and `$` blocks, and `stylesheet: @` lines, to delete from this text. */
   strips: { start: number; end: number }[];
+  /** Offset of the first `layers`, `scenarios`, or `steps` block on the base board. */
+  firstBoardAt: number | null;
 }
 
 export interface ParseOptions {
@@ -166,8 +252,8 @@ export function normalizeProp(prop: string): string {
 
 export function parseD2(d2: string, options: ParseOptions = {}): BoardModel {
   const board = emptyBoard(null, "base");
-  const model: BoardModel = { boards: [board], imports: board.imports, diagnostics: [], strips: [] };
-  const scan = new Scan(d2, model);
+  const model: BoardModel = { boards: [board], imports: board.imports, diagnostics: [], strips: [], firstBoardAt: null };
+  const scan = new Scan(d2, model, options.omitStyleSyntax === true);
   scan.parseEntries(board, null, "map", null, options.omitStyleSyntax === true);
   finalize(board);
   for (const extra of model.boards) {
@@ -210,6 +296,10 @@ function emptyBoard(name: string | null, kind: Board["kind"]): Board {
   return {
     name,
     kind,
+    parent: null,
+    order: 0,
+    span: null,
+    keywordAt: null,
     nodes: [],
     edges: [],
     byPath: new Map(),
@@ -217,27 +307,39 @@ function emptyBoard(name: string | null, kind: Board["kind"]): Board {
     byShape: new Map(),
     globs: [],
     classDefs: new Map(),
+    classOrder: [],
     rootFields: [],
     imports: [],
+    stylesheets: [],
+    inlineStyles: [],
+    nodeDeletes: [],
+    edgeOps: [],
   };
 }
 
-function makeNode(nodePath: string, parent: string | null): BoardNode {
+function makeNode(nodePath: string, parent: string | null, offset = 0): BoardNode {
   return {
     path: nodePath,
     parent,
     children: [],
     label: null,
+    offset,
     classes: [],
     shape: null,
     effectiveShape: "rectangle",
     fields: [],
+    history: [],
     inEdges: [],
     outEdges: [],
   };
 }
 
-function finalize(board: Board): void {
+/** Index shapes and classes. Edge indexes stay as they are, so a composed board can keep D2's holes. */
+export function indexBoard(board: Board): void {
+  finalize(board, false);
+}
+
+function finalize(board: Board, reindex = true): void {
   applyEffective(board);
   const byPath = new Map(board.nodes.map((node) => [node.path.toLowerCase(), node]));
   const drop = new Set<string>();
@@ -261,8 +363,18 @@ function finalize(board: Board): void {
       (edge) => !drop.has(edge.from.toLowerCase()) && !drop.has(edge.to.toLowerCase()),
     );
   }
-  reindexEdges(board);
+  if (reindex) reindexEdges(board);
   rebuild(board);
+}
+
+/** Last write of each field whose offset is strictly before `before`. `before < 0` keeps every write. */
+export function fieldsBefore(history: readonly Field[], before: number): Field[] {
+  const latest = new Map<string, Field>();
+  for (const field of history) {
+    if (before >= 0 && field.offset >= before) continue;
+    latest.set(field.path, field);
+  }
+  return [...latest.values()];
 }
 
 function applyEffective(board: Board): void {
@@ -311,7 +423,7 @@ function push<T>(map: Map<string, T[]>, key: string, value: T): void {
   else map.set(key, [value]);
 }
 
-function ensure(board: Board, parentPath: string, segments: string[]): BoardNode {
+function ensure(board: Board, parentPath: string, segments: string[], offset = 0): BoardNode {
   let path = parentPath;
   let parent: string | null = parentPath || null;
   let node: BoardNode | undefined = parentPath ? board.byPath.get(parentPath.toLowerCase()) : undefined;
@@ -324,7 +436,7 @@ function ensure(board: Board, parentPath: string, segments: string[]): BoardNode
       parent = found.path;
       continue;
     }
-    const created = makeNode(next, parent);
+    const created = makeNode(next, parent, offset);
     board.nodes.push(created);
     board.byPath.set(next.toLowerCase(), created);
     node = created;
@@ -338,11 +450,30 @@ function ensure(board: Board, parentPath: string, segments: string[]): BoardNode
 function setField(node: BoardNode, prop: string, value: string, offset: number): void {
   const fieldPath = normalizeProp(prop);
   const field: Field = { path: fieldPath, value, offset, glob: false };
+  node.history.push(field);
   const at = node.fields.findIndex((item) => item.path === fieldPath);
   if (at >= 0) node.fields[at] = field;
   else node.fields.push(field);
-  if (fieldPath === "shape") node.shape = unquote(value);
-  if (fieldPath === "class" || fieldPath === "classes") node.classes = parseClassList(value);
+  if (fieldPath === "shape") node.shape = isNullLiteral(value) ? null : unquote(value);
+  if (fieldPath === "class" || fieldPath === "classes") node.classes = isNullLiteral(value) ? [] : parseClassList(value);
+}
+
+/** Unquoted `null`. A quoted `"null"` is a label. */
+export function isNullLiteral(value: string | null | undefined): boolean {
+  return !!value && value.trim() === "null";
+}
+
+function removeNodeTree(board: Board, nodePath: string): void {
+  const key = nodePath.toLowerCase();
+  const drop = new Set<string>();
+  for (const node of board.nodes) {
+    const pathKey = node.path.toLowerCase();
+    if (pathKey === key || pathKey.startsWith(`${key}.`)) drop.add(pathKey);
+  }
+  if (!drop.size) return;
+  board.nodes = board.nodes.filter((node) => !drop.has(node.path.toLowerCase()));
+  board.edges = board.edges.filter((edge) => !drop.has(edge.from.toLowerCase()) && !drop.has(edge.to.toLowerCase()));
+  for (const pathKey of drop) board.byPath.delete(pathKey);
 }
 
 function setRootField(board: Board, prop: string, value: string, offset: number): void {
@@ -391,11 +522,16 @@ class Scan {
   private readonly edgeCount = new Map<string, number>();
 
   private readonly model: BoardModel;
+  /** Offset of the statement currently being read. */
+  private mark = 0;
+  /** Strip `stylesheet` blocks and `$selector` blocks, including inside boards. */
+  private readonly stripStyle: boolean;
 
-  constructor(text: string, model: BoardModel) {
+  constructor(text: string, model: BoardModel, stripStyle = false) {
     this.s = text;
     this.n = text.length;
     this.model = model;
+    this.stripStyle = stripStyle;
   }
 
   parseEntries(board: Board, node: BoardNode | null, mode: Mode, glob: GlobBuild | null, captureStrips: boolean): void {
@@ -410,6 +546,7 @@ class Scan {
       }
       guard = this.i;
       const start = this.i;
+      this.mark = start;
       if (this.s.startsWith("...", this.i)) {
         this.parseSpread(board, node);
         continue;
@@ -434,20 +571,24 @@ class Scan {
       const head = key.length === 1 ? key[0].text : "";
       const headKey = head.toLowerCase();
       if (mode === "map" && KEYWORDS.has(headKey) && key.length === 1) {
-        this.parseKeyword(board, headKey);
+        this.parseKeyword(board, headKey, start);
         continue;
       }
-      if (captureStrips && !node && mode === "map" && key.length === 1 && headKey === "stylesheet") {
-        this.consumeRestOfEntry();
-        this.model.strips.push({ start, end: this.i });
-        continue;
+      if (!node && mode === "map" && key.length === 1 && headKey === "stylesheet") {
+        if (this.takeStylesheet(board, start)) continue;
       }
-      if (captureStrips && !node && mode === "map" && key.length === 1 && head.startsWith("$")) {
+      if ((captureStrips || this.stripStyle) && !node && mode === "map" && key.length === 1 && head.startsWith("$")) {
         const dollarTail = this.readTail();
         if (dollarTail.label == null && dollarTail.block) {
+          const open = this.i;
           this.consumeOpened(dollarTail);
+          const body = this.s.slice(open + 1, Math.max(open + 1, this.i - 1));
           this.finishTail();
           this.model.strips.push({ start, end: this.i });
+          if (board.kind !== "base") {
+            const at = this.position(start);
+            board.inlineStyles.push({ selector: head, body, line: at.line, column: at.column });
+          }
           continue;
         }
         this.absorbMap(board, node, key, dollarTail, start);
@@ -458,6 +599,7 @@ class Scan {
         const dummy = makeNode(head, null);
         if (tail.block) this.parseBlock(board, dummy, "fields", null, false);
         board.classDefs.set(head.toLowerCase(), dummy.fields);
+        board.classOrder.push({ name: head.toLowerCase(), fields: dummy.fields, offset: this.mark });
         this.finishTail();
         continue;
       }
@@ -481,7 +623,7 @@ class Scan {
       const built = this.startGlob(node, pattern);
       if (fieldAt >= 0 && tail.label != null) built.fields.push(normalizeProp(key.slice(fieldAt).map((seg) => seg.text).join(".")));
       if (tail.block) this.parseBlock(board, null, "glob", built, false);
-      if (built.fields.length) board.globs.push(this.finishGlob(built));
+      if (built.fields.length) board.globs.push(this.finishGlob(built, start));
       this.finishTail();
       return;
     }
@@ -502,14 +644,21 @@ class Scan {
       return;
     }
     if (fieldAt > 0) {
-      const target = ensure(board, node?.path ?? "", key.slice(0, fieldAt).map((seg) => seg.text));
+      const target = ensure(board, node?.path ?? "", key.slice(0, fieldAt).map((seg) => seg.text), start);
       const prop = key.slice(fieldAt).map((seg) => seg.text).join(".");
       if (tail.label != null) setField(target, prop, tail.label, start);
       if (tail.block) this.parseFieldTree(target, prop);
       this.finishTail();
       return;
     }
-    const target = ensure(board, node?.path ?? "", key.map((seg) => seg.text));
+    const shapePath = joinPath(node?.path ?? "", key.map((seg) => seg.text).join("."));
+    if (isNullLiteral(tail.label) && !tail.block) {
+      board.nodeDeletes.push({ path: shapePath, offset: start });
+      removeNodeTree(board, shapePath);
+      this.finishTail();
+      return;
+    }
+    const target = ensure(board, node?.path ?? "", key.map((seg) => seg.text), start);
     if (tail.label != null) {
       if (tail.label.startsWith("@")) {
         const spec = readImportSpec(tail.label);
@@ -550,7 +699,7 @@ class Scan {
       nested.scope = glob.scope;
       nested.global = glob.global || nested.global;
       if (tail.block) this.parseBlock(board, null, "glob", nested, false);
-      if (nested.fields.length) board.globs.push(this.finishGlob(nested));
+      if (nested.fields.length) board.globs.push(this.finishGlob(nested, this.mark));
       this.finishTail();
       return;
     }
@@ -587,7 +736,54 @@ class Scan {
     if (this.ch() === "}") this.i++;
   }
 
-  private parseKeyword(board: Board, keyword: string): void {
+  /**
+   * `stylesheet: @file` is always an import. A `stylesheet: { ... }` block is
+   * stripped when style syntax is omitted, and kept as rules on a nested board.
+   * Returns true when the entry was consumed.
+   */
+  private takeStylesheet(board: Board, start: number): boolean {
+    const tail = this.readTail();
+    const at = this.position(start);
+    if (tail.label && /^\s*@/.test(tail.label)) {
+      const spec = unquote(tail.label.trim().replace(/^@/, "")).trim();
+      this.consumeOpened(tail);
+      this.finishTail();
+      board.stylesheets.push({ spec, start, end: this.i, line: at.line, column: at.column });
+      this.model.strips.push({ start, end: this.i });
+      return true;
+    }
+    if (tail.block && (this.stripStyle || board.kind !== "base")) {
+      const open = this.i;
+      this.consumeOpened(tail);
+      const body = this.s.slice(open + 1, Math.max(open + 1, this.i - 1));
+      this.finishTail();
+      this.model.strips.push({ start, end: this.i });
+      if (board.kind !== "base") board.inlineStyles.push({ selector: "", body, line: at.line, column: at.column });
+      return true;
+    }
+    if (this.stripStyle || board.kind !== "base") {
+      this.consumeOpened(tail);
+      this.finishTail();
+      this.model.strips.push({ start, end: this.i });
+      return true;
+    }
+    this.absorbMap(board, null, [{ text: "stylesheet" }], tail, start);
+    return true;
+  }
+
+  private position(offset: number): { line: number; column: number } {
+    let line = 1;
+    let column = 1;
+    for (let i = 0; i < offset && i < this.n; i++) {
+      if (this.s[i] === "\n") {
+        line++;
+        column = 1;
+      } else column++;
+    }
+    return { line, column };
+  }
+
+  private parseKeyword(board: Board, keyword: string, headerStart: number): void {
     const tail = this.readTail();
     if (keyword === "vars") {
       this.consumeOpened(tail);
@@ -600,14 +796,17 @@ class Scan {
       return;
     }
     const kind = keyword === "layers" ? "layer" : keyword === "scenarios" ? "scenario" : "step";
+    if (board.kind === "base" && this.model.firstBoardAt == null) this.model.firstBoardAt = headerStart;
     if (!tail.block) {
       this.finishTail();
       return;
     }
     this.i++;
+    let order = 0;
     for (;;) {
       this.skipPadding();
       if (this.i >= this.n || this.ch() === "}") break;
+      const keyStart = this.i;
       const key = this.readKeyPath();
       if (!key) {
         this.skipStatement();
@@ -615,9 +814,17 @@ class Scan {
       }
       const name = key.map((seg) => seg.text).join(".");
       const childTail = this.readTail();
-      const sub = emptyBoard(`${keyword}.${name}`, kind);
-      if (childTail.block) this.parseBlock(sub, null, "map", null, false);
+      const sub = emptyBoard(board.name ? `${board.name}.${keyword}.${name}` : `${keyword}.${name}`, kind);
+      sub.parent = this.model.boards.indexOf(board);
+      sub.keywordAt = headerStart;
+      sub.order = order;
+      order++;
       this.model.boards.push(sub);
+      if (childTail.block) {
+        const open = this.i;
+        this.parseBlock(sub, null, "map", null, this.stripStyle);
+        sub.span = { start: keyStart, open, close: this.i - 1 };
+      }
       this.finishTail();
     }
     if (this.ch() === "}") this.i++;
@@ -738,6 +945,7 @@ class Scan {
               index: index ?? "*",
             },
             only: null,
+            offset: start,
           });
         }
       }
@@ -749,12 +957,19 @@ class Scan {
       const right = qualify(node?.path ?? "", endpoints[pair + 1] ?? []);
       if (!left || !right) continue;
       const canon = canonEnds(left, arrows[pair] ?? "->", right);
+      if (typeof index === "number" && isNullLiteral(tail.label) && !tail.block) {
+        this.noteEdge(board, "delete", canon.from, canon.to, canon.direction, index, null, "", "", start);
+        continue;
+      }
       const edge =
         index == null || index === "*"
-          ? this.addEdge(board, canon.from, canon.to, canon.direction, tail.label, start)
+          ? this.addEdge(board, canon.from, canon.to, canon.direction, tail.label, start, true)
           : this.ensureEdge(board, canon.from, canon.to, canon.direction, index, tail.label, start);
+      if (typeof index === "number" && tail.label != null && !isNullLiteral(tail.label) && !field) {
+        this.noteEdge(board, "field", edge.from, edge.to, edge.direction, index, null, "label", unquote(tail.label), start);
+      }
       if (field && tail.label != null && (index == null || index === "*" || edge.index === index)) {
-        this.setEdgeField(edge, field, tail.label, start);
+        this.setEdgeField(edge, field, tail.label, start, board);
       }
       if (tail.block && pair === 0) this.parseEdgeBlock(board, edge);
     }
@@ -812,6 +1027,7 @@ class Scan {
               index: "*",
             },
             only: null,
+            offset: this.mark,
           });
         }
       }
@@ -824,7 +1040,7 @@ class Scan {
       const right = qualify(node?.path ?? "", endpoints[pair + 1] ?? []);
       if (!left || !right) continue;
       const canon = canonEnds(left, arrows[pair] ?? "->", right);
-      const edge = this.addEdge(board, canon.from, canon.to, canon.direction, pair === 0 ? tail.label : null, offset);
+      const edge = this.addEdge(board, canon.from, canon.to, canon.direction, pair === 0 ? tail.label : null, offset, true);
       if (pair === 0) shared = edge;
     }
     if (shared && tail.block) this.parseEdgeBlock(board, shared);
@@ -838,7 +1054,7 @@ class Scan {
     const dummy = makeNode(edge.from, null);
     this.parseEntries(board, dummy, "fields", null, false);
     if (this.ch() === "}") this.i++;
-    for (const field of dummy.fields) this.setEdgeField(edge, field.path, field.value, field.offset);
+    for (const field of dummy.fields) this.setEdgeField(edge, field.path, field.value, field.offset, board);
     if (dummy.classes.length) edge.classes = dummy.classes;
     if (dummy.label && !edge.label) edge.label = dummy.label;
   }
@@ -850,12 +1066,13 @@ class Scan {
     direction: BoardEdge["direction"],
     label: string | null,
     offset: number,
+    record: boolean,
   ): BoardEdge {
     const key = edgeKey(from, to, direction);
     const index = this.edgeCount.get(key) ?? 0;
     this.edgeCount.set(key, index + 1);
-    ensure(board, "", from.split("."));
-    ensure(board, "", to.split("."));
+    ensure(board, "", from.split("."), offset);
+    ensure(board, "", to.split("."), offset);
     const fromNode = board.byPath.get(from.toLowerCase());
     const toNode = board.byPath.get(to.toLowerCase());
     const edge: BoardEdge = {
@@ -863,14 +1080,32 @@ class Scan {
       to: toNode?.path ?? to,
       direction,
       index,
-      label: label == null ? null : unquote(label),
+      label: label == null || isNullLiteral(label) ? null : unquote(label),
       classes: [],
       fields: [],
+      declaredIndex: null,
       offset,
       seq: takeSeq(),
     };
     board.edges.push(edge);
+    if (record) this.noteEdge(board, "add", edge.from, edge.to, direction, null, edge.label, "", "", offset, edge.seq);
     return edge;
+  }
+
+  private noteEdge(
+    board: Board,
+    kind: EdgeOp["kind"],
+    from: string,
+    to: string,
+    direction: BoardEdge["direction"],
+    index: number | null,
+    label: string | null,
+    prop: string,
+    value: string,
+    offset: number,
+    seq = takeSeq(),
+  ): void {
+    board.edgeOps.push({ kind, from, to, direction, index, label, prop, value, offset, seq });
   }
 
   private ensureEdge(
@@ -890,24 +1125,28 @@ class Scan {
         edge.index === index,
     );
     if (found) {
-      if (label != null && !found.label) found.label = unquote(label);
+      found.declaredIndex = index;
+      if (label != null && !isNullLiteral(label) && !found.label) found.label = unquote(label);
       return found;
     }
     while ((this.edgeCount.get(edgeKey(from, to, direction)) ?? 0) < index) {
-      this.addEdge(board, from, to, direction, null, offset);
+      this.addEdge(board, from, to, direction, null, offset, false);
     }
-    if ((this.edgeCount.get(edgeKey(from, to, direction)) ?? 0) === index) return this.addEdge(board, from, to, direction, label, offset);
-    return this.addEdge(board, from, to, direction, label, offset);
+    const created = this.addEdge(board, from, to, direction, label, offset, false);
+    created.declaredIndex = index;
+    created.index = index;
+    return created;
   }
 
-  private setEdgeField(edge: BoardEdge, prop: string, value: string, offset: number): void {
+  private setEdgeField(edge: BoardEdge, prop: string, value: string, offset: number, board?: Board): void {
     const fieldPath = normalizeProp(prop);
     const field: Field = { path: fieldPath, value, offset, glob: false };
     const at = edge.fields.findIndex((item) => item.path === fieldPath);
     if (at >= 0) edge.fields[at] = field;
     else edge.fields.push(field);
-    if (fieldPath === "class" || fieldPath === "classes") edge.classes = parseClassList(value);
-    if (fieldPath === "label" && !edge.label) edge.label = unquote(value);
+    if (fieldPath === "class" || fieldPath === "classes") edge.classes = isNullLiteral(value) ? [] : parseClassList(value);
+    if (fieldPath === "label" && !edge.label && !isNullLiteral(value)) edge.label = unquote(value);
+    if (board) this.noteEdge(board, "field", edge.from, edge.to, edge.direction, edge.declaredIndex, null, fieldPath, value, offset);
   }
 
   private startGlob(node: BoardNode | null, pattern: Seg[]): GlobBuild {
@@ -921,7 +1160,7 @@ class Scan {
     };
   }
 
-  private finishGlob(built: GlobBuild): AuthorGlob {
+  private finishGlob(built: GlobBuild, offset: number): AuthorGlob {
     return {
       scope: built.scope,
       segments: built.segments,
@@ -930,6 +1169,7 @@ class Scan {
       fields: built.fields,
       edge: null,
       only: null,
+      offset,
     };
   }
 
@@ -1563,11 +1803,12 @@ function mergeImport(board: Board, imported: Board, spec: BoardImport): void {
     if (!existing) {
       const parentRel = node.parent ? relativePath(node.parent, takenRoot) : null;
       const parent = parentRel == null ? dest || null : joinPath(dest, parentRel) || null;
-      const created = makeNode(next, parent || null);
+      const created = makeNode(next, parent || null, spec.offset);
       created.label = node.label;
       created.classes = [...node.classes];
       created.shape = node.shape;
       created.fields = node.fields.map((field) => ({ ...field }));
+      created.history = created.fields.map((field) => ({ ...field }));
       board.nodes.push(created);
       board.byPath.set(next.toLowerCase(), created);
     } else applyImportedFields(existing, node.fields);
@@ -1587,6 +1828,7 @@ function mergeImport(board: Board, imported: Board, spec: BoardImport): void {
       label: edge.label,
       classes: [...edge.classes],
       fields: edge.fields.map((field) => ({ ...field })),
+      declaredIndex: null,
       offset: spec.offset,
       seq: edge.seq,
     });
@@ -1608,10 +1850,15 @@ function mergeImport(board: Board, imported: Board, spec: BoardImport): void {
         ? { ...glob.edge, src: glob.edge.src.map((seg) => ({ ...seg })), dst: glob.edge.dst.map((seg) => ({ ...seg })) }
         : null,
       only: glob.global ? null : only,
+      offset: spec.offset,
     });
   }
   for (const [name, classFields] of imported.classDefs) {
-    if (!board.classDefs.has(name)) board.classDefs.set(name, classFields.map((field) => ({ ...field })));
+    if (!board.classDefs.has(name)) {
+      const fields = classFields.map((field) => ({ ...field }));
+      board.classDefs.set(name, fields);
+      board.classOrder.push({ name, fields, offset: spec.offset });
+    }
   }
 }
 
