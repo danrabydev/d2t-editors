@@ -3,11 +3,10 @@
   "scopeName": "source.d2css",
   "patterns": [
     { "include": "#comment" },
-    { "include": "#variable" },
-    { "include": "#string" },
+    { "include": "#at-import" },
+    { "include": "#stylesheet-import" },
     { "include": "#selector" },
-    { "include": "#property" },
-    { "include": "#number" }
+    { "include": "#block" }
   ],
   "repository": {
     "comment": {
@@ -22,45 +21,237 @@
         }
       ]
     },
-    "variable": {
-      "name": "variable.other.d2css",
-      "match": "\\$\\{[^}]*\\}"
-    },
-    "string": {
-      "name": "string.quoted.d2css",
-      "match": "\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'"
-    },
-    "selector": {
+    "comment-decl": {
       "patterns": [
         {
-          "name": "entity.name.tag.selector.d2css",
-          "match": "#[A-Za-z_][A-Za-z0-9_.-]*"
+          "name": "comment.line.double-slash.d2css",
+          "match": "//.*$"
         },
         {
-          "name": "entity.other.attribute-name.class.d2css",
-          "match": "\\.[A-Za-z_][A-Za-z0-9_-]*"
-        },
-        {
-          "name": "entity.name.type.shape.d2css",
-          "match": "\\b[A-Za-z_][A-Za-z0-9_-]*\\b(?=\\s*[,{])"
-        },
-        {
-          "name": "keyword.operator.combinator.d2css",
-          "match": "<->|->|<-|--|>"
+          "name": "comment.line.number-sign.d2css",
+          "match": "#.*$"
         }
       ]
     },
-    "property": {
-      "match": "\\b([A-Za-z_][A-Za-z0-9_-]*(?:\\.[A-Za-z_][A-Za-z0-9_-]*)*)\\s*:",
+    "at-import": {
+      "name": "meta.at-rule.import.d2css",
+      "begin": "(@import)\\b",
+      "beginCaptures": {
+        "1": { "name": "keyword.control.at-rule.import.d2css" }
+      },
+      "end": "$",
+      "patterns": [
+        { "include": "#string" },
+        { "include": "#comment" }
+      ]
+    },
+    "stylesheet-import": {
+      "name": "meta.stylesheet-import.d2css",
+      "begin": "(?i)(stylesheet)(\\s*)(:)(\\s*)(@)",
+      "beginCaptures": {
+        "1": { "name": "keyword.control.stylesheet.d2css" },
+        "3": { "name": "punctuation.separator.key-value.d2css" },
+        "5": { "name": "keyword.control.at-rule.import.d2css" }
+      },
+      "end": "$|(?=\\{)",
+      "patterns": [
+        { "include": "#string" },
+        {
+          "name": "string.unquoted.import.d2css",
+          "match": "[^\\s#\"'{]+"
+        },
+        { "include": "#comment" }
+      ]
+    },
+    "selector": {
+      "patterns": [
+        { "include": "#selector-index" },
+        { "include": "#selector-combinator" },
+        { "include": "#selector-id" },
+        { "include": "#selector-class" },
+        { "include": "#selector-universal" },
+        { "include": "#selector-shape" },
+        { "include": "#selector-punctuation" }
+      ]
+    },
+    "selector-index": {
+      "match": "(\\[)(\\*|\\d+)(\\])",
       "captures": {
-        "1": {
-          "name": "support.type.property-name.d2css"
-        }
+        "1": { "name": "punctuation.definition.bracket.begin.d2css" },
+        "2": { "name": "constant.numeric.index.d2css" },
+        "3": { "name": "punctuation.definition.bracket.end.d2css" }
       }
+    },
+    "selector-combinator": {
+      "name": "keyword.operator.combinator.d2css",
+      "match": "<->|->|<-|--|>"
+    },
+    "selector-id": {
+      "match": "(#)([A-Za-z_][A-Za-z0-9_-]*(?:\\.[A-Za-z_][A-Za-z0-9_-]*)*)",
+      "captures": {
+        "1": { "name": "punctuation.definition.entity.d2css" },
+        "2": { "name": "entity.name.tag.d2css" }
+      }
+    },
+    "selector-class": {
+      "match": "(\\.)([A-Za-z_][A-Za-z0-9_-]*)",
+      "captures": {
+        "1": { "name": "punctuation.definition.entity.d2css" },
+        "2": { "name": "entity.other.attribute-name.class.d2css" }
+      }
+    },
+    "selector-universal": {
+      "name": "keyword.operator.universal.d2css",
+      "match": "\\*"
+    },
+    "selector-shape": {
+      "name": "entity.name.type.d2css",
+      "match": "(?<![A-Za-z0-9_#.-])[A-Za-z_][A-Za-z0-9_-]*\\b"
+    },
+    "selector-punctuation": {
+      "patterns": [
+        {
+          "name": "punctuation.separator.selector.d2css",
+          "match": ","
+        },
+        {
+          "name": "punctuation.section.group.begin.d2css",
+          "match": "\\("
+        },
+        {
+          "name": "punctuation.section.group.end.d2css",
+          "match": "\\)"
+        }
+      ]
+    },
+    "block": {
+      "name": "meta.block.d2css",
+      "begin": "\\{",
+      "beginCaptures": {
+        "0": { "name": "punctuation.section.block.begin.d2css" }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": { "name": "punctuation.section.block.end.d2css" }
+      },
+      "patterns": [
+        { "include": "#string" },
+        { "include": "#comment-decl" },
+        { "include": "#declaration" },
+        { "include": "#block" },
+        { "include": "#value" }
+      ]
+    },
+    "declaration": {
+      "name": "meta.declaration.d2css",
+      "begin": "\\b([A-Za-z_][A-Za-z0-9_-]*(?:\\.[A-Za-z_][A-Za-z0-9_-]*)*)\\s*(:)",
+      "beginCaptures": {
+        "1": { "name": "support.type.property-name.d2css" },
+        "2": { "name": "punctuation.separator.key-value.d2css" }
+      },
+      "end": "$|(?=;)|(?=\\})|(?=#)|(?<!\\$)(?=\\{)",
+      "applyEndPatternLast": 1,
+      "patterns": [
+        { "include": "#string" },
+        { "include": "#interpolation" },
+        { "include": "#boolean" },
+        { "include": "#named-color" },
+        { "include": "#number" },
+        { "include": "#unquoted-value" }
+      ]
+    },
+    "unquoted-value": {
+      "name": "string.unquoted.d2css",
+      "match": "[^\\s\\n\\r;#{}]+"
+    },
+    "value": {
+      "patterns": [
+        { "include": "#interpolation" },
+        { "include": "#boolean" },
+        { "include": "#named-color" },
+        { "include": "#number" },
+        {
+          "name": "punctuation.terminator.rule.d2css",
+          "match": ";"
+        }
+      ]
+    },
+    "interpolation": {
+      "match": "(\\$\\{)([^}\\n]*)(\\})",
+      "captures": {
+        "1": { "name": "punctuation.definition.template-expression.begin.d2css" },
+        "2": { "name": "variable.other.interpolation.d2css" },
+        "3": { "name": "punctuation.definition.template-expression.end.d2css" }
+      }
+    },
+    "boolean": {
+      "patterns": [
+        {
+          "name": "constant.language.boolean.d2css",
+          "match": "\\b(?:true|false)\\b"
+        },
+        {
+          "name": "constant.language.null.d2css",
+          "match": "\\bnull\\b"
+        }
+      ]
+    },
+    "named-color": {
+      "name": "support.constant.color.w3c-standard-color-name.d2css",
+      "match": "(?i)\\b(?:aliceblue|antiquewhite|aqua|aquamarine|azure|beige|bisque|black|blanchedalmond|blue|blueviolet|brown|burlywood|cadetblue|chartreuse|chocolate|coral|cornflowerblue|cornsilk|crimson|cyan|darkblue|darkcyan|darkgoldenrod|darkgray|darkgreen|darkgrey|darkkhaki|darkmagenta|darkolivegreen|darkorange|darkorchid|darkred|darksalmon|darkseagreen|darkslateblue|darkslategray|darkslategrey|darkturquoise|darkviolet|deeppink|deepskyblue|dimgray|dimgrey|dodgerblue|firebrick|floralwhite|forestgreen|fuchsia|gainsboro|ghostwhite|gold|goldenrod|gray|green|greenyellow|grey|honeydew|hotpink|indianred|indigo|ivory|khaki|lavender|lavenderblush|lawngreen|lemonchiffon|lightblue|lightcoral|lightcyan|lightgoldenrodyellow|lightgray|lightgreen|lightgrey|lightpink|lightsalmon|lightseagreen|lightskyblue|lightslategray|lightslategrey|lightsteelblue|lightyellow|lime|limegreen|linen|magenta|maroon|mediumaquamarine|mediumblue|mediumorchid|mediumpurple|mediumseagreen|mediumslateblue|mediumspringgreen|mediumturquoise|mediumvioletred|midnightblue|mintcream|mistyrose|moccasin|navajowhite|navy|oldlace|olive|olivedrab|orange|orangered|orchid|palegoldenrod|palegreen|paleturquoise|palevioletred|papayawhip|peachpuff|peru|pink|plum|powderblue|purple|rebeccapurple|red|rosybrown|royalblue|saddlebrown|salmon|sandybrown|seagreen|seashell|sienna|silver|skyblue|slateblue|slategray|slategrey|snow|springgreen|steelblue|tan|teal|thistle|tomato|transparent|turquoise|violet|wheat|white|whitesmoke|yellow|yellowgreen)\\b"
     },
     "number": {
       "name": "constant.numeric.d2css",
-      "match": "\\b\\d+(?:\\.\\d+)?\\b"
+      "match": "(?<![A-Za-z0-9_-])\\d+(?:\\.\\d+)?(?![A-Za-z0-9_-])"
+    },
+    "string": {
+      "patterns": [
+        { "include": "#string-double" },
+        { "include": "#string-single" }
+      ]
+    },
+    "string-double": {
+      "name": "string.quoted.double.d2css",
+      "begin": "\"",
+      "end": "\"|(?=\\r?\\n)",
+      "applyEndPatternLast": 1,
+      "beginCaptures": {
+        "0": { "name": "punctuation.definition.string.begin.d2css" }
+      },
+      "endCaptures": {
+        "0": { "name": "punctuation.definition.string.end.d2css" }
+      },
+      "patterns": [
+        { "include": "#string-interior" }
+      ]
+    },
+    "string-single": {
+      "name": "string.quoted.single.d2css",
+      "begin": "'",
+      "end": "'|(?=\\r?\\n)",
+      "applyEndPatternLast": 1,
+      "beginCaptures": {
+        "0": { "name": "punctuation.definition.string.begin.d2css" }
+      },
+      "endCaptures": {
+        "0": { "name": "punctuation.definition.string.end.d2css" }
+      },
+      "patterns": [
+        { "include": "#string-interior" }
+      ]
+    },
+    "string-interior": {
+      "patterns": [
+        {
+          "name": "constant.character.escape.d2css",
+          "match": "\\\\(?:\\r\\n|\\n|.)"
+        },
+        {
+          "name": "constant.other.color.rgb-value.d2css",
+          "match": "#(?:[0-9A-Fa-f]{8}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{4}|[0-9A-Fa-f]{3})\\b"
+        },
+        { "include": "#interpolation" }
+      ]
     }
   }
 }

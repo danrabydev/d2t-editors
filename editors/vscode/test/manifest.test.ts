@@ -31,6 +31,19 @@ test("d2t does not claim the d2 language, grammar or default formatter", () => {
   assert.deepEqual(scopes, ["source.d2t", "source.d2css"]);
   assert.equal(manifest.configurationDefaults["[d2]"], undefined);
   assert.equal(manifest.configurationDefaults["[d2t]"]["editor.defaultFormatter"], "danrabydev.d2t");
+  assert.equal(manifest.configurationDefaults["[d2css]"]["editor.defaultFormatter"], "danrabydev.d2t");
+});
+
+test("language icons and the d2css configuration are files in the package", () => {
+  for (const language of manifest.contributes.languages) {
+    assert.equal(typeof language.icon.light, "string", language.id);
+    assert.equal(typeof language.icon.dark, "string", language.id);
+    assert.ok(existsSync(join(dir, language.icon.light)), language.icon.light);
+    assert.ok(existsSync(join(dir, language.icon.dark)), language.icon.dark);
+    assert.ok(existsSync(join(dir, language.configuration)), language.configuration);
+  }
+  assert.equal(manifest.contributes.languages.find((l: { id: string }) => l.id === "d2t").configuration, "./language-configuration.json");
+  assert.equal(manifest.contributes.languages.find((l: { id: string }) => l.id === "d2css").configuration, "./language-configuration.d2css.json");
 });
 
 test("the d2t grammar is self-contained", () => {
@@ -52,6 +65,37 @@ test("the d2t grammar is self-contained", () => {
     assert.ok(include.slice(1) in g.repository, `missing repository entry ${include}`);
   }
   for (const key of ["string", "arrow", "keyword", "key", "number"]) assert.ok(key in g.repository, key);
+});
+
+test("the d2css grammar only includes its own repository", () => {
+  const g = read("syntaxes/d2css.tmLanguage.json");
+  const seen: string[] = [];
+  const walk = (node: unknown) => {
+    if (Array.isArray(node)) return node.forEach(walk);
+    if (node && typeof node === "object") {
+      const rec = node as Record<string, unknown>;
+      if (typeof rec.include === "string") seen.push(rec.include);
+      Object.values(rec).forEach(walk);
+    }
+  };
+  walk(g);
+  assert.ok(seen.length > 0);
+  for (const include of seen) {
+    assert.ok(include.startsWith("#"), `external include ${include}`);
+    assert.ok(include.slice(1) in g.repository, `missing repository entry ${include}`);
+  }
+  for (const key of ["comment", "string", "declaration", "unquoted-value", "number", "block", "at-import"]) assert.ok(key in g.repository, key);
+  const block = g.repository.block.patterns.map((item: { include: string }) => item.include);
+  assert.deepEqual(block, ["#string", "#comment-decl", "#declaration", "#block", "#value"]);
+  const declaration = g.repository.declaration;
+  const inner = declaration.patterns.map((item: { include: string }) => item.include);
+  assert.deepEqual(inner, ["#string", "#interpolation", "#boolean", "#named-color", "#number", "#unquoted-value"]);
+  assert.equal(inner.includes("#comment"), false);
+  assert.equal(inner.includes("#comment-decl"), false);
+  assert.match(declaration.end, /#/);
+  assert.match(declaration.end, /\{/);
+  assert.equal(g.repository["unquoted-value"].match.includes("/"), false);
+  assert.match(g.repository["unquoted-value"].match, /\[/);
 });
 
 test("activation events are not ones VS Code generates itself", () => {

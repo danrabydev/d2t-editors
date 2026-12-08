@@ -17,6 +17,7 @@ import { createVsCodeHost } from "../../../src/host-vscode.ts";
 import { loadSnippets, snippetBody, typedPrefix, type SnippetDef } from "./snippets.ts";
 import { D2Locator, INSTALL_ACTION, INSTALL_URL, MIN_TESTED, SET_PATH_ACTION, binaryRequiredNotice, noticeFor, type D2Notice, type D2Resolution } from "./d2.ts";
 import { loadBundledD2 } from "./d2-wasm.ts";
+import { formatD2css } from "./format-d2css.ts";
 
 const templateLegend = new vscode.SemanticTokensLegend(["d2tTemplate"]);
 let output: vscode.LogOutputChannel;
@@ -207,6 +208,7 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.languages.registerCodeLensProvider(d2tSelector, new TemplateLens()),
     vscode.languages.registerDocumentSemanticTokensProvider(d2tSelector, new TemplateTokens(), templateLegend),
     vscode.languages.registerInlayHintsProvider(d2tSelector, new TemplateArgHints()),
+    vscode.languages.registerDocumentFormattingEditProvider([{ language: "d2css" }], new D2cssFormatter()),
     vscode.commands.registerCommand("d2t.editTemplate", async (uri: vscode.Uri, offset: number) => {
       const doc = await vscode.workspace.openTextDocument(uri);
       const pos = doc.positionAt(offset);
@@ -625,6 +627,18 @@ class D2Snippets implements vscode.CompletionItemProvider {
   }
 }
 
+class D2cssFormatter implements vscode.DocumentFormattingEditProvider {
+  provideDocumentFormattingEdits(document: vscode.TextDocument, options: vscode.FormattingOptions): vscode.TextEdit[] {
+    const before = document.getText();
+    if (Buffer.byteLength(before) > MAX_SOURCE_BYTES) return [];
+    const newline = document.eol === vscode.EndOfLine.CRLF ? "\r\n" : "\n";
+    const formatted = formatD2css(before, { tabSize: options.tabSize, insertSpaces: options.insertSpaces, newline });
+    if (formatted == null || formatted === before) return [];
+    const end = document.positionAt(before.length);
+    return [vscode.TextEdit.replace(new vscode.Range(new vscode.Position(0, 0), end), formatted)];
+  }
+}
+
 class D2Formatter implements vscode.DocumentFormattingEditProvider {
   async provideDocumentFormattingEdits(document: vscode.TextDocument, _options: vscode.FormattingOptions, token: vscode.CancellationToken): Promise<vscode.TextEdit[]> {
     const name = path.basename(document.fileName);
@@ -657,7 +671,7 @@ function showStatus(found?: D2Resolution) {
   const wantsD2 = settings().get<boolean>("validate", true);
   if (!vscode.workspace.isTrusted) {
     status.text = "d2t";
-    status.tooltip = "Restricted Mode: d2t compiles .d2t files but never runs d2, so validate and format are off.";
+    status.tooltip = "Restricted Mode: d2t compiles .d2t files but never runs d2, so validate and .d2t format are off. .d2css format stays available.";
     return;
   }
   if (wantsD2 && found && !found.ok) {

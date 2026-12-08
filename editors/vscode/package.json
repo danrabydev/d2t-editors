@@ -46,6 +46,9 @@
     "[d2t]": {
       "editor.defaultFormatter": "danrabydev.d2t"
     },
+    "[d2css]": {
+      "editor.defaultFormatter": "danrabydev.d2t"
+    },
     "editor.semanticTokenColorCustomizations": {
       "rules": {
         "d2tTemplate": {
@@ -67,7 +70,7 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "In Restricted Mode d2t still compiles .d2t files and offers its editor features, but it never runs d2 and does not load the bundled WASM renderer, so the preview, validate and format are off.",
+      "description": "In Restricted Mode d2t still compiles .d2t files and offers its editor features, but it never runs d2 and does not load the bundled WASM renderer, so the preview, validate, and .d2t format are off. Formatting .d2css does not run d2 and stays available.",
       "restrictedConfigurations": [
         "d2t.d2Path",
         "d2t.sharedRoots"
@@ -75,7 +78,7 @@
     },
     "virtualWorkspaces": {
       "supported": "limited",
-      "description": "d2t writes a sibling .d2 file, so compile, watch and format need a real file system. Highlighting, completion and rename work on virtual files."
+      "description": "d2t writes a sibling .d2 file, so compile, watch, and .d2t format need a real file system. Highlighting, completion, rename, and .d2css format work on virtual files."
     }
   },
   "main": "./dist/extension.js",
@@ -101,7 +104,11 @@
         "extensions": [
           ".d2t"
         ],
-        "configuration": "./language-configuration.json"
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./icons/d2t-light.svg",
+          "dark": "./icons/d2t-dark.svg"
+        }
       },
       {
         "id": "d2css",
@@ -112,7 +119,11 @@
         "extensions": [
           ".d2css"
         ],
-        "configuration": "./language-configuration.json"
+        "configuration": "./language-configuration.d2css.json",
+        "icon": {
+          "light": "./icons/d2css-light.svg",
+          "dark": "./icons/d2css-dark.svg"
+        }
       }
     ],
     "grammars": [
@@ -191,7 +202,7 @@
           "type": "boolean",
           "default": true,
           "scope": "window",
-          "markdownDescription": "Offer d2t's Format Document (it runs `d2 fmt` and keeps `[[...]]` template calls exact). Needs d2. Turn it off to let another formatter handle `.d2t`."
+          "markdownDescription": "Offer Format Document on `.d2t` (it runs `d2 fmt` and keeps `[[...]]` template calls exact). Needs d2. Turn it off to let another formatter handle `.d2t`. Formatting `.d2css` does not use this setting and does not run d2."
         },
         "d2t.snippetsForD2Files": {
           "type": "boolean",

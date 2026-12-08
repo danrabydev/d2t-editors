@@ -10,7 +10,7 @@ import { TEST_D2 } from "./d2-bin.test-util.ts";
 import type { ReadFile } from "./imports.ts";
 import { applyRules } from "./style-apply.ts";
 import { emitStyleBlock } from "./style-block.ts";
-import { collectRules, parseSelector } from "./style-rules.ts";
+import { MAX_DECL_DEPTH, collectRules, parseSelector, readStylesheets } from "./style-rules.ts";
 import { applyStylePass, styledResult } from "./styles.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -567,6 +567,35 @@ app: App { shape: circle }
   const ruledStyled = styledResult(ruledCompiled, { filename: ruledFile, source: ruled, readFile });
   assertWrite(ruledStyled.d2, "app", "style.stroke", '"#ff0000"');
   assert.equal(ruledStyled.d2.includes("$circle"), false);
+});
+
+test("many interpolations on one line are read in linear time", () => {
+  const n = 20_000;
+  const value = "${a}".repeat(n);
+  const css = `circle { link: ${value} }\n`;
+  const start = performance.now();
+  const got = readStylesheets([{ file: "sheet.d2css", origin: "sibling" }], () => ({ ok: true, text: css }));
+  const elapsed = performance.now() - start;
+  assert.ok(elapsed < 1000, `${elapsed.toFixed(0)}ms`);
+  assert.equal(got.rules[0]?.declarations[0]?.value, value);
+  assert.equal(got.rules[0]?.error, undefined);
+});
+
+test("declaration nesting past the cap does not overflow the stack", () => {
+  const nest = (levels: number, value: string) => {
+    let body = `style.fill: ${value}\n`;
+    for (let i = 0; i < levels; i++) body = `a: {\n${body}}`;
+    return `circle {\n${body}}\n`;
+  };
+  const read = (text: string) => readStylesheets([{ file: "sheet.d2css", origin: "sibling" }], () => ({ ok: true, text }));
+  const deep = read(nest(4_000, "red"));
+  assert.equal(deep.rules.some((rule) => rule.error?.includes("block nesting exceeds")), true);
+  assert.equal(deep.rules.some((rule) => rule.declarations.some((decl) => decl.value === "red")), false);
+  const url = read("circle { link: https://example.com/a:b }\n");
+  assert.equal(url.rules[0]?.declarations[0]?.value, "https://example.com/a:b");
+  const held = read(nest(MAX_DECL_DEPTH, "blue"));
+  assert.equal(held.rules[0]?.error, undefined);
+  assert.equal(held.rules[0]?.declarations.some((decl) => decl.value === "blue"), true);
 });
 
 test("d2 folds path case, and import or selector depth cannot overflow the stack", () => {
