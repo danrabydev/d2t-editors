@@ -49,7 +49,7 @@ A child names its parent after that comma. Declare the parent first.
 
 ## Preview
 
-The preview compiles the open `.d2t` in memory and renders it with `d2`. Nothing is written. It refreshes as you type, when an imported `.d2t` or `.d2` changes, and when the sibling `.d2css` changes. Saving the `.d2css` refreshes the preview. You do not have to edit the `.d2t` first.
+The preview compiles the open `.d2t` in memory and renders it with `d2`. Nothing is written. It refreshes as you type, when an imported `.d2t` or `.d2` changes, and when a sibling or imported `.d2css` changes. Saving that `.d2css` refreshes the preview. You do not have to edit the `.d2t` first.
 
 An error leaves the last diagram on screen, dimmed, and adds a Problems entry. A file that is still being typed reports the error and returns. The preview does not freeze.
 
@@ -172,9 +172,12 @@ Rules fill in `style` and other fields after the file compiles. A value you wrot
 
 Put rules in any of these places. `index.d2t` and `index.d2` both read `index.d2css` in the same directory.
 
-1. A root `stylesheet:` block in the `.d2t`.
-2. A root `$selector` block. `$circle` matches the shape. `$#app.api` is the id selector `#app.api`. The `#` sits against the `$`.
+1. A `stylesheet:` block in the `.d2t`.
+2. A `$selector` block. `$circle` matches the shape. `$#app.api` is the id selector `#app.api`. The `#` sits against the `$`.
 3. The sibling `.d2css`.
+4. `stylesheet: @path/to/file.d2css`, at the root or inside a layer, scenario, or step. The path is relative to this file. A `#` at the start of the line comments it out. The same file twice in one scope is read once.
+
+Imported diagrams contribute their sibling `.d2css` first, then `@` imports, then this file's sibling, then rules in the file. Stylesheets follow D2 inheritance: they flow wherever D2 classes and vars flow. A layer starts with no shapes and applies the parent's rules, plus its own, only to shapes it declares. A scenario inherits the parent board and adds its own rules. A step continues the previous step. A rule in a layer does not style the root.
 
 In `.d2css`, `#` plus a space, or `#` at the end of a line, is a comment. `#id` is a selector. Quote a selector in a `stylesheet` block when it contains `#`, spaces, or an arrow.
 
@@ -304,7 +307,7 @@ circle {
 }
 ```
 
-The compiled diagram gets one block at the bottom, marked `# d2t stylesheet`. Each shape or connection is one target. `style` is nested. A label, tooltip, or link sits directly on that target. The block uses the full path, so it does not nest `app` around `api` (that would create a new shape). Targets follow the first write. A later rule replaces an earlier value.
+The compiled diagram gets one block per shape or connection, marked `# d2t:styles`. On a diagram with no boards the block is at the bottom. Otherwise it sits just before the first `layers:`, `scenarios:`, or `steps:` block, and each board gets its own block at the end of that board, before a nested board. The root and each layer list every match. A scenario or step lists only what changed. `null` clears a value that a rule had set and that no class still supplies. A deleted shape or connection is left alone. Each shape or connection is one target. `style` is nested. A label, tooltip, or link sits directly on that target. The block uses the full path, so it does not nest `app` around `api` (that would create a new shape). Targets follow the first write. A later rule replaces an earlier value.
 
 <!-- example: grouped -->
 ```d2
@@ -314,7 +317,7 @@ app: Application {
   db: Database
   api -> db: reads
 }
-# d2t stylesheet
+# d2t:styles
 app.api: {
   style: {
     stroke: "#c4552a"
@@ -328,7 +331,25 @@ app.api: {
 }
 ```
 
-[examples/style/app.d2t](examples/style/app.d2t) is a short diagram with a sibling [app.d2css](examples/style/app.d2css). Layers, scenarios, and steps are not styled.
+[examples/style/app.d2t](examples/style/app.d2t) is a short diagram with a sibling [app.d2css](examples/style/app.d2css). [examples/style/boards.d2t](examples/style/boards.d2t) imports [theme.d2css](examples/style/theme.d2css) and styles a layer.
+
+<!-- example: import-layer contains=fill: "#336699"|absent:stylesheet: -->
+<!-- files: boards.d2t theme.d2css -->
+```d2t
+stylesheet: @theme.d2css
+api,: API { shape: circle }
+layers: {
+  night: {
+    cache: Cache { shape: circle }
+  }
+}
+```
+
+```d2css
+circle {
+  style.fill: "#336699"
+}
+```
 
 ## Editing
 
@@ -410,6 +431,7 @@ These files ship with the extension:
 | [examples/import.d2t](examples/import.d2t) | `...@templates.d2t` |
 | [examples/calc.d2t](examples/calc.d2t) | Colors, width, and connection timing |
 | [examples/style/app.d2t](examples/style/app.d2t) | A sibling `.d2css` |
+| [examples/style/boards.d2t](examples/style/boards.d2t) | A `stylesheet: @` import and a layer |
 
 ## License
 

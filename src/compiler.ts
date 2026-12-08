@@ -62,6 +62,12 @@ export interface CompileResult {
   symbols: SymbolUse[];
   /** Absolute paths of .d2t files imported by this source, including transitive ones. */
   imports: string[];
+  /**
+   * Absolute paths this compile reads besides its own source: `.d2t` imports and
+   * stylesheets (explicit `stylesheet: @` files, sibling `.d2css`, and the sibling
+   * sheets of imported diagrams). The style pass fills in the stylesheets.
+   */
+  dependencies: string[];
   /** True when the file has no diagram of its own: only templates, imports of those, and comments. */
   templateOnly: boolean;
 }
@@ -1419,6 +1425,7 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
       links: [],
       symbols: [],
       imports: [],
+      dependencies: [],
       templateOnly: false,
     };
   }
@@ -1477,6 +1484,7 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
       links: [],
       symbols: mapUses(pathSymbols(entries)),
       imports: linked.imports,
+      dependencies: [...linked.imports],
       templateOnly: linked.templateOnly,
     });
   }
@@ -1774,6 +1782,7 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
     links,
     symbols,
     imports: linked.imports,
+    dependencies: [...linked.imports],
     templateOnly: linked.templateOnly,
   });
 }

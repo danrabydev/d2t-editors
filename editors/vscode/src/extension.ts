@@ -129,11 +129,19 @@ export function activate(context: vscode.ExtensionContext) {
   // index.d2css restyles index.d2t. Writing the .d2 does not touch the .d2css, so this cannot loop.
   const recompileStylesheet = (uri: vscode.Uri, trigger: Trigger) => {
     if (uri.scheme !== "file") return;
-    const d2t = d2tForStylesheet(uri.fsPath);
-    if (!d2t || !fs.existsSync(d2t)) return;
-    schedule(vscode.Uri.file(d2t), trigger);
     const follow: Trigger = trigger === "type" ? "type" : "dependent";
-    for (const importer of dependentsOf(d2t)) schedule(vscode.Uri.file(importer), follow);
+    const seen = new Set<string>();
+    const d2t = d2tForStylesheet(uri.fsPath);
+    if (d2t && fs.existsSync(d2t)) {
+      const resolved = path.resolve(d2t);
+      seen.add(resolved);
+      schedule(vscode.Uri.file(resolved), trigger);
+    }
+    for (const importer of dependentsOf(uri.fsPath)) {
+      if (seen.has(importer)) continue;
+      seen.add(importer);
+      schedule(vscode.Uri.file(importer), follow);
+    }
   };
   context.subscriptions.push(
     cssWatcher.onDidCreate((uri) => recompileStylesheet(uri, "disk")),
@@ -341,7 +349,7 @@ async function writeDiagram(
     diagnostics.set(uri, diags);
     if (fs.existsSync(dest)) fs.unlinkSync(dest);
     output.info(`${name}: templates only`);
-    return result.imports;
+    return result.dependencies;
   }
   let blocked = !result.ok;
   if (result.ok && settings().get<boolean>("validate", true)) {
@@ -357,11 +365,11 @@ async function writeDiagram(
       reportUnavailable(found, false);
     }
   }
-  if (signal.aborted) return result.imports;
+  if (signal.aborted) return result.dependencies;
   diagnostics.set(uri, diags);
   if (blocked) {
     output.info(`${name}: kept the last .d2`);
-    return result.imports;
+    return result.dependencies;
   }
   const next = result.d2.endsWith("\n") ? result.d2 : `${result.d2}\n`;
   const prev = fs.existsSync(dest) ? fs.readFileSync(dest, "utf8") : "";
@@ -369,7 +377,7 @@ async function writeDiagram(
     fs.writeFileSync(dest, next);
     output.info(`${name}: wrote ${path.basename(dest)}`);
   }
-  return result.imports;
+  return result.dependencies;
 }
 
 function toDiagnostic(d: { line: number; column: number; length: number; message: string; severity: string }): vscode.Diagnostic {

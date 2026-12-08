@@ -12,7 +12,16 @@ export function emitStyleBlock(d2: string, writes: readonly StyleWrite[]): strin
   const lines = formatGroups(writes);
   const base = d2.length === 0 || d2.endsWith("\n") ? d2 : `${d2}\n`;
   const gap = base.length === 0 || base.endsWith("\n\n") ? "" : "\n";
-  return `${base}${gap}# d2t stylesheet\n${lines.join("\n")}\n`;
+  return `${base}${gap}${STYLE_ANCHOR}\n${lines.join("\n")}\n`;
+}
+
+/** Comment that marks a generated style block. Boards only see blocks written above them. */
+export const STYLE_ANCHOR = "# d2t:styles";
+
+/** One style block, including its anchor line. Empty when there is nothing to write. */
+export function formatStyleChunk(writes: readonly StyleWrite[]): string {
+  if (!writes.length) return "";
+  return `${STYLE_ANCHOR}\n${formatGroups(writes).join("\n")}\n`;
 }
 
 interface GroupProp {

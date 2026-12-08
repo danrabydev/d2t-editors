@@ -134,14 +134,90 @@ export function parseSelector(input: string): { ok: true; selectors: ParsedSelec
 }
 
 function rulesFromFiles(paths: readonly string[], importCount: number, readFile: ReadFile | undefined): StyleRule[] {
-  if (!readFile) return [];
+  return readStylesheets(
+    paths.map((file, index) => ({ file, origin: index < importCount ? "import" : "sibling" })),
+    readFile,
+  ).rules;
+}
+
+export interface StylesheetRead {
+  rules: StyleRule[];
+  /** Warnings for files that could not be read. The text does not include the `stylesheet:` prefix. */
+  warnings: { file: string; message: string }[];
+}
+
+/**
+ * Read stylesheet files in order. A missing, refused, or symlinked file is a
+ * warning. A `.d2css` file that imports another file is an error rule.
+ * The same path twice is the caller's concern.
+ */
+export function readStylesheets(
+  files: readonly { file: string; origin: RuleOrigin }[],
+  readFile: ReadFile | undefined,
+): StylesheetRead {
+  const warnings: StylesheetRead["warnings"] = [];
+  if (!readFile) return { rules: [], warnings };
   const rules: StyleRule[] = [];
-  paths.forEach((file, index) => {
-    const got = readFile(file);
-    if (!got.ok) return;
-    const origin: RuleOrigin = index < importCount ? "import" : "sibling";
-    rules.push(...parseD2css(got.text, origin, file));
-  });
+  for (const item of files) {
+    const got = readFile(item.file);
+    if (!got.ok) {
+      const why =
+        got.reason === "missing"
+          ? "no such file"
+          : got.reason === "symlink"
+            ? "symbolic links are not read"
+            : got.reason === "outside"
+              ? "the file is outside the project folder"
+              : "not a file";
+      warnings.push({ file: item.file, message: `${why}: ${item.file}` });
+      continue;
+    }
+    if (d2cssImports(got.text)) {
+      rules.push(rule("", [], item.origin, item.file, { line: 1, column: 1 }, "a .d2css file cannot import other files"));
+      continue;
+    }
+    rules.push(...parseD2css(got.text, item.origin, item.file));
+  }
+  return { rules, warnings };
+}
+
+/** True when a `.d2css` file tries to pull in another file. */
+export function d2cssImports(text: string): boolean {
+  let i = 0;
+  while (i < text.length) {
+    i = skipCss(text, i);
+    if (i >= text.length) break;
+    if (text.startsWith("@import", i) && !/[A-Za-z0-9_]/.test(text[i + 7] ?? "")) return true;
+    const sel = readSelector(text, i);
+    if (/^stylesheet\s*:/i.test(sel.text) && /@/.test(sel.text)) return true;
+    i = sel.end;
+    if (text[i] === "{") {
+      const block = readBrace(text, i);
+      i = block.end;
+    } else break;
+  }
+  return false;
+}
+
+/** Rules written in a board: a `stylesheet` block (`selector` empty) or a `$selector` block. */
+export function rulesFromInline(
+  items: readonly { selector: string; body: string; line: number; column: number }[],
+  file: string | undefined,
+): StyleRule[] {
+  const rules: StyleRule[] = [];
+  for (const item of items) {
+    const at = { line: item.line, column: item.column };
+    if (!item.selector) {
+      const parsed = parseStylesheetBlock(item.body, 0, item.body, file);
+      for (const one of parsed) {
+        one.line = (one.line ?? 1) + item.line - 1;
+        one.column = one.column ?? item.column;
+      }
+      rules.push(...parsed);
+      continue;
+    }
+    rules.push(...compileRule(dollarSelector(item.selector), flattenDecls(item.body), "file", file, at));
+  }
   return rules;
 }
 
