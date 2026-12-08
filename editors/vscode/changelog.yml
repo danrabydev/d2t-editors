@@ -17,6 +17,16 @@ releases:
       - "feat: highlight `.d2css` files and root `stylesheet` / `$selector` blocks"
       - "docs: styles and calculations guides"
       - "docs: demo GIF of templates, styles, and calculations"
+  - version: "0.3.8"
+    changes:
+      - "Release 0.3.7 (#23)"
+      - "Show a board tree in the d2t preview (#24)"
+      - "Scope repeated shape names and create missing endpoints (#25)"
+      - "test: check d2t against D2 v0.10.1 test inputs (#27)"
+      - "Compile, imports, and preview take a host provider (#26)"
+      - "Keep sequence-diagram edges on the diagram's actors (#28)"
+      - "Render SVG with bundled D2 when the d2 binary cannot start (#29)"
+      - "Fix D2 corpus passthrough and board-tree mismatches (#30)"
   - version: "0.3.7"
     changes:
       - "Release 0.3.6 (#20)"
