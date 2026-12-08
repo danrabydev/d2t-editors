@@ -258,6 +258,21 @@ test("the binary renderer reports availability, version, and svg, and is not con
   assert.equal(none.detail, "d2 was not found");
 });
 
+test("a file over 1000000 bytes is refused from its size, before the bytes are read", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "d2t-oversize-"));
+  const big = path.join(dir, "big.d2");
+  writeFileSync(big, Buffer.alloc(1_000_001));
+  const host = createNodeHost({ roots: [{ uri: pathToFileURL(dir).href, shared: false }], log: () => undefined });
+  const refused = host.read(big);
+  assert.equal(refused.ok, false);
+  if (!refused.ok) assert.equal(refused.reason, "oversize");
+  const small = path.join(dir, "small.d2");
+  writeFileSync(small, "x: X\n");
+  const allowed = host.read(small);
+  assert.equal(allowed.ok, true);
+  if (allowed.ok) assert.equal(allowed.text, "x: X\n");
+});
+
 test("the extension pins @d2lang/d2 and the CLI does not depend on it", () => {
   const root = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { dependencies?: Record<string, string> };
   const extension = JSON.parse(readFileSync(new URL("../editors/vscode/package.json", import.meta.url), "utf8")) as {

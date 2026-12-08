@@ -459,3 +459,55 @@ test("boards in an imported .d2 file are kept, and a path outside the root is no
     ["", "layers.ok"],
   );
 });
+
+test("escaped board names stay distinct and d2 can target them", () => {
+  const text = `steps: {
+  "b\\nb": { mark: NEWLINE }
+  'c\\nc': { mark: SLASH }
+  d\\nd: { mark: BARE }
+}
+`;
+  const boards = byTarget(parseBoardTree(text));
+  assert.equal(boards.get('steps."b\\nb"')?.name, "b\nb");
+  assert.equal(boards.get('steps."c\\\\nc"')?.name, "c\\nc");
+  assert.equal(boards.get('steps."d\\nd"')?.name, "d\nd");
+  if (!TEST_D2) return;
+  const bin = TEST_D2;
+  for (const [target, marker] of [
+    ['steps."b\\nb"', "NEWLINE"],
+    ['steps."c\\\\nc"', "SLASH"],
+    ['steps."d\\nd"', "BARE"],
+  ] as const) {
+    const run = spawnSync(bin, ["--pad", "0", "--theme", "0", "--target", target, "-", "-"], { input: text, encoding: "utf8" });
+    assert.equal(run.status, 0, `${target}\n${run.stderr}`);
+    assert.ok(run.stdout.includes(marker), `${target} missing ${marker}`);
+  }
+});
+
+test("a binary import dag is parsed once per file", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "d2t-board-dag-"));
+  const depth = 12;
+  for (let level = 0; level < depth; level++) {
+    for (const side of ["A", "B"]) {
+      const body = level + 1 === depth ? "leaf: LEAF\n" : `layers: {\n  a: @L${level + 1}A\n  b: @L${level + 1}B\n}\n`;
+      writeFileSync(path.join(dir, `L${level}${side}.d2`), body);
+    }
+  }
+  const inner = createNodeHost({ roots: [{ uri: pathToFileURL(dir).href, shared: false }] });
+  let reads = 0;
+  const host = {
+    roots: () => inner.roots(),
+    canRead: () => inner.canRead(),
+    path: inner.path,
+    read(resource: string) {
+      reads += 1;
+      return inner.read(resource);
+    },
+    renderers: () => [],
+    log: () => undefined,
+  };
+  const tree = parseBoardTree("layers: {\n  a: @L0A\n  b: @L0B\n}\n", { filename: path.join(dir, "index.d2"), host });
+  assert.equal(reads, depth * 2, String(reads));
+  const deepest = (node: BoardTreeNode): number => node.children.reduce((max, child) => Math.max(max, deepest(child) + 1), 0);
+  assert.equal(deepest(tree), depth);
+});

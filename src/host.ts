@@ -283,6 +283,8 @@ export function readReasonText(reason: ReadReason): string {
       return "the file is outside the project folder";
     case "unavailable":
       return "this host cannot read files";
+    case "oversize":
+      return "file exceeds 1000000 bytes";
     default:
       return "not a file";
   }

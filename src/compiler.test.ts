@@ -1287,21 +1287,23 @@ test("x <= y stays a connection", () => {
   validD2(out.d2, "less-than-edge");
 });
 
-test("quoteId escapes line separators and NUL", () => {
-  const line = compile('"a\u2028b"\n');
-  assert.equal(line.ok, true, JSON.stringify(line.diagnostics));
-  assert.match(line.d2, /\\u2028/);
-  assert.equal(line.d2.includes("\u2028"), false);
-
-  const paragraph = compile('"a\u2029b"\n');
-  assert.equal(paragraph.ok, true, JSON.stringify(paragraph.diagnostics));
-  assert.match(paragraph.d2, /\\u2029/);
-  assert.equal(paragraph.d2.includes("\u2029"), false);
-
-  const nul = compile('"a\u0000b"\n');
-  assert.equal(nul.ok, true, JSON.stringify(nul.diagnostics));
-  assert.match(nul.d2, /\\u0000/);
-  assert.equal(nul.d2.includes("\u0000"), false);
+test("quoteId keeps NUL and Unicode line separators as raw code points", () => {
+  const letters = compile("au2028b\n");
+  assert.equal(letters.ok, true, JSON.stringify(letters.diagnostics));
+  assert.equal(letters.objects[0]?.id, "au2028b");
+  for (const [ch, name] of [
+    ["\u0000", "nul"],
+    ["\u2028", "line"],
+    ["\u2029", "paragraph"],
+  ] as const) {
+    const out = compile(`"a${ch}b"\n`);
+    assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
+    assert.equal(out.objects[0]?.id, `a${ch}b`);
+    assert.equal(out.d2.includes(ch), true, name);
+    assert.equal(out.d2.includes("\\u"), false, name);
+    assert.equal(out.objects[0]?.id === letters.objects[0]?.id, false);
+    validD2(out.d2, `raw-${name}`);
+  }
 });
 
 test("sequence parent walks stop on a parent cycle", { timeout: 2000 }, () => {

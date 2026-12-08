@@ -1004,7 +1004,7 @@ class Parser {
 }
 
 /** The rune after a backslash in a D2 string. Unknown escapes keep the rune and drop the slash. */
-function decodeEscape(ch: string): string {
+export function decodeEscape(ch: string): string {
   switch (ch) {
     case "a":
       return "\u0007";
@@ -1194,9 +1194,6 @@ function quoteId(id: string): string {
       case "\t":
         out += "\\t";
         break;
-      case "\u0000":
-        out += "\\u0000";
-        break;
       case "\u0007":
         out += "\\a";
         break;
@@ -1209,13 +1206,8 @@ function quoteId(id: string): string {
       case "\u000c":
         out += "\\f";
         break;
-      case "\u2028":
-        out += "\\u2028";
-        break;
-      case "\u2029":
-        out += "\\u2029";
-        break;
       default:
+        // NUL, U+2028, and U+2029 stay raw. d2's `\u` is the letter u, so `\u2028` is not that code point.
         out += ch;
     }
   }

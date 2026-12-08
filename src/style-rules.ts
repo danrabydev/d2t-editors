@@ -182,7 +182,9 @@ export function readStylesheets(
                 ? "the file is outside the project folder"
                 : got.reason === "unavailable"
                   ? "this host cannot read files"
-                  : "not a file";
+                  : got.reason === "oversize"
+                    ? "file exceeds 1000000 bytes"
+                    : "not a file";
         warnings.push({ file: item.file, message: `${why}: ${item.file}` });
       }
       if (got.reason !== "outside" && got.reason !== "unavailable") watch.push(item.file);

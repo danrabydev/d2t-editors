@@ -17,7 +17,7 @@
  */
 
 import { isNullLiteral, parseD2, type Board, type BoardModel, type BoardNamePart, type Field } from "./d2-board.ts";
-import { readResource, type Host } from "./host.ts";
+import { readResource, withinRoots, type Host } from "./host.ts";
 
 export type BoardKind = "root" | "layer" | "scenario" | "step";
 
@@ -88,7 +88,7 @@ const MAX_IMPORT_BYTES = 1_000_000;
 export function parseBoardTree(d2: string, options: BoardTreeOptions = {}): BoardTreeNode {
   const model = parseD2(d2);
   if (options.host && options.filename && options.host.canRead()) {
-    inlineBoardImports(model, options.host, options.filename, []);
+    inlineBoardImports(model, options.host, options.filename, [], new Map());
   }
   return treeFromModel(model, d2);
 }
@@ -99,18 +99,25 @@ export function parseBoardTree(d2: string, options: BoardTreeOptions = {}): Boar
  * out: a `layers` block inside a shape is not a board. Reading goes through
  * the host, so a path outside the host's roots is refused.
  */
-function inlineBoardImports(model: BoardModel, host: Host, from: string, stack: string[]): void {
+function inlineBoardImports(model: BoardModel, host: Host, from: string, stack: string[], cache: Map<string, BoardModel>): void {
   if (stack.length > MAX_BOARD_IMPORT_DEPTH) return;
   const count = model.boards.length;
   for (let i = 0; i < count; i++) {
     const board = model.boards[i];
     for (const spec of board.imports) {
       if (spec.prefix || spec.partial.length || spec.file.endsWith(".d2t")) continue;
-      const read = readResource(host, from, spec.file);
-      if (!read.result.ok || read.result.text.length > MAX_IMPORT_BYTES) continue;
-      if (stack.includes(read.resource)) continue;
-      const child = parseD2(read.result.text);
-      inlineBoardImports(child, host, read.resource, [...stack, read.resource]);
+      if (!host.canRead()) continue;
+      const resource = host.path.resolve(from, spec.file);
+      if (!withinRoots(host, resource, spec.file) || stack.includes(resource)) continue;
+      let child = cache.get(resource);
+      if (!child) {
+        const read = readResource(host, from, spec.file);
+        // A confined host already refuses an oversized file before reading it. This drops a host that returned the text anyway.
+        if (!read.result.ok || read.result.text.length > MAX_IMPORT_BYTES || read.resource !== resource) continue;
+        child = parseD2(read.result.text);
+        cache.set(resource, child);
+        inlineBoardImports(child, host, resource, [...stack, resource], cache);
+      }
       graftBoards(model, board, child);
     }
   }

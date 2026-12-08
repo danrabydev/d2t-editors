@@ -7,7 +7,7 @@
  * `@file` imports stay as data under their prefix; they are not inlined.
  */
 
-import type { Diagnostic } from "./compiler.ts";
+import { decodeEscape, type Diagnostic } from "./compiler.ts";
 import type { ReadFile } from "./imports.ts";
 
 /** One authored field. `path` is a normalized dotted name such as `style.fill`. */
@@ -515,10 +515,24 @@ function parseClassList(raw: string): string[] {
 
 function unquote(value: string): string {
   const text = value.trim();
-  if (text.length >= 2 && ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'")))) {
-    return text.slice(1, -1).replace(/\\(.)/g, "$1");
-  }
+  if (text.length >= 2 && text.startsWith('"') && text.endsWith('"')) return decodeEscaped(text.slice(1, -1));
+  // Single quotes keep backslashes. `b\nb` is four characters, not a newline and not `bnb`.
+  if (text.length >= 2 && text.startsWith("'") && text.endsWith("'")) return text.slice(1, -1);
   return text;
+}
+
+/** Same escapes as `decodeEscape`. A trailing slash stays a slash. */
+function decodeEscaped(raw: string): string {
+  let out = "";
+  for (let i = 0; i < raw.length; i++) {
+    if (raw[i] === "\\" && i + 1 < raw.length) {
+      out += decodeEscape(raw[i + 1]);
+      i++;
+      continue;
+    }
+    out += raw[i];
+  }
+  return out;
 }
 
 interface Seg {
@@ -1515,7 +1529,7 @@ class Scan {
     }
     if (end === start) return null;
     const raw = this.s.slice(start, end);
-    return { text: raw.replace(/\\(.)/g, "$1"), glob: unescapedStar(raw) };
+    return { text: decodeEscaped(raw), glob: unescapedStar(raw) };
   }
 
   private readKeySegment(): Seg | null {
