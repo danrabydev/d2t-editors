@@ -1,0 +1,14 @@
+# The layer inherits this file's rules and does not inherit root shapes.
+stylesheet: @theme.d2css
+api: API { shape: circle }
+layers: {
+  night: {
+    cache: Cache { shape: circle }
+  }
+}
+scenarios: {
+  # Opacity is added. The fill from the stylesheet stays.
+  quiet: {
+    api.style.opacity: 0.4
+  }
+}

@@ -223,7 +223,7 @@ class Panel {
       source,
       readFile,
     });
-    this.deps = new Set(result.imports.map(keyOf));
+    this.deps = new Set(result.dependencies.map(keyOf));
     this.deps.add(keyOf(siblingD2css(this.file)));
     for (const file of result.imports) this.deps.add(keyOf(siblingD2css(file)));
     const diagnostics = result.diagnostics.map((d) => this.host.toDiagnostic(d));

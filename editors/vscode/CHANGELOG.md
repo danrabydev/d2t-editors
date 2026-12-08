@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- feat: import a `.d2css` with `stylesheet: @file`, and style layers, scenarios, and steps
 - feat: a class selector also styles connections that have that class
 - feat: stylesheet output is one block per shape or connection, with style nested
 - docs: the extension guide is written for users, with a cheatsheet and a PDF

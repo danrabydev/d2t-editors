@@ -14,6 +14,8 @@ examples/params.d2t
 examples/relocate.d2t
 examples/style/app.d2css
 examples/style/app.d2t
+examples/style/boards.d2t
+examples/style/theme.d2css
 examples/styles.d2t
 examples/template.d2t
 examples/templates.d2t

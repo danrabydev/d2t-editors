@@ -414,7 +414,7 @@ const HOLD = 5000;
 const scenes = [
   { caption: "Diagram", file: "plain.d2t", d2From: 0, d2To: null },
   { caption: "Templates", file: "templates.d2t", d2From: "shape: hexagon", d2To: "shape: hexagon" },
-  { caption: "Styles", file: "styles.d2t", d2From: "# d2t stylesheet", d2To: null },
+  { caption: "Styles", file: "styles.d2t", d2From: "# d2t:styles", d2To: null },
   { caption: "Calculations", file: "calculations.d2t", d2From: 'fill: "#', d2To: 'fill: "#' },
   { caption: "Styles off", file: "styles-off.d2t", diffAgainst: "calculations.d2t" },
 ];
