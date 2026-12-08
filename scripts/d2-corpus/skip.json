@@ -1,0 +1,35 @@
+{
+  "include": [
+    "d2compiler/",
+    "d2ir/",
+    "d2parser/",
+    "d2exporter/",
+    "d2oracle/",
+    "d2cli/",
+    "d2lint/",
+    "d2lib/",
+    "d2layouts/"
+  ],
+  "skip": [
+    {
+      "path": "d2layouts/d2talalayout/",
+      "reason": "TALA is a proprietary layout engine and is not part of the pinned d2 binary."
+    },
+    {
+      "path": "docs/",
+      "reason": "Documentation examples are not part of D2's test corpus."
+    },
+    {
+      "path": "d2js/",
+      "reason": "JavaScript binding fixtures, not the D2 language tests."
+    },
+    {
+      "path": "d2renderers/",
+      "reason": "Renderer pixel and SVG goldens. Language inputs live in the compiler, IR, parser, and CLI tests."
+    },
+    {
+      "path": "ci/",
+      "reason": "Install and release scripts, not diagram tests."
+    }
+  ]
+}
