@@ -231,10 +231,11 @@ function childTarget(parent: string, kind: BoardKind, name: string): string {
 
 export function formatTargetSegment(text: string): string {
   if (!segmentNeedsQuotes(text)) return text;
-  if (text.includes("\n") || !text.includes('"')) {
+  // A carriage return in single quotes would be a literal `\r`, which `d2 --target` does not decode.
+  if (text.includes("\n") || text.includes("\r") || !text.includes('"')) {
     return `"${text.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\r/g, "\\r").replace(/\n/g, "\\n")}"`;
   }
-  return `'${text.replace(/'/g, "''").replace(/\r/g, "\\r").replace(/\n/g, "\\n")}'`;
+  return `'${text.replace(/'/g, "''")}'`;
 }
 
 function segmentNeedsQuotes(text: string): boolean {

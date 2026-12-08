@@ -1277,6 +1277,22 @@ test("an escaped id keeps the D2 escape", () => {
   validD2(cr.d2, "escaped-cr");
 });
 
+test("double quotes decode D2 escapes and single quotes keep backslashes", () => {
+  const backspace = compile('"a\\ba"\n');
+  assert.equal(backspace.ok, true, JSON.stringify(backspace.diagnostics));
+  assert.equal(backspace.objects[0]?.id, "a\ba");
+  assert.match(backspace.d2, /"a\\ba"/);
+  assert.equal(backspace.d2.includes("aba"), false);
+  validD2(backspace.d2, "quoted-backspace");
+
+  const single = compile("'c\\nc'\n");
+  assert.equal(single.ok, true, JSON.stringify(single.diagnostics));
+  assert.equal(single.objects[0]?.id, "c\\nc");
+  assert.equal(single.objects[0]?.id.includes("\n"), false);
+  assert.match(single.d2, /"c\\\\nc"/);
+  validD2(single.d2, "single-backslash");
+});
+
 test("x <= y stays a connection", () => {
   const src = "x <= y\n";
   const out = compile(src);

@@ -1056,12 +1056,12 @@ function unescapeQuoted(raw: string): string {
   let inner = raw;
   if ((q === '"' || q === "'") && raw.endsWith(q) && raw.length >= 2) inner = raw.slice(1, -1);
   else if (q === '"' || q === "'") inner = raw.slice(1);
+  // Single quotes keep every backslash. `\n` is a backslash and an n, not a newline.
+  if (q === "'") return inner;
   let out = "";
   for (let i = 0; i < inner.length; i++) {
     if (inner[i] === "\\" && i + 1 < inner.length) {
-      const n = inner[i + 1];
-      const map: Record<string, string> = { n: "\n", t: "\t", r: "\r" };
-      out += map[n] ?? n;
+      out += decodeEscape(inner[i + 1]);
       i++;
       continue;
     }

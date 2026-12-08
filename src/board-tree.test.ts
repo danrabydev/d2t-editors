@@ -42,6 +42,7 @@ test("a board path quotes names D2 will not take unquoted", () => {
   assert.equal(formatTargetSegment(""), '""');
   assert.equal(formatTargetSegment('has"q'), "'has\"q'");
   assert.equal(formatTargetSegment(" lead"), '" lead"');
+  assert.equal(formatTargetSegment('say "hi"\rthere'), '"say \\"hi\\"\\rthere"');
 });
 
 test("resolveImportPath matches Node for absolute sources and stays relative otherwise", () => {
@@ -458,6 +459,16 @@ test("boards in an imported .d2 file are kept, and a path outside the root is no
     flat(unread).map((node) => node.target),
     ["", "layers.ok"],
   );
+});
+
+test("a board name with a quote and a carriage return is a target d2 can find", () => {
+  const text = `steps: {\n  "say \\"hi\\"\\rthere": { mark: QUOTECR }\n}\n`;
+  const target = 'steps."say \\"hi\\"\\rthere"';
+  assert.equal(byTarget(parseBoardTree(text)).get(target)?.name, 'say "hi"\rthere');
+  if (!TEST_D2) return;
+  const run = spawnSync(TEST_D2, ["--pad", "0", "--theme", "0", "--target", target, "-", "-"], { input: text, encoding: "utf8" });
+  assert.equal(run.status, 0, `${target}\n${run.stderr}`);
+  assert.ok(run.stdout.includes("QUOTECR"), run.stdout);
 });
 
 test("escaped board names stay distinct and d2 can target them", () => {
