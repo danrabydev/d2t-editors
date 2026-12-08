@@ -1,17 +1,21 @@
 direction: down
 vars: {
-  ink: "#c4552a"
-  fill: |calc darken(${ink}, 18)|
-  text: |calc contrast(${fill}, white)|
-  tall: |calc 36 + 40|
+  templates: {
+    svc: {
+      shape: hexagon
+    }
+  }
+  ink: "#f6d7b0"
+  fill: |calc darken(${ink}, 24)|
 }
-api: API {
-  style.fill: ${fill}
-  style.font-color: ${text}
-  height: ${tall}
-}
-db: DB {
-  shape: cylinder
-  style.stroke: ${ink}
-}
+web: Web { [[svc]] }
+api: API { [[svc]] }
+db: DB { [[svc]] }
+web -> api
 api -> db
+stylesheet: {
+  hexagon: {
+    style.fill: ${fill}
+    style.stroke: "#c4552a"
+  }
+}

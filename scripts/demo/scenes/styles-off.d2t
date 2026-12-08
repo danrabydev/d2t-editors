@@ -3,9 +3,10 @@ vars: {
   templates: {
     svc: {
       shape: hexagon
-      class: hot
     }
   }
+  ink: "#f6d7b0"
+  fill: |calc darken(${ink}, 24)|
 }
 web: Web { [[svc]] }
 api: API { [[svc]] }
@@ -13,15 +14,8 @@ db: DB { [[svc]] }
 web -> api
 api -> db
 # stylesheet: {
-#   .hot: {
-#     style.fill: "#f6d7b0"
+#   hexagon: {
+#     style.fill: ${fill}
 #     style.stroke: "#c4552a"
 #   }
-#   ".hot -> .hot": {
-#     style.stroke: "#c4552a"
-#   }
-# }
-# $#db {
-#   style.fill: "#17324d"
-#   style.font-color: "#ffffff"
 # }

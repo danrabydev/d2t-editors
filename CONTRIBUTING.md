@@ -22,7 +22,7 @@ npm run cheatsheet:pdf
 
 That writes `docs/d2t-cheatsheet.pdf`. It needs Chrome (`D2T_CHROME`, or `google-chrome` on `PATH`), the same browser the preview page tests use. `npm test` fails if that PDF is missing or is not one or two pages. CLI flags, including `--layout` (`dagre` or `elk` only), are in the repository README.
 
-`npm run demo:gif` rebuilds `docs/d2t-demo.gif` from `scripts/demo/scenes/`. It needs `d2` 0.10.x (`D2_BIN`, or `.tools/d2`, the same binary the tests use), Chrome, and `ffmpeg`. Those are optional local tools. The script does not install npm packages. The extension README image URL has to stay under `https://raw.githubusercontent.com/danrabydev/d2t-editors/v<version>/` or `editors/vscode/pack.mjs` rejects it. Update that URL when the package version changes.
+`npm run demo:gif` rebuilds `docs/d2t-demo.gif` from `scripts/demo/scenes/`. It needs `d2` 0.10.x (`D2_BIN`, or `.tools/d2`, the same binary the tests use), Chrome, and `ffmpeg`. Those are optional local tools. The script does not install npm packages. The repository README links the GIF on `main`. The extension README links `v0.3.7`, because `editors/vscode/pack.mjs` only accepts `https://raw.githubusercontent.com/danrabydev/d2t-editors/v<package version>/` and the published tag `v0.3.6` does not contain this file. That check fails until `package.json` is `0.3.7`.
 
 The tests find `d2` in this order: `D2_BIN` (an absolute path to an executable named `d2`), `.tools/d2` in the repo (gitignored; 0.10.1 is what we test on), then `d2` on `PATH`. With none, the validate tests skip. CI sets `D2T_REQUIRE_D2=1`, which turns a missing `d2` into a failure.
 

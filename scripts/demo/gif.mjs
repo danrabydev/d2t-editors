@@ -14,13 +14,12 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { compile } from "../../src/compiler.ts";
 import { styledResult } from "../../src/styles.ts";
-import { templateSites } from "../../src/templates.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const sceneDir = join(root, "scripts/demo/scenes");
 const outGif = join(root, "docs/d2t-demo.gif");
 const W = 1200;
-const H = 600;
+const H = 640;
 const FONT = 19;
 const LH = 22;
 const DIAGRAM_W = 176;
@@ -267,41 +266,14 @@ function diffLines(before, after) {
   return out;
 }
 
-const PENCIL = `<svg class="pencil" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M13.2 1.4a1 1 0 0 0-1.4 0L2.2 11V14h3l9-9a1 1 0 0 0 0-1.4l-1-1.2zM4.5 13H3.2v-1.3l6.9-6.9 1.3 1.3L4.5 13z"/></svg>`;
-
-function codeRows(text, { focus = null, lenses = [], hover = null } = {}) {
+function codeRows(text) {
   const lines = linesOf(text);
-  const lensAt = new Map();
-  for (const lens of lenses) {
-    const line = text.slice(0, lens.start).split("\n").length - 1;
-    const col = lens.start - (text.lastIndexOf("\n", lens.start - 1) + 1);
-    const list = lensAt.get(line) ?? [];
-    list.push({ ...lens, col });
-    lensAt.set(line, list);
-  }
-  const focusLine = focus ?? lines.length - 1;
-  const rows = [];
-  lines.forEach((line, index) => {
-    for (const lens of lensAt.get(index) ?? []) {
-      rows.push({ html: `<div class="row lensrow"><span class="ln"></span><span class="code lens" style="padding-left:${lens.col}ch">${PENCIL}${esc(lens.name)}</span></div>`, focus: false });
-    }
-    const hot = focus != null && index >= focus && index <= focusLine ? false : false;
-    rows.push({ html: `<div class="row"><span class="ln">${index + 1}</span><span class="code">${highlight(line) || " "}</span></div>`, focus: hot, index });
-  });
-  // Keep the caret line on screen. Lens rows sit just above their calls.
-  let caret = 0;
-  rows.forEach((row, i) => {
-    if (row.index === focusLine) caret = i;
-  });
-  const view = windowAt(rows, caret, VISIBLE);
-  const body = view.slice.map((row) => row.html).join("");
+  const rows = lines.map((line, index) => `<div class="row"><span class="ln">${index + 1}</span><span class="code">${highlight(line) || " "}</span></div>`);
+  const view = windowAt(rows, rows.length - 1, VISIBLE);
+  const body = view.slice.join("");
   const moreAbove = view.start > 0;
   const moreBelow = view.start + view.slice.length < rows.length;
-  const hoverHtml =
-    hover == null
-      ? ""
-      : `<div class="hover"><pre>${highlight(hover.expanded.replace(/\n$/, ""))}</pre></div>`;
-  return `${moreAbove ? '<div class="fade top"></div>' : ""}${body}${moreBelow ? '<div class="fade bot"></div>' : ""}${hoverHtml}`;
+  return `${moreAbove ? '<div class="fade top"></div>' : ""}${body}${moreBelow ? '<div class="fade bot"></div>' : ""}`;
 }
 
 function d2Rows(text, focusStart, focusEnd) {
@@ -310,8 +282,7 @@ function d2Rows(text, focusStart, focusEnd) {
   const body = view.slice
     .map((line, i) => {
       const abs = view.start + i;
-      const hot = abs >= focusStart && abs <= focusEnd;
-      return `<div class="row${hot ? " hot" : ""}"><span class="ln">${abs + 1}</span><span class="code">${highlight(line) || " "}</span></div>`;
+      return `<div class="row"><span class="ln">${abs + 1}</span><span class="code">${highlight(line) || " "}</span></div>`;
     })
     .join("");
   const moreAbove = view.start > 0;
@@ -351,14 +322,9 @@ const CSS = `<style>
   .cm { color: #6A9955; } .st { color: #CE9178; } .kw { color: #C586C0; }
   .fn { color: #DCDCAA; font-weight: 700; } .id { color: #4EC9B0; } .pr, .va { color: #9CDCFE; }
   .nu { color: #B5CEA8; } .op { color: #569CD6; } .sel, .cl { color: #D7BA7D; }
-  .hot { background: rgba(196, 85, 42, 0.28); }
   .ctx { opacity: 0.45; }
   .del { background: rgba(248, 81, 73, 0.22); } .del .sign { color: #f85149; }
   .add { background: rgba(63, 185, 80, 0.22); } .add .sign { color: #3fb950; }
-  .lens { color: #999999; font-size: 13px; display: inline-flex; align-items: center; gap: 4px; }
-  .pencil { width: 13px; height: 13px; }
-  .hover { position: absolute; right: 12px; top: 86px; z-index: 2; background: #252526; border: 1px solid #454545; border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.45); padding: 4px; }
-  .hover pre { margin: 0; padding: 6px 8px; background: #1e1e1e; border-radius: 4px; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: ${FONT}px; line-height: 1.35; }
   .fade { position: absolute; left: 0; right: 0; height: 18px; z-index: 1; pointer-events: none; }
   .fade.top { top: 0; background: linear-gradient(#1e1e1e, transparent); }
   .fade.bot { bottom: 0; background: linear-gradient(transparent, #1e1e1e); }
@@ -444,139 +410,47 @@ async function launchChrome() {
   };
 }
 
-function prefix(text, lineCount) {
-  return linesOf(text).slice(0, lineCount).join("\n") + "\n";
-}
+const HOLD = 5000;
+const scenes = [
+  { caption: "Diagram", file: "plain.d2t", d2From: 0, d2To: null },
+  { caption: "Templates", file: "templates.d2t", d2From: "shape: hexagon", d2To: "shape: hexagon" },
+  { caption: "Styles", file: "styles.d2t", d2From: "# d2t stylesheet", d2To: null },
+  { caption: "Calculations", file: "calculations.d2t", d2From: 'fill: "#', d2To: 'fill: "#' },
+  { caption: "Styles off", file: "styles-off.d2t", diffAgainst: "calculations.d2t" },
+];
 
-function lastGood(frames) {
-  for (let i = frames.length - 1; i >= 0; i--) if (frames[i].drawn) return frames[i].drawn;
-  return null;
-}
-
-/** Line-by-line growth. Diagram updates only when a prefix compiles. */
-function grow(caption, fromLines, toText, baseDelay, seed = null) {
-  const all = linesOf(toText);
-  const out = [];
-  let drawn = seed;
-  for (let n = fromLines; n <= all.length; n++) {
-    const source = all.slice(0, n).join("\n") + "\n";
-    const compiled = build(source);
-    if (compiled) drawn = compiled;
-    out.push({ caption, source, drawn, delay: baseDelay, focus: n - 1 });
+const frames = scenes.map((scene) => {
+  const source = readScene(scene.file);
+  const drawn = build(source);
+  if (!drawn) throw new Error(`${scene.file} did not compile`);
+  let diff = null;
+  if (scene.diffAgainst) {
+    const before = build(readScene(scene.diffAgainst));
+    if (!before) throw new Error(`${scene.diffAgainst} did not compile`);
+    diff = diffLines(before.d2, drawn.d2);
   }
-  return out;
-}
-
-const templates = readScene("templates.d2t");
-const styles = readScene("styles.d2t");
-const calculations = readScene("calculations.d2t");
-const stylesOff = readScene("styles-off.d2t");
-const templateLines = linesOf(templates);
-const styleLines = linesOf(styles);
-const callLine = templateLines.findIndex((line) => line.includes("[[svc]]"));
-const ruleLine = templateLines.findIndex((line) => line.startsWith("stylesheet:"));
-const calcShape = linesOf(calculations).findIndex((line) => line.startsWith("api:"));
-
-const frames = [];
-frames.push(...grow("Templates", callLine + 1, templates, 150));
-const styleFrom = templateLines.length + 1;
-frames.push(...grow("Styles", styleFrom, styles, 140, build(templates)));
-frames.push(...grow("Calculations", calcShape + 1, calculations, 130));
-
-const offLines = linesOf(stylesOff);
-const commentStart = offLines.findIndex((line) => line.startsWith("# stylesheet:"));
-frames.push({ caption: "Styles off", source: styles, drawn: build(styles), delay: 280, focus: styleLines.length - 1 });
-for (let n = commentStart + 1; n <= offLines.length; n++) {
-  const source = offLines.slice(0, n).join("\n") + "\n";
-  const compiled = build(source);
-  const prev = frames.at(-1);
-  const drawn = compiled ?? prev?.drawn ?? null;
-  frames.push({
-    caption: "Styles off",
-    source,
-    drawn,
-    delay: 110,
-    focus: n - 1,
-    diff: compiled && !compiled.d2.includes("# d2t stylesheet") ? diffLines(build(styles).d2, compiled.d2) : null,
-  });
-}
-
-const sites = templateSites(templates);
-const endTemplates = build(templates);
-if (!endTemplates || !sites.length) throw new Error("templates scene did not compile");
-frames.push({ caption: "CodeLens", source: templates, drawn: endTemplates, delay: 900, focus: callLine, lenses: sites, hover: null });
-frames.push({ caption: "CodeLens", source: templates, drawn: endTemplates, delay: 1600, focus: callLine, lenses: sites, hover: sites[0] });
-
-function beatBounds() {
-  const bounds = [];
-  let name = "";
-  frames.forEach((frame, index) => {
-    if (frame.caption !== name) {
-      bounds.push({ caption: frame.caption, start: index, end: index });
-      name = frame.caption;
-    } else bounds[bounds.length - 1].end = index;
-  });
-  return bounds;
-}
-
-const targets = { Templates: 5000, Styles: 3500, Calculations: 3500, "Styles off": 4000, CodeLens: 4000 };
-for (const beat of beatBounds()) {
-  const group = frames.slice(beat.start, beat.end + 1);
-  const hold = group[group.length - 1];
-  const motion = group.slice(0, -1);
-  const holdMs = beat.caption === "CodeLens" ? 0 : beat.caption === "Templates" ? 2200 : 1500;
-  if (beat.caption === "CodeLens") {
-    group[0].delay = 1100;
-    group[1].delay = targets.CodeLens - 1100;
-    continue;
-  }
-  const budget = targets[beat.caption] - holdMs;
-  const sum = motion.reduce((total, frame) => total + frame.delay, 0) || 1;
-  let used = 0;
-  for (const frame of motion) {
-    frame.delay = Math.max(90, Math.round((frame.delay * budget) / sum));
-    used += frame.delay;
-  }
-  hold.delay = targets[beat.caption] - used;
-}
-const total = frames.reduce((sum, frame) => sum + frame.delay, 0);
+  const from = typeof scene.d2From === "number" ? scene.d2From : findLine(drawn.d2, scene.d2From ?? "");
+  const to = scene.d2To == null ? linesOf(drawn.d2).length - 1 : findLine(drawn.d2, scene.d2To);
+  return { caption: scene.caption, source, drawn, delay: HOLD, diff, d2From: from, d2To: Math.max(from, to) };
+});
 console.log(
-  "beats",
-  beatBounds().map((beat) => `${beat.caption} ${frames.slice(beat.start, beat.end + 1).reduce((s, f) => s + f.delay, 0)}ms`),
+  "scenes",
+  frames.map((frame) => frame.caption),
   "total",
-  total,
+  frames.reduce((sum, frame) => sum + frame.delay, 0),
   "visible lines",
   VISIBLE,
 );
 
-function d2Focus(frame) {
-  const d2 = frame.drawn?.d2 ?? "";
-  if (frame.caption === "Calculations") {
-    const start = findLine(d2, 'fill: "');
-    return [start, findLine(d2, "tall:")];
-  }
-  if (frame.caption === "Styles") {
-    const start = findLine(d2, "# d2t stylesheet");
-    return [start, linesOf(d2).length - 1];
-  }
-  if (frame.caption === "CodeLens" || (frame.caption === "Templates" && frame.focus < ruleLine)) {
-    const start = findLine(d2, "shape: hexagon");
-    return [start, start + 1];
-  }
-  const start = findLine(d2, "# d2t stylesheet");
-  return [start, linesOf(d2).length - 1];
-}
-
 function htmlFor(frame) {
-  const sourceHtml = codeRows(frame.source, { focus: frame.focus, lenses: frame.lenses ?? [], hover: frame.hover });
+  const sourceHtml = codeRows(frame.source);
   let midTitle = "app.d2";
   let mid = "";
   if (frame.diff) {
     midTitle = "app.d2  diff";
     mid = diffRows(frame.diff);
   } else if (frame.drawn) {
-    const [a, b] = d2Focus(frame);
-    mid = d2Rows(frame.drawn.d2, a, b);
+    mid = d2Rows(frame.drawn.d2, frame.d2From, frame.d2To);
   }
   return page(frame.caption, sourceHtml, midTitle, mid, frame.drawn?.svg ?? "");
 }
@@ -595,13 +469,10 @@ try {
   chrome.close();
 }
 
-const sequence = [];
-const fps = 10;
-for (let i = 0; i < frames.length; i++) {
-  const count = Math.max(1, Math.round(frames[i].delay / (1000 / fps)));
-  for (let n = 0; n < count; n++) sequence.push(join(work, `f${String(i).padStart(3, "0")}.png`));
-}
-const list = sequence.map((file) => `file '${file}'\nduration ${1 / fps}`).join("\n") + `\nfile '${sequence.at(-1)}'\n`;
+const list =
+  frames
+    .map((frame, i) => `file '${join(work, `f${String(i).padStart(3, "0")}.png`)}'\nduration ${(frame.delay / 1000).toFixed(3)}`)
+    .join("\n") + `\nfile '${join(work, `f${String(frames.length - 1).padStart(3, "0")}.png`)}'\n`;
 const listPath = join(work, "list.txt");
 writeFileSync(listPath, list);
 mkdirSync(dirname(outGif), { recursive: true });

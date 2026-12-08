@@ -3,7 +3,6 @@ vars: {
   templates: {
     svc: {
       shape: hexagon
-      class: hot
     }
   }
 }
@@ -12,9 +11,3 @@ api: API { [[svc]] }
 db: DB { [[svc]] }
 web -> api
 api -> db
-stylesheet: {
-  .hot: {
-    style.fill: "#f6d7b0"
-    style.stroke: "#c4552a"
-  }
-}
