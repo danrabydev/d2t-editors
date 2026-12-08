@@ -397,6 +397,10 @@ Format Document on a `.d2css` file is built in. It does not run `d2`, so it work
 
 `.d2t` and `.d2css` files show their own icons in the explorer and on the tab. A `.d2css` file highlights selectors, properties, strings, quoted colors such as `"#336699"`, numbers, and comments.
 
+![A .d2css file in the dark editor: selectors, properties, quoted colors, numbers, and comments.](../../docs/images/editor-d2css.png)
+
+![Explorer icons for .d2t and .d2css files, in the dark theme and the light theme.](../../docs/images/editor-file-icons.png)
+
 Rename (`F2`) follows the parsed id. Renaming `api` updates `api,app`, `auth,api`, `api -> users`, and `near: api`. It does not change `api2` or the word `api` inside a label.
 
 ![Renaming api to gateway updates the declaration, the parent, near, and the connection. The labels stay API and Authentication.](../../docs/images/editor-rename.png)

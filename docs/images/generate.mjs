@@ -7,7 +7,8 @@
  * Renders with this repo's compiler and d2 0.10.1 (D2_BIN, .tools/d2, or d2
  * on PATH). Screenshots use Chrome (D2T_CHROME or google-chrome). pngquant
  * is optional. Sources live in docs/images/src. Demo frames are extracted
- * from docs/d2t-demo.gif.
+ * from docs/d2t-demo.gif. The file-icon image reads the SVGs in
+ * editors/vscode/icons.
  */
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -57,7 +58,135 @@ function span(cls, text) {
   return `<span class="${cls}">${esc(text)}</span>`;
 }
 
+function highlightD2css(line) {
+  const trimmed = line.trimStart();
+  if (trimmed.startsWith("//") || /^#(\s|$)/.test(trimmed)) return span("cm", line);
+  let i = 0;
+  let out = "";
+  const n = line.length;
+  const stringAt = (quote) => {
+    let j = i + 1;
+    let body = "";
+    while (j < n && line[j] !== quote) {
+      if (line[j] === "\\") {
+        body += line.slice(j, j + 2);
+        j += 2;
+        continue;
+      }
+      body += line[j];
+      j++;
+    }
+    const closed = j < n;
+    const end = closed ? j + 1 : j;
+    let painted = "";
+    let k = 0;
+    while (k < body.length) {
+      const hex = /^#(?:[0-9A-Fa-f]{8}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{3,4})\b/.exec(body.slice(k));
+      if (hex) {
+        painted += span("hex", hex[0]);
+        k += hex[0].length;
+        continue;
+      }
+      if (body.startsWith("${", k)) {
+        const stop = body.indexOf("}", k + 2);
+        const to = stop < 0 ? body.length : stop + 1;
+        painted += span("va", body.slice(k, to));
+        k = to;
+        continue;
+      }
+      let m = k + 1;
+      while (m < body.length && !body.startsWith("${", m) && body[m] !== "#") m++;
+      painted += span("st", body.slice(k, m));
+      k = m;
+    }
+    out += span("st", quote) + painted + (closed ? span("st", quote) : "");
+    i = end;
+  };
+  while (i < n) {
+    const c = line[i];
+    if (line.startsWith("//", i)) {
+      out += span("cm", line.slice(i));
+      break;
+    }
+    if (c === "#" && (i + 1 === n || line[i + 1] === " " || line[i + 1] === "\t")) {
+      out += span("cm", line.slice(i));
+      break;
+    }
+    if (c === '"' || c === "'") {
+      stringAt(c);
+      continue;
+    }
+    if (c === "#" && /[A-Za-z_]/.test(line[i + 1] ?? "")) {
+      let j = i + 1;
+      while (j < n && /[A-Za-z0-9_.-]/.test(line[j] ?? "")) j++;
+      out += span("sel", line.slice(i, j));
+      i = j;
+      continue;
+    }
+    if (c === "." && /[A-Za-z_]/.test(line[i + 1] ?? "")) {
+      let j = i + 1;
+      while (j < n && /[A-Za-z0-9_-]/.test(line[j] ?? "")) j++;
+      out += span("cl", line.slice(i, j));
+      i = j;
+      continue;
+    }
+    const arrow = line.startsWith("<->", i) ? "<->" : line.startsWith("->", i) ? "->" : line.startsWith("<-", i) ? "<-" : line.startsWith("--", i) ? "--" : "";
+    if (arrow) {
+      out += span("op", arrow);
+      i += arrow.length;
+      continue;
+    }
+    if (c === ">" || c === "*") {
+      out += span("op", c);
+      i++;
+      continue;
+    }
+    if ("{}:,()".includes(c)) {
+      out += esc(c);
+      i++;
+      continue;
+    }
+    if (c === "[") {
+      const index = /^\[(\*|\d+)\]/.exec(line.slice(i));
+      if (index) {
+        out += esc("[") + span("nu", index[1]) + esc("]");
+        i += index[0].length;
+        continue;
+      }
+    }
+    if (/[0-9]/.test(c) && (i === 0 || !/[A-Za-z_]/.test(line[i - 1] ?? ""))) {
+      let j = i;
+      while (j < n && /[0-9.]/.test(line[j] ?? "")) j++;
+      out += span("nu", line.slice(i, j));
+      i = j;
+      continue;
+    }
+    if (/[A-Za-z_]/.test(c)) {
+      let j = i + 1;
+      while (j < n && /[A-Za-z0-9_-]/.test(line[j] ?? "")) j++;
+      let k = j;
+      while (line[k] === "." && /[A-Za-z_]/.test(line[k + 1] ?? "")) {
+        k++;
+        while (k < n && /[A-Za-z0-9_-]/.test(line[k] ?? "")) k++;
+      }
+      const word = line.slice(i, k);
+      const tail = line.slice(k);
+      const seenColon = line.slice(0, i).includes(":");
+      if (/^(true|false|null)$/.test(word)) out += span("kw", word);
+      else if (!seenColon && (/^\s*:/.test(tail) || word.includes("."))) out += span("pr", word);
+      else if (seenColon) out += span("st", word);
+      else out += span("id", word);
+      i = k;
+      continue;
+    }
+    out += esc(c);
+    i++;
+  }
+  return out;
+}
+
 function highlight(line, lang) {
+  if (lang === "d2css") return highlightD2css(line);
   let i = 0;
   let out = "";
   const n = line.length;
@@ -274,7 +403,7 @@ const CSS = `
   .ln { flex: none; width: 36px; text-align: right; padding-right: 10px; color: #6e7681; }
   .cm { color: #6A9955; } .st { color: #CE9178; } .kw { color: #C586C0; }
   .fn { color: #DCDCAA; font-weight: 700; } .id { color: #4EC9B0; } .pr, .va { color: #9CDCFE; }
-  .nu { color: #B5CEA8; } .op { color: #569CD6; } .sel, .cl { color: #D7BA7D; }
+  .nu { color: #B5CEA8; } .op { color: #569CD6; } .sel, .cl, .hex { color: #D7BA7D; }
   .err { text-decoration: underline wavy #f14c4c; text-underline-offset: 3px; }
   .warn { text-decoration: underline wavy #cca700; text-underline-offset: 3px; }
   .hit { background: rgba(173, 214, 255, 0.28); border-radius: 2px; }
@@ -310,6 +439,18 @@ const CSS = `
   .pv .bar { overflow: visible; }
   .pv .stage { margin: auto; display: flex; align-items: center; justify-content: center; padding: 12px 16px 16px; }
   .pv svg, .pv svg svg { width: 100%; height: 100%; display: block; }
+  .icons { display: flex; gap: 8px; padding: 10px; }
+  .expl { width: 220px; border-radius: 8px; overflow: hidden; border: 1px solid #2d2a26; font-family: Inter, "Noto Sans", sans-serif; font-size: 13px; }
+  .expl.dark { background: #252526; color: #cccccc; }
+  .expl.light { background: #f3f3f3; color: #3b3b3b; }
+  .exh { height: 28px; display: flex; align-items: center; padding: 0 12px; font-size: 11px; letter-spacing: 0.06em; }
+  .expl.dark .exh { color: #bbbbbb; }
+  .expl.light .exh { color: #6e6e6e; }
+  .folder, .file { display: flex; align-items: center; gap: 6px; height: 22px; padding-right: 8px; }
+  .folder { padding-left: 8px; }
+  .file { padding-left: 22px; }
+  .file svg { width: 16px; height: 16px; flex: none; }
+  .twist { width: 16px; text-align: center; opacity: 0.8; }
 `;
 
 function page(title, inner, width) {
@@ -602,6 +743,19 @@ function buildEditor() {
   const pvCardW = ed.width + pvW + PAD * 3;
   const pvCardH = CAP + Math.max(ed.height, pvH + 28) + PAD * 2;
   jobs.push(["editor-preview.png", "Preview", shot("Preview", `<div class="panes">${ed.html}${pv}</div>`, pvCardW, pvCardH, "The VS Code preview shows Fit, zoom, Refresh, and Save SVG beside the source and the rendered diagram.")]);
+
+  const sheet = readFileSync(join(srcDir, "editor/highlight.d2css"), "utf8");
+  const sheetEd = editor("theme.d2css", sheet, "d2css", [], "", 460);
+  jobs.push(["editor-d2css.png", "D2CSS highlighting", shot("D2CSS", `<div class="panes">${sheetEd.html}</div>`, sheetEd.width + PAD * 2, CAP + sheetEd.height + PAD * 2, "A .d2css file in the dark editor: selectors, properties, quoted colors, numbers, and comments.")]);
+
+  const icon = (name) => readFileSync(join(root, "editors/vscode/icons", name), "utf8");
+  const tree = (theme) => {
+    const d2t = icon(theme === "dark" ? "d2t-dark.svg" : "d2t-light.svg");
+    const d2css = icon(theme === "dark" ? "d2css-dark.svg" : "d2css-light.svg");
+    return `<section class="expl ${theme}"><div class="exh">${theme === "dark" ? "DARK" : "LIGHT"}</div><div class="folder"><span class="twist">v</span>style</div><div class="file">${d2t}app.d2t</div><div class="file">${d2css}theme.d2css</div></section>`;
+  };
+  const icons = `<div class="icons">${tree("dark")}${tree("light")}</div>`;
+  jobs.push(["editor-file-icons.png", "File icons", shot("File icons", icons, 468, CAP + 120, "Explorer icons for .d2t and .d2css files, in the dark theme and the light theme.")]);
 
   return jobs;
 }

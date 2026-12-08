@@ -193,6 +193,10 @@ The root and each layer get every matching write. A scenario or step gets only t
 
 [examples/style/](examples/style/) has a sibling `.d2css` and [examples/style/boards.d2t](examples/style/boards.d2t), which imports a stylesheet and styles a layer. In VS Code, `.d2css` files also get syntax highlighting, a built-in formatter, and their own file icon.
 
+![A .d2css file in the dark editor: selectors, properties, quoted colors, numbers, and comments.](https://raw.githubusercontent.com/danrabydev/d2t-editors/main/docs/images/editor-d2css.png)
+
+![Explorer icons for .d2t and .d2css files, in the dark theme and the light theme.](https://raw.githubusercontent.com/danrabydev/d2t-editors/main/docs/images/editor-file-icons.png)
+
 ## Stable ids
 
 The templates and styles above all rest on one convention. D2 identifies an object by its key path (`app.api.auth`). Rename the key, or move the shape under another container, and every connection to it breaks. d2t keeps a stable id and a parent id in a key D2 already accepts, one that contains a comma, then emits ordinary nested D2.

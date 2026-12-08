@@ -1,0 +1,16 @@
+# brand colors
+circle {
+  style.fill: "#c4552a"
+  style.font-color: "#ffffff"
+}
+
+#app.api -> #app.db[0] {
+  style.stroke: "#2266aa"
+  style.stroke-width: 2
+}
+
+// a class on the container
+.muted {
+  style.opacity: 0.4
+  style.stroke: red
+}
