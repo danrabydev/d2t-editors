@@ -14,6 +14,11 @@ releases:
       - "feat: highlight `.d2css` files and root `stylesheet` / `$selector` blocks"
       - "docs: styles and calculations guides"
       - "docs: demo GIF of templates, styles, and calculations"
+  - version: "0.3.7"
+    changes:
+      - "Release 0.3.6 (#20)"
+      - "feat: style layers, scenarios, and steps from stylesheet imports (#21)"
+      - "docs: add a looping demo GIF for the README (#22)"
   - version: "0.3.6"
     changes:
       - "Release 0.3.5 (#18)"
