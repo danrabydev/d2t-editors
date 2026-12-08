@@ -41,6 +41,42 @@ function pass(d2: string, extra: { filename?: string; source?: string; skip?: bo
   });
 }
 
+function sheet(d2: string): string {
+  const marker = "# d2t stylesheet\n";
+  const at = d2.indexOf(marker);
+  return at < 0 ? "" : d2.slice(at + marker.length);
+}
+
+function targetBlock(d2: string, target: string): string {
+  const text = sheet(d2);
+  const head = `${target}: {\n`;
+  let start = text.startsWith(head) ? 0 : text.indexOf(`\n${head}`);
+  if (start < 0) return "";
+  if (start > 0) start += 1;
+  let depth = 0;
+  for (let i = start; i < text.length; i++) {
+    if (text[i] === "{") depth++;
+    else if (text[i] === "}") {
+      depth--;
+      if (depth === 0) return text.slice(start, i + 1);
+    }
+  }
+  return "";
+}
+
+function hasWrite(d2: string, target: string, property: string, value: string): boolean {
+  const block = targetBlock(d2, target);
+  if (!block) return false;
+  if (property.startsWith("style.") && property.length > "style.".length) {
+    return block.includes(`\n    ${property.slice("style.".length)}: ${value}\n`);
+  }
+  return block.includes(`\n  ${property}: ${value}\n`);
+}
+
+function assertWrite(d2: string, target: string, property: string, value: string): void {
+  assert.equal(hasWrite(d2, target, property, value), true, `${target} ${property}: ${value}\n${sheet(d2)}`);
+}
+
 test("selectors parse shape, id, class, combinators, and edges", () => {
   const shape = parseSelector("sql_table");
   assert.equal(shape.ok, true);
@@ -133,19 +169,19 @@ sql-table { style.fill: orange }
 `,
   );
   const out = pass(d2, { filename: join(dir, "in.d2") });
-  assert.match(out, /^app\.api\.style\.stroke: red$/m);
-  assert.match(out, /^app\.db\.cache\.style\.stroke: red$/m);
-  assert.match(out, /^app\.api\.style\.stroke-width: 2$/m);
-  assert.equal(out.includes("app.db.cache.style.stroke-width"), false);
-  assert.match(out, /^app\.api\.style\.opacity: 0\.5$/m);
-  assert.match(out, /^app\.db\.cache\.style\.opacity: 0\.5$/m);
-  assert.match(out, /^app\.log\.style\.opacity: 0\.5$/m);
-  assert.match(out, /^t\.style\.fill: orange$/m);
-  assert.match(out, /^\(p -> q\)\[1\]\.style\.stroke: blue$/m);
-  assert.equal(out.includes("(p -> q)[0].style.stroke: blue"), false);
-  assert.match(out, /^\(q -> p\)\[0\]\.style\.stroke: green$/m);
-  assert.match(out, /^\(m <-> n\)\[0\]\.style\.stroke: purple$/m);
-  assert.match(out, /^\(x -- y\)\[0\]\.style\.stroke: black$/m);
+  assertWrite(out, "app.api", "style.stroke", "red");
+  assertWrite(out, "app.db.cache", "style.stroke", "red");
+  assertWrite(out, "app.api", "style.stroke-width", "2");
+  assert.equal(hasWrite(out, "app.db.cache", "style.stroke-width", "2"), false);
+  assertWrite(out, "app.api", "style.opacity", "0.5");
+  assertWrite(out, "app.db.cache", "style.opacity", "0.5");
+  assertWrite(out, "app.log", "style.opacity", "0.5");
+  assertWrite(out, "t", "style.fill", "orange");
+  assertWrite(out, "(p -> q)[1]", "style.stroke", "blue");
+  assert.equal(hasWrite(out, "(p -> q)[0]", "style.stroke", "blue"), false);
+  assertWrite(out, "(q -> p)[0]", "style.stroke", "green");
+  assertWrite(out, "(m <-> n)[0]", "style.stroke", "purple");
+  assertWrite(out, "(x -- y)[0]", "style.stroke", "black");
   assert.equal(out.includes("missing"), false);
 });
 
@@ -177,14 +213,14 @@ circle { style.fill: white }
 `,
   );
   const out = pass(d2, { filename: join(dir, "in.d2") });
-  assert.match(out, /^a\.style\.fill: yellow$/m);
-  assert.match(out, /^a\.style\.stroke: black$/m);
-  assert.equal(out.includes("a.style.opacity"), false);
-  assert.equal(out.includes("b.style.fill"), false);
-  assert.match(out, /^b\.style\.stroke: black$/m);
-  assert.match(out, /^c\.style\.fill: white$/m);
-  assert.equal(out.includes("d.style.opacity"), false);
-  assert.match(out, /^d\.style\.fill: yellow$/m);
+  assertWrite(out, "a", "style.fill", "yellow");
+  assertWrite(out, "a", "style.stroke", "black");
+  assert.equal(hasWrite(out, "a", "style.opacity", "1"), false);
+  assert.equal(hasWrite(out, "b", "style.fill", "yellow"), false);
+  assertWrite(out, "b", "style.stroke", "black");
+  assertWrite(out, "c", "style.fill", "white");
+  assert.equal(hasWrite(out, "d", "style.opacity", "1"), false);
+  assertWrite(out, "d", "style.fill", "yellow");
 
   const nested = `**.style.fill: red
 a: A { b: B }
@@ -201,8 +237,8 @@ sq: { shape: square }
 `;
   writeFileSync(join(dir, "filt.d2css"), `circle, square { style.fill: blue }\n`);
   const filteredOut = pass(filtered, { filename: join(dir, "filt.d2") });
-  assert.equal(filteredOut.includes("box.style.fill"), false);
-  assert.match(filteredOut, /^sq\.style\.fill: blue$/m);
+  assert.equal(hasWrite(filteredOut, "box", "style.fill", "blue"), false);
+  assertWrite(filteredOut, "sq", "style.fill", "blue");
 
   const edges = `a -> b
 (* -> *)[*].style.stroke: red
@@ -229,7 +265,7 @@ app: App {
   assert.equal(styled.ok, false);
   assert.match(styled.diagnostics.map((item) => item.message).join("\n"), /cannot set "shape"/);
   const [body, block = ""] = styled.d2.split("# d2t stylesheet\n");
-  assert.match(block, /^app\.api\.style\.fill: red$/m);
+  assert.equal(hasWrite(styled.d2, "app.api", "style.fill", "red"), true);
   assert.equal(block.includes("shape"), false);
   assert.equal(body.includes("stylesheet"), false);
   assert.equal(body.includes("$"), false);
@@ -245,12 +281,12 @@ test("sibling .d2css is applied, and the skip flag leaves it unread", () => {
   const compiled = compile(source, { banner: false, filename, readFile });
   const styled = pass(compiled.d2, { filename, source });
   const skipped = pass(compiled.d2, { filename, source, skip: true });
-  assert.match(styled, /^app\.style\.fill: "#ffcc00"$/m);
+  assertWrite(styled, "app", "style.fill", '"#ffcc00"');
   assert.equal(skipped, compiled.d2);
   const plain = run(["compile", filename, "--stdout", "--no-banner"]);
   const flagged = run(["compile", filename, "--stdout", "--no-banner", "--no-sibling-d2css"]);
   assert.equal(plain.status, 0, plain.stderr);
-  assert.match(plain.stdout, /app\.style\.fill: "#ffcc00"/);
+  assert.equal(hasWrite(plain.stdout, "app", "style.fill", '"#ffcc00"'), true);
   assert.equal(flagged.status, 0, flagged.stderr);
   assert.equal(flagged.stdout.includes("style.fill"), false);
   assert.equal(readFileSync(filename, "utf8"), source);
@@ -289,13 +325,13 @@ classes: { lead: { style.stroke: gold } }
 
   writeFileSync(join(dir, "main.d2css"), `person { style.fill: "#ffcc00" }\n#box.api { style.stroke: red }\n`);
   const spreadOut = pass(spread, { filename: join(dir, "main.d2") });
-  assert.match(spreadOut, /^joe\.style\.fill: "#ffcc00"$/m);
-  assert.match(spreadOut, /^jan\.style\.fill: "#ffcc00"$/m);
+  assertWrite(spreadOut, "joe", "style.fill", '"#ffcc00"');
+  assertWrite(spreadOut, "jan", "style.fill", '"#ffcc00"');
   assert.equal(spreadOut.includes("toby"), false);
   assert.equal(spreadOut.includes("employees"), false);
   assert.match(spreadOut, /^\.\.\.@people\.management$/m);
   const nestedOut = pass(nested, { filename: join(dir, "main.d2") });
-  assert.match(nestedOut, /^box\.api\.style\.stroke: red$/m);
+  assertWrite(nestedOut, "box.api", "style.stroke", "red");
   assert.equal(nestedOut.startsWith("box: @box\n"), true);
 });
 
@@ -316,11 +352,11 @@ x,: X
   const compiled = compile(source, { banner: false, filename, readFile });
   assert.equal(compiled.ok, true, JSON.stringify(compiled.diagnostics));
   const out = pass(compiled.d2, { filename, source, imports: compiled.imports });
-  assert.match(out, /^x\.style\.fill: green$/m);
-  assert.equal(out.includes("style.fill: red"), false);
-  assert.equal(out.includes("style.fill: blue"), false);
+  assertWrite(out, "x", "style.fill", "green");
+  assert.equal(hasWrite(out, "x", "style.fill", "red"), false);
+  assert.equal(hasWrite(out, "x", "style.fill", "blue"), false);
   const skipped = pass(compiled.d2, { filename, source, imports: compiled.imports, skip: true });
-  assert.match(skipped, /^x\.style\.fill: green$/m);
+  assertWrite(skipped, "x", "style.fill", "green");
 });
 
 test("the bottom block uses absolute paths and zero writes stay identical", () => {
@@ -329,10 +365,46 @@ test("the bottom block uses absolute paths and zero writes stay identical", () =
   writeFileSync(join(dir, "a.d2css"), "#a { style.fill: blue }\n");
   assert.equal(pass(same, { filename: join(dir, "a.d2") }), same);
   assert.equal(emitStyleBlock(same, []), same);
-  const written = emitStyleBlock("a: A\n", [{ target: "a.b", property: "style.fill", value: '"#ffcc00"' }]);
-  assert.equal(written, 'a: A\n\n# d2t stylesheet\na.b.style.fill: "#ffcc00"\n');
+  const written = emitStyleBlock("a: A\n", [
+    { target: "app.api", property: "style.stroke", value: '"#c4552a"' },
+    { target: "app.api", property: "style.stroke-width", value: "2" },
+    { target: "app.api", property: "label", value: "API" },
+    { target: "(app.api -> app.db)[0]", property: "style.stroke", value: '"#2266aa"' },
+    { target: "(app.api -> app.db)[0]", property: "source-arrowhead.shape", value: "diamond" },
+    { target: "odd.name here", property: "tooltip", value: '"hi"' },
+  ]);
+  assert.equal(
+    written,
+    `a: A
+
+# d2t stylesheet
+app.api: {
+  style: {
+    stroke: "#c4552a"
+    stroke-width: 2
+  }
+  label: API
+}
+(app.api -> app.db)[0]: {
+  style: {
+    stroke: "#2266aa"
+  }
+  source-arrowhead.shape: diamond
+}
+odd."name here": {
+  tooltip: "hi"
+}
+`,
+  );
+  assert.equal(written.includes("app: {\n  api:"), false);
   const edge = emitStyleBlock("a -> b\n", [{ target: "(a -> b)[0]", property: "style.stroke", value: "red" }]);
-  assert.equal(edge, "a -> b\n\n# d2t stylesheet\n(a -> b)[0].style.stroke: red\n");
+  assert.equal(edge, "a -> b\n\n# d2t stylesheet\n(a -> b)[0]: {\n  style: {\n    stroke: red\n  }\n}\n");
+  const again = emitStyleBlock("a\n", [
+    { target: "a", property: "style.fill", value: "red" },
+    { target: "b", property: "style.fill", value: "blue" },
+    { target: "a", property: "style.fill", value: "green" },
+  ]);
+  assert.equal(again, "a\n\n# d2t stylesheet\na: {\n  style: {\n    fill: green\n  }\n}\nb: {\n  style: {\n    fill: blue\n  }\n}\n");
 });
 
 test("layer, scenario, and step boards are skipped", () => {
@@ -350,9 +422,9 @@ scenarios: { alt: { c: C { shape: circle } } }
   writeFileSync(join(dir, "app.d2css"), "circle { style.fill: red }\n");
   const compiled = compile(d2, { banner: false, filename, readFile });
   const styled = styledResult(compiled, { filename, source: d2, readFile });
-  assert.match(styled.d2, /^a\.style\.fill: red$/m);
-  assert.equal(styled.d2.includes("b.style"), false);
-  assert.equal(styled.d2.includes("c.style"), false);
+  assertWrite(styled.d2, "a", "style.fill", "red");
+  assert.equal(hasWrite(styled.d2, "b", "style.fill", "red"), false);
+  assert.equal(hasWrite(styled.d2, "c", "style.fill", "red"), false);
   const warnings = styled.diagnostics.filter((item) => item.severity === "warning").map((item) => item.message);
   assert.equal(warnings.some((message) => /layer board "layers.next"/.test(message)), true);
   assert.equal(warnings.some((message) => /scenario board "scenarios.alt"/.test(message)), true);
@@ -372,14 +444,14 @@ app: App { shape: circle }
   const styled = styledResult(compiled, { filename, source, readFile });
   assert.equal(styled.ok, true, JSON.stringify(styled.diagnostics));
   assert.equal(styled.d2.includes("$circle"), false);
-  assert.match(styled.d2, /^app\.style\.stroke: red$/m);
+  assertWrite(styled.d2, "app", "style.stroke", "red");
 
   const plain = "stylesheet: S { style.fill: red }\napp: App\n";
   writeFileSync(join(dir, "plain.d2css"), "#app { style.fill: blue }\n");
   const plainOut = pass(plain, { filename: join(dir, "plain.d2"), source: plain });
   assert.match(plainOut, /stylesheet: S \{ style\.fill: red \}/);
-  assert.match(plainOut, /^app\.style\.fill: blue$/m);
-  assert.equal(plainOut.includes("app.style.fill: red"), false);
+  assertWrite(plainOut, "app", "style.fill", "blue");
+  assert.equal(hasWrite(plainOut, "app", "style.fill", "red"), false);
 });
 
 test("examples/style validates with d2", () => {
@@ -390,11 +462,11 @@ test("examples/style validates with d2", () => {
   assert.equal(compiled.ok, true, JSON.stringify(compiled.diagnostics));
   const styled = styledResult(compiled, { filename, source, readFile });
   assert.equal(styled.ok, true, JSON.stringify(styled.diagnostics));
-  assert.match(styled.d2, /^app\.api\.style\.stroke: "#c4552a"$/m);
-  assert.match(styled.d2, /^app\.cache\.style\.fill: "#ffcc00"$/m);
-  assert.equal(styled.d2.includes("app.db.style.fill"), false);
-  assert.match(styled.d2, /^app\.db\.style\.stroke-width: 2$/m);
-  assert.match(styled.d2, /^\(app\.api -> app\.db\)\[0\]\.style\.stroke: "#2266aa"$/m);
+  assertWrite(styled.d2, "app.api", "style.stroke", '"#c4552a"');
+  assertWrite(styled.d2, "app.cache", "style.fill", '"#ffcc00"');
+  assert.equal(hasWrite(styled.d2, "app.db", "style.fill", '"#ffcc00"'), false);
+  assertWrite(styled.d2, "app.db", "style.stroke-width", "2");
+  assertWrite(styled.d2, "(app.api -> app.db)[0]", "style.stroke", '"#2266aa"');
   assert.equal(readFileSync(filename, "utf8"), before);
   const bare = pass(compiled.d2, { filename, source, skip: true });
   assert.equal(bare, compiled.d2);
@@ -423,8 +495,8 @@ test("imported edges use d2's indexes", () => {
   );
   writeFileSync(join(dir, "first.d2css"), `#a -> #b[0] { style.stroke: "#ff0000" }\n#a -> #b[1] { style.stroke: "#0000ff" }\n`);
   const firstOut = pass(first, { filename: join(dir, "first.d2") });
-  assert.match(firstOut, /^\(a -> b\)\[0\]\.style\.stroke: "#ff0000"$/m);
-  assert.match(firstOut, /^\(a -> b\)\[1\]\.style\.stroke: "#0000ff"$/m);
+  assertWrite(firstOut, "(a -> b)[0]", "style.stroke", '"#ff0000"');
+  assertWrite(firstOut, "(a -> b)[1]", "style.stroke", '"#0000ff"');
 
   const local = "a -> b: local\n...@lib\n";
   const localModel = parseD2(local);
@@ -435,7 +507,7 @@ test("imported edges use d2's indexes", () => {
   assert.equal(localEdges[0].label, "imported");
   writeFileSync(join(dir, "local.d2css"), `#a -> #b { style.stroke: "#ff0000" }\n`);
   const localOut = pass(local, { filename: join(dir, "local.d2") });
-  assert.match(localOut, /^\(a -> b\)\[0\]\.style\.stroke: "#ff0000"$/m);
+  assertWrite(localOut, "(a -> b)[0]", "style.stroke", '"#ff0000"');
   assert.equal(localOut.includes("[1]"), false);
   if (TEST_D2) {
     const outputs: Array<[string, string]> = [
@@ -457,7 +529,7 @@ test("a rule cannot introduce an object, and sql columns are not shapes", () => 
   const dir = mkdtempSync(join(tmpdir(), "d2t-obj-"));
   writeFileSync(join(dir, "a.d2css"), `rectangle {\n  extra: hello\n  style.fill: "#0000ff"\n}\n`);
   const out = pass("a: A\n", { filename: join(dir, "a.d2") });
-  assert.match(out, /^a\.style\.fill: "#0000ff"$/m);
+  assertWrite(out, "a", "style.fill", '"#0000ff"');
   assert.equal(out.includes("extra"), false);
 
   const table = "t: {\n  shape: sql_table\n  id: int { constraint: primary_key }\n}\n";
@@ -492,7 +564,7 @@ app: App { shape: circle }
   writeFileSync(ruledFile, ruled);
   const ruledCompiled = compile(ruled, { banner: false, filename: ruledFile, readFile });
   const ruledStyled = styledResult(ruledCompiled, { filename: ruledFile, source: ruled, readFile });
-  assert.match(ruledStyled.d2, /^app\.style\.stroke: "#ff0000"$/m);
+  assertWrite(ruledStyled.d2, "app", "style.stroke", '"#ff0000"');
   assert.equal(ruledStyled.d2.includes("$circle"), false);
 });
 
@@ -500,8 +572,8 @@ test("d2 folds path case, and import or selector depth cannot overflow the stack
   const dir = mkdtempSync(join(tmpdir(), "d2t-case-"));
   writeFileSync(join(dir, "a.d2css"), `#app { style.fill: "#0000ff" }\n`);
   const out = pass("App: One\n", { filename: join(dir, "a.d2") });
-  assert.match(out, /^App\.style\.fill: "#0000ff"$/m);
-  assert.equal(out.includes("\napp.style"), false);
+  assertWrite(out, "App", "style.fill", '"#0000ff"');
+  assert.equal(sheet(out).includes("\napp:"), false);
 
   let name = "n0.d2";
   writeFileSync(join(dir, name), "x: X\n");
@@ -520,7 +592,7 @@ test("later rules replace earlier ones in one block", () => {
   const dir = mkdtempSync(join(tmpdir(), "d2t-last-"));
   writeFileSync(join(dir, "a.d2css"), "circle { style.fill: red }\ncircle { style.fill: blue }\n");
   const out = pass("a: A { shape: circle }\n", { filename: join(dir, "a.d2") });
-  assert.equal(out, 'a: A { shape: circle }\n\n# d2t stylesheet\na.style.fill: blue\n');
+  assert.equal(out, "a: A { shape: circle }\n\n# d2t stylesheet\na: {\n  style: {\n    fill: blue\n  }\n}\n");
   const model = parseD2("a: A { shape: circle }\n");
   assert.equal(applyRules(model, []).length, 0);
   const rules = collectRules(model, { filename: join(dir, "a.d2"), readFile });
@@ -582,9 +654,9 @@ a: {
 `,
   );
   const out = pass(d2, { filename: join(dir, "a.d2") });
-  assert.match(out, /^a\.b\.c\.style\.fill: "#112233"$/m);
-  assert.match(out, /^a\.b\.c\.style\.stroke: red$/m);
-  assert.match(out, /^a\.b\.style\.stroke-width: 2$/m);
+  assertWrite(out, "a.b.c", "style.fill", '"#112233"');
+  assertWrite(out, "a.b.c", "style.stroke", "red");
+  assertWrite(out, "a.b", "style.stroke-width", "2");
   assert.equal(out.includes("opacity"), false);
 });
 
@@ -612,9 +684,9 @@ a: {
   assert.equal(styled.ok, true, JSON.stringify(styled.diagnostics));
   assert.equal(styled.d2.includes("$#"), false);
   assert.doesNotMatch(styled.d2, /^stylesheet\b/m);
-  assert.match(styled.d2, /^a\.b\.style\.fill: "#112233"$/m);
-  assert.match(styled.d2, /^a\.c\.style\.stroke: red$/m);
-  assert.match(styled.d2, /^a\.d\.style\.opacity: 0\.5$/m);
+  assertWrite(styled.d2, "a.b", "style.fill", '"#112233"');
+  assertWrite(styled.d2, "a.c", "style.stroke", "red");
+  assertWrite(styled.d2, "a.d", "style.opacity", "0.5");
 });
 
 test("a half-typed $# block finishes with an unterminated block", { timeout: 3000 }, () => {
@@ -623,4 +695,164 @@ test("a half-typed $# block finishes with an unterminated block", { timeout: 300
   const messages = styled.diagnostics.map((item) => item.message).join("\n");
   assert.match(messages, /Unterminated block/);
   assert.doesNotMatch(messages, /unterminated variable|unterminated string/);
+});
+
+test("a class selector styles connections and skips shape-only fields", () => {
+  const dir = mkdtempSync(join(tmpdir(), "d2t-class-edge-"));
+  const d2 = `direction: right
+a -> b: { class: [Flow; hot] }
+wrap: {
+  c -> d: { class: flow }
+}
+e -> f: { class: flow }
+m <-> n: { class: flow }
+x -- y: { class: FLOW }
+box: Box { class: Flow }
+only: Only { class: hot }
+plain: Plain
+plain -> box
+`;
+  writeFileSync(
+    join(dir, "in.d2css"),
+    `.flow {
+  style.stroke: red
+  style.opacity: 0.5
+  label: hi
+  label.near: outside
+  tooltip: tip
+  link: https://example.com
+  icon: https://example.com/a.svg
+  width: 100
+  height: 40
+  top: 1
+  left: 2
+  near: top-center
+  direction: right
+  constraint: left
+  grid-rows: 1
+  grid-columns: 2
+  grid-gap: 3
+  vertical-gap: 4
+  horizontal-gap: 5
+  extra: no
+}
+.flow.hot { style.stroke-width: 2 }
+`,
+  );
+  const out = pass(d2, { filename: join(dir, "in.d2") });
+  for (const target of ["(a -> b)[0]", "(wrap.c -> wrap.d)[0]", "(e -> f)[0]", "(m <-> n)[0]", "(x -- y)[0]"]) {
+    assertWrite(out, target, "style.stroke", "red");
+    assertWrite(out, target, "label", "hi");
+    assertWrite(out, target, "label.near", "outside");
+    assertWrite(out, target, "tooltip", "tip");
+    assertWrite(out, target, "link", "https://example.com");
+    assertWrite(out, target, "icon", "https://example.com/a.svg");
+    for (const field of ["width", "height", "top", "left", "near", "direction", "constraint", "grid-rows", "grid-columns", "grid-gap", "vertical-gap", "horizontal-gap", "extra"]) {
+      assert.equal(targetBlock(out, target).includes(`\n  ${field}:`), false, `${target} ${field}`);
+    }
+  }
+  assertWrite(out, "(a -> b)[0]", "style.stroke-width", "2");
+  assert.equal(hasWrite(out, "(e -> f)[0]", "style.stroke-width", "2"), false);
+  assertWrite(out, "box", "style.stroke", "red");
+  assertWrite(out, "box", "width", "100");
+  assertWrite(out, "box", "grid-rows", "1");
+  assert.equal(hasWrite(out, "only", "style.stroke", "red"), false);
+  assert.equal(targetBlock(out, "(plain -> box)[0]"), "");
+  assert.equal(out.includes("extra:"), false);
+
+  writeFileSync(join(dir, "mix.d2css"), `.flow { style.stroke: red }\n.flow { style.stroke: blue }\n`);
+  const mixed = `s: S { class: flow }\na -> b: { class: flow }\n`;
+  const mixedOut = pass(mixed, { filename: join(dir, "mix.d2") });
+  assertWrite(mixedOut, "s", "style.stroke", "blue");
+  assertWrite(mixedOut, "(a -> b)[0]", "style.stroke", "blue");
+  assert.equal(sheet(mixedOut).indexOf("s: {"), sheet(mixedOut).lastIndexOf("s: {"));
+
+  writeFileSync(join(dir, "order.d2css"), `.one { style.fill: red }\n.two { style.fill: blue }\n.one { style.fill: green }\n`);
+  const ordered = pass(`s: S { class: one }\na -> b: { class: one }\nt: T { class: two }\n`, { filename: join(dir, "order.d2") });
+  const orderedSheet = sheet(ordered);
+  assert.ok(orderedSheet.indexOf("s: {") < orderedSheet.indexOf("(a -> b)[0]: {"));
+  assert.ok(orderedSheet.indexOf("(a -> b)[0]: {") < orderedSheet.indexOf("t: {"));
+  assertWrite(ordered, "s", "style.fill", "green");
+  assertWrite(ordered, "(a -> b)[0]", "style.fill", "green");
+  assertWrite(ordered, "t", "style.fill", "blue");
+
+  writeFileSync(
+    join(dir, "guard.d2css"),
+    `.flow { style.stroke: red; style.opacity: 0.5 }\n`,
+  );
+  const guarded = `a -> b: {\n  class: flow\n  style.stroke: green\n}\nbox: Box { class: flow }\n`;
+  const guardedOut = pass(guarded, { filename: join(dir, "guard.d2") });
+  assert.equal(hasWrite(guardedOut, "(a -> b)[0]", "style.stroke", "red"), false);
+  assertWrite(guardedOut, "(a -> b)[0]", "style.opacity", "0.5");
+  assertWrite(guardedOut, "box", "style.stroke", "red");
+
+  const globbed = `(* -> *)[*].style.stroke: black\na -> b: { class: flow }\nbox: Box { class: flow }\n`;
+  writeFileSync(join(dir, "glob.d2css"), `.flow { style.stroke: red; style.opacity: 0.4 }\n`);
+  const globOut = pass(globbed, { filename: join(dir, "glob.d2") });
+  assert.equal(hasWrite(globOut, "(a -> b)[0]", "style.stroke", "red"), false);
+  assertWrite(globOut, "(a -> b)[0]", "style.opacity", "0.4");
+  assertWrite(globOut, "box", "style.stroke", "red");
+
+  const nodeGlob = `*.style.stroke: black\na -> b: { class: flow }\nbox: Box { class: flow }\n`;
+  writeFileSync(join(dir, "nglob.d2css"), `.flow { style.stroke: blue }\n`);
+  const nodeGlobOut = pass(nodeGlob, { filename: join(dir, "nglob.d2") });
+  assert.equal(hasWrite(nodeGlobOut, "box", "style.stroke", "blue"), false);
+  assertWrite(nodeGlobOut, "(a -> b)[0]", "style.stroke", "blue");
+
+  writeFileSync(
+    join(dir, "skip.d2css"),
+    `* { style.fill: "#eeeeee" }
+#wrap.box { style.stroke: black }
+.flow > .flow { style.opacity: 0.2 }
+circle.flow { style.stroke-dash: 3 }
+#wrap .flow { style.font-size: 12 }
+`,
+  );
+  const skipped = `wrap: {
+  box: Box { class: flow; shape: circle }
+  a -> b: { class: flow }
+}
+`;
+  const skippedOut = pass(skipped, { filename: join(dir, "skip.d2") });
+  assertWrite(skippedOut, "wrap.box", "style.fill", '"#eeeeee"');
+  assertWrite(skippedOut, "wrap.box", "style.stroke", "black");
+  assert.equal(targetBlock(skippedOut, "(wrap.a -> wrap.b)[0]"), "");
+
+  writeFileSync(join(dir, "arrow.d2css"), `.flow -> .hot { style.stroke: purple }\n`);
+  const arrow = `a: A { class: flow }\nb: B { class: hot }\na -> b\nc -> d: { class: flow }\n`;
+  const arrowOut = pass(arrow, { filename: join(dir, "arrow.d2") });
+  assertWrite(arrowOut, "(a -> b)[0]", "style.stroke", "purple");
+  assert.equal(targetBlock(arrowOut, "(c -> d)[0]"), "");
+
+  if (!TEST_D2) return;
+  const file = join(dir, "valid.d2");
+  writeFileSync(file, mixedOut);
+  const validated = spawnSync(TEST_D2, ["validate", file], { encoding: "utf8" });
+  assert.equal(validated.status, 0, validated.stdout + validated.stderr);
+});
+
+test("later writes stay on the first target and sort later inside it", () => {
+  const dir = mkdtempSync(join(tmpdir(), "d2t-group-"));
+  writeFileSync(
+    join(dir, "a.d2css"),
+    `circle {
+  style.stroke: red
+  label: Box
+  style.fill: white
+}
+circle { style.stroke: blue }
+`,
+  );
+  const out = pass("a: A { shape: circle }\n", { filename: join(dir, "a.d2") });
+  assert.equal(
+    sheet(out),
+    `a: {
+  label: Box
+  style: {
+    fill: white
+    stroke: blue
+  }
+}
+`,
+  );
 });

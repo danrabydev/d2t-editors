@@ -190,9 +190,30 @@ circle {
 
 A selector is a shape (`circle`, `sql_table`, and the same name with hyphens or underscores; it matches the `shape:` value), a `.class`, or a `#path`. At the start of a selector, `#a.b` is that path from the root. After a combinator, `#b` matches the element whose own key is `b` (the key under the previous step, not a root shape named `b`). A space is a descendant and `>` is a child, so `.node > #b > .node` styles the inner `node` under a child named `b`. An edge is `src -> dest`, `src <- dest`, `src <-> dest`, or `src -- dest`, with an optional `[n]` or `[*]` (the default is every edge).
 
+A selector that is only classes (`.flow`, `.flow.hot`, compared without regard to case) also matches every connection whose classes include all of those names. That includes a connection inside a container and a connection with several classes. A combinator, a `#path`, a shape word, or `*` does not match connections. An arrow selector is unchanged: it still matches the connection between those shapes, not a connection that merely has the class.
+
 `$circle { ... }` is the short form for a shape. `$#a.b { ... }` is the short form for the id selector `#a.b`: the `#` has to sit against the `$`, with no space. `"$#a.b": { }` and a stylesheet entry `"#a.b": { }` are the same selector. In a `.d2css` file, `#` followed by a space or the end of the line is a comment, and `#id` is a selector. Quote a selector in a `stylesheet` block when it contains `#`, spaces, or an arrow.
 
-Declarations are D2 property paths and D2 values, copied as written (`style.fill: "#ffcc00"`, `${brand}`). A rule cannot set `shape` or `class`, because those are what selectors match on. An author value beats a rule. A rule beats a class value. An author glob beats a rule, so a field a glob sets is left alone. Writes are absolute paths in one block at the bottom (`a.b.style.fill: ...`, `(a -> b)[0].style.stroke: ...`). A path that is not in the diagram is skipped, so declaration order stays as you wrote it. No writes means the generated text is unchanged. Layers, scenarios, and steps are not styled yet: each is skipped with a warning instead of receiving the base board's writes. `examples/style/` is a small diagram that uses a sibling `.d2css`.
+Declarations are D2 property paths and D2 values, copied as written (`style.fill: "#ffcc00"`, `${brand}`). A rule cannot set `shape` or `class`, because those are what selectors match on. An author value beats a rule. A rule beats a class value. An author glob beats a rule, so a field a glob sets is left alone. On a connection, a class rule writes `style`, `label` (including `label.*`), `tooltip`, `link`, and `icon`. It skips shape fields: `width`, `height`, `grid-*`, `top`, `left`, `near`, `direction`, and `constraint`.
+
+Writes are appended in one block at the bottom. Each target is the full path, so containers are not nested (`app.api` stays one key; nesting `app` around `api` would create a shape). `style` is nested. Other fields, such as `label` or `tooltip`, sit on the target. Targets follow the first write. Properties follow write order, and a later win moves that property later. The shapes and the connection are already in the diagram. This is only the block that is appended:
+
+```d2
+# d2t stylesheet
+app.api: {
+  style: {
+    stroke: "#c4552a"
+    stroke-width: 2
+  }
+}
+(app.api -> app.db)[0]: {
+  style: {
+    stroke: "#2266aa"
+  }
+}
+```
+
+A path that is not in the diagram is skipped, so declaration order stays as you wrote it. No writes means the generated text is unchanged. Layers, scenarios, and steps are not styled yet: each is skipped with a warning instead of receiving the base board's writes. `examples/style/` is a small diagram that uses a sibling `.d2css`. The one-page reference is [editors/vscode/CHEATSHEET.md](editors/vscode/CHEATSHEET.md), and the [PDF](https://github.com/danrabydev/d2t-editors/raw/main/docs/d2t-cheatsheet.pdf) is the same page.
 
 ## Watcher and editors
 
@@ -214,7 +235,7 @@ node editors/vscode/pack.mjs
 
 ## Snippets
 
-The VS Code extension ships snippets for colors (`colorvar-blue`, `palettevar-blue`, `color-darkblue`, `all-color-vars`, `color-legend`), every icon at icons.d2lang.com (`icon-...`, `iconclass-...`, `all-icon-classes`, `all-icon-classes-aws`, `icon-legend`), classes (`classes`, `class`, `nodeclass`) and templates (`templates`, `template`, `[[`, `param`, `edgeparam`, `import`, `linkclass`, `pattern-service`, `pattern-link`). The template snippets are `.d2t` only; the rest are also offered in `.d2` (setting `d2t.snippetsForD2Files`, default on). The color scheme and the full list are in [editors/vscode/README.md](editors/vscode/README.md#snippets). `node --experimental-strip-types editors/vscode/scripts/gen-snippets.ts` regenerates the color and icon snippets from `editors/vscode/scripts/icons-index.json`; `--fetch` refreshes that index from the network.
+The VS Code extension ships snippets for colors (`colorvar-blue`, `palettevar-blue`, `color-darkblue`, `all-color-vars`, `color-legend`), every icon at icons.d2lang.com (`icon-...`, `iconclass-...`, `all-icon-classes`, `all-icon-classes-aws`, `icon-legend`), classes (`classes`, `class`, `nodeclass`) and templates (`templates`, `template`, `[[`, `param`, `edgeparam`, `import`, `linkclass`, `pattern-service`, `pattern-link`). The template snippets are `.d2t` only; the rest are also offered in `.d2` (setting `d2t.snippetsForD2Files`, default on). The color scheme and the full list are in [editors/vscode/README.md](editors/vscode/README.md#snippets). The one-page reference is [editors/vscode/CHEATSHEET.md](editors/vscode/CHEATSHEET.md), and the [PDF](https://github.com/danrabydev/d2t-editors/raw/main/docs/d2t-cheatsheet.pdf) is the same page. `node --experimental-strip-types editors/vscode/scripts/gen-snippets.ts` regenerates the color and icon snippets from `editors/vscode/scripts/icons-index.json`; `--fetch` refreshes that index from the network.
 
 ## Examples
 

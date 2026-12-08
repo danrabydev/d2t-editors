@@ -21,6 +21,7 @@
   },
   "scripts": {
     "d2t": "node bin/d2t.mjs",
-    "test": "node --experimental-strip-types --test src/compiler.test.ts src/cli.test.ts src/evaluate.test.ts src/calc.test.ts src/pipeline.test.ts src/style.test.ts editors/vscode/test/manifest.test.ts editors/vscode/test/d2.test.ts editors/vscode/test/policy.test.ts editors/vscode/test/preview.test.ts editors/vscode/test/snippets.test.ts editors/vscode/test/page.browser.test.ts editors/vscode/scripts/changelog.test.ts .github/scripts/cut-release.test.ts"
+    "cheatsheet:pdf": "node --experimental-strip-types editors/vscode/scripts/cheatsheet-pdf.ts",
+    "test": "node --experimental-strip-types --test src/compiler.test.ts src/cli.test.ts src/evaluate.test.ts src/calc.test.ts src/pipeline.test.ts src/style.test.ts src/docs.test.ts editors/vscode/test/manifest.test.ts editors/vscode/test/d2.test.ts editors/vscode/test/policy.test.ts editors/vscode/test/preview.test.ts editors/vscode/test/snippets.test.ts editors/vscode/test/page.browser.test.ts editors/vscode/scripts/changelog.test.ts .github/scripts/cut-release.test.ts"
   }
 }

@@ -11,20 +11,42 @@ export interface StyleWrite {
 }
 
 /**
+ * One shared map for shapes and connections. Later rules replace earlier
+ * ones on the same target and property. There is no specificity.
+ * Author fields and author globs are left alone. Class values are not.
+ */
+interface WinSet {
+  /** Last write for each target and property. A later win deletes and reinserts, so that property sorts later. */
+  wins: Map<string, StyleWrite>;
+  /** Targets in first-write order. A later win does not move a target. */
+  targets: string[];
+  seen: Set<string>;
+}
+
+/**
  * Applies rules to the base board. Later rules replace earlier ones on the
  * same target and property. There is no specificity.
  * Author fields and author globs are left alone. Class values are not.
+ * A class-only selector also matches connections that carry those classes.
  */
 export function applyRules(model: BoardModel, rules: readonly StyleRule[]): StyleWrite[] {
   const board = model.boards[0];
   if (!board || board.kind !== "base") return [];
-  const wins = new Map<string, StyleWrite>();
+  const applied: WinSet = { wins: new Map(), targets: [], seen: new Set() };
   for (const rule of rules) {
     if (rule.error || !rule.parsed || !rule.declarations.length) continue;
-    if (rule.parsed.kind === "edge" && rule.parsed.edge) applyEdge(board, rule.parsed, rule.parsed.edge, rule, wins);
-    else if (rule.parsed.node) applyNode(board, rule.parsed, rule.parsed.node, rule, wins);
+    if (rule.parsed.kind === "edge" && rule.parsed.edge) applyEdge(board, rule.parsed, rule.parsed.edge, rule, applied);
+    else if (rule.parsed.node) applyNode(board, rule.parsed, rule.parsed.node, rule, applied);
   }
-  return [...wins.values()];
+  return writesInOrder(applied);
+}
+
+/** Targets stay in first-write order. Properties follow the wins map, which reinserts a later win. */
+function writesInOrder(applied: WinSet): StyleWrite[] {
+  const byTarget = new Map<string, StyleWrite[]>();
+  for (const target of applied.targets) byTarget.set(target, []);
+  for (const write of applied.wins.values()) byTarget.get(write.target)?.push(write);
+  return applied.targets.flatMap((target) => byTarget.get(target) ?? []);
 }
 
 /** First segments that set a field. Anything else is a new object, which d2 would render as a shape. */
@@ -53,33 +75,67 @@ function writableField(property: string): boolean {
   return FIELD_ROOT.has(root);
 }
 
-function applyNode(board: Board, parsed: ParsedSelector, selector: NodeSelector, rule: StyleRule, wins: Map<string, StyleWrite>): void {
+/** A connection can take these. Width, height, grid, top, left, near, direction, and constraint stay on shapes. */
+const CONNECTION_FIELD = new Set(["style", "label", "tooltip", "link", "icon"]);
+
+function connectionField(property: string): boolean {
+  const root = property.split(".")[0] ?? "";
+  return CONNECTION_FIELD.has(root);
+}
+
+/**
+ * `.flow` and `.flow.hot`: one compound, classes only.
+ * A combinator, `#path`, shape word, or `*` does not match connections.
+ */
+function classOnly(selector: NodeSelector): string[] | null {
+  if (selector.combinators.length !== 0 || selector.compounds.length !== 1) return null;
+  const compound = selector.compounds[0];
+  if (!compound || compound.universal || compound.path || compound.shape || compound.classes.length === 0) return null;
+  return compound.classes;
+}
+
+function edgeHasClasses(edge: BoardEdge, classes: readonly string[]): boolean {
+  return classes.every((name) => edge.classes.some((item) => item.toLowerCase() === name.toLowerCase()));
+}
+
+function applyNode(board: Board, parsed: ParsedSelector, selector: NodeSelector, rule: StyleRule, applied: WinSet): void {
   for (const node of candidateNodes(board, parsed.bucket)) {
     if (!matchesNode(selector, node, board)) continue;
-    for (const decl of rule.declarations) {
-      const property = normalizeProp(decl.property);
-      if (!property || !decl.value.trim() || !writableField(property)) continue;
-      if (node.fields.some((field) => field.path === property)) continue;
-      if (globBlocksNode(board, node, property)) continue;
-      put(wins, node.path, property, decl.value.trim());
-    }
+    writeFields(applied, rule, node.path, node.fields, (property) => globBlocksNode(board, node, property), () => true);
+  }
+  const classes = classOnly(selector);
+  if (!classes) return;
+  for (const edge of board.edges) {
+    if (!edgeHasClasses(edge, classes)) continue;
+    writeFields(applied, rule, edgeRef(edge), edge.fields, (property) => globBlocksEdge(board, edge, property), connectionField);
   }
 }
 
-function applyEdge(board: Board, parsed: ParsedSelector, selector: EdgeSelector, rule: StyleRule, wins: Map<string, StyleWrite>): void {
+function applyEdge(board: Board, parsed: ParsedSelector, selector: EdgeSelector, rule: StyleRule, applied: WinSet): void {
   const destBucket = parsed.bucket;
   const dests = new Set(candidateNodes(board, destBucket).map((node) => node.path.toLowerCase()));
   for (const edge of board.edges) {
     const dest = selector.dir === "<-" ? edge.from : edge.to;
     if (!dests.has(dest.toLowerCase())) continue;
     if (!matchesEdge(selector, edge, board)) continue;
-    for (const decl of rule.declarations) {
-      const property = normalizeProp(decl.property);
-      if (!property || !decl.value.trim() || !writableField(property)) continue;
-      if (edge.fields.some((field) => field.path === property)) continue;
-      if (globBlocksEdge(board, edge, property)) continue;
-      put(wins, edgeRef(edge), property, decl.value.trim());
-    }
+    writeFields(applied, rule, edgeRef(edge), edge.fields, (property) => globBlocksEdge(board, edge, property), () => true);
+  }
+}
+
+function writeFields(
+  applied: WinSet,
+  rule: StyleRule,
+  target: string,
+  fields: readonly { path: string }[],
+  blocked: (property: string) => boolean,
+  allow: (property: string) => boolean,
+): void {
+  for (const decl of rule.declarations) {
+    const property = normalizeProp(decl.property);
+    if (!property || !decl.value.trim() || !writableField(property) || !allow(property)) continue;
+    if (fields.some((field) => field.path === property)) continue;
+    if (blocked(property)) continue;
+    put(applied, target, property, decl.value.trim());
   }
 }
 
@@ -189,10 +245,14 @@ function matchesEdge(selector: EdgeSelector, edge: BoardEdge, board: Board): boo
   return matchesNode(selector.src, src, board) && matchesNode(selector.dst, dst, board);
 }
 
-function put(wins: Map<string, StyleWrite>, target: string, property: string, value: string): void {
+function put(applied: WinSet, target: string, property: string, value: string): void {
+  if (!applied.seen.has(target)) {
+    applied.seen.add(target);
+    applied.targets.push(target);
+  }
   const key = `${target}\0${property}`;
-  wins.delete(key);
-  wins.set(key, { target, property, value });
+  applied.wins.delete(key);
+  applied.wins.set(key, { target, property, value });
 }
 
 function edgeRef(edge: BoardEdge): string {
