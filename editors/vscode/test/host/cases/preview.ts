@@ -137,7 +137,7 @@ test("closing the preview clears the Problems entries it owns", async () => {
   await waitFor("Problems to clear", () => diagnosticsOf("pv7.d2t").length, (n) => n === 0);
 }, trusted);
 
-test("the preview runs the configured d2 with `- -` from the file's folder", async () => {
+test("the preview runs the configured d2 with an empty --target from the file's folder", async () => {
   await setting("compileOn", "off");
   const dir = path.join(path.dirname(spyLog as string), "spy-preview");
   fs.mkdirSync(dir, { recursive: true });
@@ -145,10 +145,16 @@ test("the preview runs the configured d2 with `- -` from the file's folder", asy
   fs.writeFileSync(
     bin,
     `#!/bin/sh
-case "$1" in
-  --version) echo v0.10.1 ;;
-  -) echo "args:$*" >> "$D2T_SPY_LOG"; echo "cwd:$(pwd)" >> "$D2T_SPY_LOG"; env | grep '^D2_' | sed 's/^/envd2:/' >> "$D2T_SPY_LOG"; cat > /dev/null; echo '<svg xmlns="http://www.w3.org/2000/svg">SPYSVG</svg>' ;;
-esac
+if [ "$1" = "--version" ]; then echo v0.10.1; exit 0; fi
+{
+  printf 'args:'
+  printf ' [%s]' "$@"
+  echo
+  echo "cwd:$(pwd)"
+  env | grep '^D2_' | sed 's/^/envd2:/'
+} >> "$D2T_SPY_LOG"
+cat > /dev/null
+echo '<svg xmlns="http://www.w3.org/2000/svg">SPYSVG</svg>'
 `,
     { mode: 0o755 },
   );
@@ -159,7 +165,7 @@ esac
     const state = await showing("pvspy/pv8.d2t", "SPYSVG");
     assert.ok(state.svg);
     const log = fs.readFileSync(spyLog as string, "utf8");
-    assert.match(log, /^args:- -$/m, "no flags: d2-config in the file decides");
+    assert.match(log, /^args: \[--target\] \[\] \[-\] \[-\]$/m, "only an empty --target: d2-config in the file decides");
     assert.ok(!/envd2:/.test(log), `no D2_ variable reaches d2:\n${log}`);
     assert.ok(process.env.D2_PAD === "100" || !process.env.D2T_REAL_D2, "the extension host had D2_PAD set, so this proves it was dropped");
     assert.ok(log.split("\n").some((l) => l.startsWith("cwd:") && l.trim().endsWith("pvspy")), log);

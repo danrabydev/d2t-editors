@@ -350,6 +350,8 @@ function blankBoard(kind: Board["kind"], name: string | null): Board {
     name,
     kind,
     parent: null,
+    nameParts: [],
+    nameAt: null,
     order: 0,
     span: null,
     keywordAt: null,

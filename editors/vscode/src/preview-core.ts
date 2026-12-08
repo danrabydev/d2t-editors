@@ -122,9 +122,16 @@ export function previewEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return clean;
 }
 
-/** `d2 - -`: generated text in, SVG out. No flags, so `vars: { d2-config }` in the text decides theme, layout, pad and sketch. Relative imports resolve from `cwd`. */
+/**
+ * `d2 --target '' - -`: generated text in, SVG of the root board out.
+ * An empty target renders the root board alone, so a file with layers,
+ * scenarios, or steps does not fail with "multiboard output cannot be written
+ * to stdout". A file with one board matches `d2 - -`. No other flags, so
+ * `vars: { d2-config }` decides theme, layout, pad, and sketch. Relative
+ * imports resolve from `cwd`.
+ */
 export async function renderSvg(bin: string, d2: string, cwd: string, signal?: AbortSignal): Promise<RenderResult> {
-  const run = await runD2(bin, ["-", "-"], { input: d2, cwd, signal, timeoutMs: RENDER_TIMEOUT_MS, env: previewEnv(process.env) });
+  const run = await runD2(bin, ["--target", "", "-", "-"], { input: d2, cwd, signal, timeoutMs: RENDER_TIMEOUT_MS, env: previewEnv(process.env) });
   if (signal?.aborted) return { ok: false, aborted: true, message: "cancelled", issues: [] };
   if (run.status === 0 && run.stdout.includes("<svg")) {
     if (Buffer.byteLength(run.stdout) > MAX_SVG_BYTES) {
@@ -138,6 +145,110 @@ export async function renderSvg(bin: string, d2: string, cwd: string, signal?: A
   if (run.status === null && run.error) return { ok: false, message: `d2: ${run.error.message.split("\n")[0]}`, issues: [] };
   const parsed = parseRenderError(run.stderr || run.stdout);
   return { ok: false, message: parsed.message, issues: parsed.issues };
+}
+
+/**
+ * Rectangles for internal board links in a single-board SVG.
+ * d2 writes those links as `href="root"` or `href="root.layers.name"`.
+ * Fractions are of the outer diagram, so they sit on the preview image at any zoom.
+ */
+export function svgBoardHotspots(svg: string): PreviewHotspot[] {
+  const tags = [...svg.matchAll(/<svg\b[^>]*>/g)].map((match) => match[0]);
+  const outer = tags[0] ? svgFrame(tags[0]) : null;
+  if (!outer || !(outer.vw > 0) || !(outer.vh > 0)) return [];
+  const inner = tags[1] ? svgFrame(tags[1]) : null;
+  const spots: PreviewHotspot[] = [];
+  const open = /<a\b([^>]*)>/g;
+  let match: RegExpExecArray | null;
+  while ((match = open.exec(svg))) {
+    const href = svgAttr(match[1], "href") ?? svgAttr(match[1], "xlink:href");
+    const target = boardTargetFromHref(href ? decodeXml(href) : "");
+    if (target == null) continue;
+    const close = svg.indexOf("</a>", match.index);
+    if (close < 0) continue;
+    const body = svg.slice(match.index, close);
+    const rect = /<rect\b([^>]*)>/i.exec(body);
+    if (!rect) continue;
+    const x = svgNum(svgAttr(rect[1], "x"));
+    const y = svgNum(svgAttr(rect[1], "y"));
+    const w = svgNum(svgAttr(rect[1], "width"));
+    const h = svgNum(svgAttr(rect[1], "height"));
+    if (w == null || h == null || w <= 0 || h <= 0) continue;
+    const mapped = mapRect(x ?? 0, y ?? 0, w, h, inner, outer);
+    if (mapped) spots.push({ target, ...mapped });
+  }
+  return spots;
+}
+
+function boardTargetFromHref(href: string): string | null {
+  if (href === "root") return "";
+  if (href.startsWith("root.")) return href.slice("root.".length);
+  return null;
+}
+
+function svgFrame(tag: string): { vx: number; vy: number; vw: number; vh: number; px: number; py: number; pw: number; ph: number } | null {
+  const box = svgAttr(tag, "viewBox")?.trim().split(/[\s,]+/).map(Number);
+  const width = svgNum(svgAttr(tag, "width"));
+  const height = svgNum(svgAttr(tag, "height"));
+  const view = box && box.length === 4 && box[2] > 0 && box[3] > 0 && box.every(Number.isFinite) ? box : null;
+  const pw = width && width > 0 ? width : view?.[2];
+  const ph = height && height > 0 ? height : view?.[3];
+  if (!pw || !ph) return null;
+  return {
+    vx: view?.[0] ?? 0,
+    vy: view?.[1] ?? 0,
+    vw: view?.[2] ?? pw,
+    vh: view?.[3] ?? ph,
+    px: svgNum(svgAttr(tag, "x")) ?? 0,
+    py: svgNum(svgAttr(tag, "y")) ?? 0,
+    pw,
+    ph,
+  };
+}
+
+function mapRect(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  inner: ReturnType<typeof svgFrame>,
+  outer: NonNullable<ReturnType<typeof svgFrame>>,
+): { x: number; y: number; w: number; h: number } | null {
+  let left = x;
+  let top = y;
+  let width = w;
+  let height = h;
+  if (inner && inner.vw > 0 && inner.vh > 0) {
+    left = ((x - inner.vx) / inner.vw) * inner.pw + inner.px;
+    top = ((y - inner.vy) / inner.vh) * inner.ph + inner.py;
+    width = (w / inner.vw) * inner.pw;
+    height = (h / inner.vh) * inner.ph;
+  }
+  const fx = (left - outer.vx) / outer.vw;
+  const fy = (top - outer.vy) / outer.vh;
+  const fw = width / outer.vw;
+  const fh = height / outer.vh;
+  if (![fx, fy, fw, fh].every(Number.isFinite) || fw <= 0 || fh <= 0) return null;
+  return { x: fx, y: fy, w: fw, h: fh };
+}
+
+function svgAttr(tag: string, name: string): string | undefined {
+  return new RegExp(`(?:^|\\s)(?:xlink:)?${name}\\s*=\\s*"([^"]*)"`, "i").exec(tag)?.[1];
+}
+
+function svgNum(value: string | undefined): number | null {
+  if (value == null || !/^[-+]?\d*\.?\d+(px)?$/.test(value.trim())) return null;
+  const parsed = Number.parseFloat(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function decodeXml(text: string): string {
+  return text
+    .replace(/&#34;|&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
 }
 
 /** The drawing's size in CSS pixels: the outer `width` and `height` if present, else its viewBox. */
@@ -181,20 +292,46 @@ export interface ViewState {
   y: number;
 }
 
+/** One board in the preview's navigation tree. `target` is a D2 `--target` path; the root is empty. */
+export interface PreviewBoardNode {
+  kind: string;
+  name: string;
+  target: string;
+  children: PreviewBoardNode[];
+}
+
+/** A clickable rectangle over an internal board link in the rendered diagram, in fractions of its size. */
+export interface PreviewHotspot {
+  target: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export type PreviewMessage =
-  | { type: "svg"; base64: string; width?: number; height?: number; view?: ViewState }
+  | { type: "svg"; base64: string; width?: number; height?: number; view?: ViewState; boards?: PreviewBoardNode | null; links?: PreviewHotspot[] }
+  | { type: "boards"; boards: PreviewBoardNode | null }
   | { type: "error"; text: string }
   | { type: "note"; text: string };
 
 export type PreviewZoomAction = "in" | "out" | "actual" | "fit";
 
 /** Messages the page sends the extension. The page cannot write files; it only asks. */
-export type PageMessage = { type: "ready" } | { type: "refresh" } | { type: "save" } | { type: "view"; view: ViewState };
+export type PageMessage =
+  | { type: "ready" }
+  | { type: "refresh" }
+  | { type: "save" }
+  | { type: "view"; view: ViewState }
+  | { type: "board"; target: string };
 
 export function parsePageMessage(data: unknown): PageMessage | null {
   if (!data || typeof data !== "object") return null;
   const m = data as Record<string, unknown>;
   if (m.type === "ready" || m.type === "refresh" || m.type === "save") return { type: m.type };
+  if (m.type === "board" && typeof m.target === "string" && m.target.length <= 2048 && !/[\u0000-\u001f]/.test(m.target)) {
+    return { type: "board", target: m.target };
+  }
   if (m.type === "view" && m.view && typeof m.view === "object") {
     const v = m.view as Record<string, unknown>;
     const num = (n: unknown) => (typeof n === "number" && Number.isFinite(n) ? n : 0);
@@ -226,8 +363,33 @@ const PAGE_CSS = `
   #viewport.stale img { opacity: 0.45; }
   #viewport[hidden] { display: none; }
   #stage { display: grid; box-sizing: border-box; min-width: 100%; min-height: 100%; width: max-content; padding: 12px; }
-  img { display: block; margin: auto; max-width: none; user-select: none; }
+  #frame { position: relative; width: fit-content; margin: auto; }
+  img { display: block; margin: 0; max-width: none; user-select: none; }
+  #hotspots { position: absolute; inset: 0; }
+  #hotspots button { position: absolute; margin: 0; padding: 0; border: 0; background: transparent; min-width: 0; }
+  #hotspots button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
   #empty { padding: 24px; color: var(--vscode-descriptionForeground); }
+  #workspace { flex: 1; min-height: 0; display: flex; }
+  #boards { flex: none; width: 220px; min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--vscode-panel-border); background: var(--vscode-sideBar-background, transparent); }
+  #boards.collapsed { width: 32px; }
+  #boards.collapsed #board-tree { display: none; }
+  #boards-head { flex: none; display: flex; align-items: center; gap: 4px; padding: 4px 6px; border-bottom: 1px solid var(--vscode-panel-border); }
+  #boards-title { flex: 1; font-size: 12px; color: var(--vscode-descriptionForeground); }
+  #boards.collapsed #boards-title { display: none; }
+  #board-toggle { min-width: 0; padding: 0 6px; }
+  #board-tree { flex: 1; overflow: auto; margin: 0; padding: 4px 0 8px; list-style: none; }
+  #board-tree ul { margin: 0; padding: 0 0 0 14px; list-style: none; }
+  .board-row { display: flex; align-items: center; gap: 2px; min-width: 0; }
+  .twist, .twist-spacer { flex: none; width: 16px; min-width: 16px; padding: 0; }
+  .board-name { flex: 1; min-width: 0; display: flex; gap: 6px; align-items: baseline; text-align: left; background: transparent; border-color: transparent; }
+  .board-name[aria-current="true"] { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); }
+  .kind-label { flex: none; font-size: 11px; color: var(--vscode-descriptionForeground); }
+  .board-name[aria-current="true"] .kind-label { color: inherit; }
+  .board-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #maincol { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  #crumbs { flex: none; display: flex; flex-wrap: wrap; gap: 2px; align-items: center; min-height: 24px; padding: 2px 8px; border-bottom: 1px solid var(--vscode-panel-border); }
+  #crumbs button { background: transparent; border-color: transparent; padding: 0 2px; }
+  #crumbs .sep { color: var(--vscode-descriptionForeground); }
 `;
 
 const PAGE_JS = `
@@ -245,6 +407,136 @@ const PAGE_JS = `
   // still null). Those commands are kept and run once the image is shown. A refresh must not
   // clear a view report that is still waiting to be sent.
   let pending = [];
+  const treeRoot = $("board-tree"), crumbs = $("crumbs"), hotspots = $("hotspots"), boardsPanel = $("boards"), boardToggle = $("board-toggle");
+  let boards = null;
+  const closed = new Set();
+  const shownTarget = "";
+
+  function postBoard(target) {
+    if (typeof target !== "string") return;
+    api.postMessage({ type: "board", target: target });
+  }
+  function boardText(node) {
+    if (!node || node.kind === "root" || !node.name) return "root";
+    return node.kind + " " + node.name;
+  }
+  function addBoard(node, list) {
+    if (!node || typeof node !== "object" || typeof node.target !== "string") return;
+    const li = document.createElement("li");
+    const row = document.createElement("div");
+    row.className = "board-row";
+    const kids = Array.isArray(node.children) ? node.children : [];
+    if (kids.length) {
+      const twist = document.createElement("button");
+      twist.type = "button";
+      twist.className = "twist";
+      const open = !closed.has(node.target);
+      twist.textContent = open ? "\u25be" : "\u25b8";
+      twist.setAttribute("aria-expanded", String(open));
+      twist.setAttribute("aria-label", (open ? "Collapse " : "Expand ") + boardText(node));
+      twist.addEventListener("click", () => {
+        if (closed.has(node.target)) closed.delete(node.target);
+        else closed.add(node.target);
+        renderBoards();
+      });
+      row.append(twist);
+    } else {
+      const spacer = document.createElement("span");
+      spacer.className = "twist-spacer";
+      row.append(spacer);
+    }
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "board-name";
+    const kind = document.createElement("span");
+    kind.className = "kind-label";
+    kind.textContent = typeof node.kind === "string" ? node.kind : "board";
+    btn.append(kind);
+    if (node.kind !== "root" && node.name) {
+      const label = document.createElement("span");
+      label.className = "board-label";
+      label.textContent = node.name;
+      btn.append(label);
+    }
+    if (node.target === shownTarget) btn.setAttribute("aria-current", "true");
+    btn.addEventListener("click", () => postBoard(node.target));
+    row.append(btn);
+    li.append(row);
+    if (kids.length && !closed.has(node.target)) {
+      const ul = document.createElement("ul");
+      for (const child of kids) addBoard(child, ul);
+      li.append(ul);
+    }
+    list.append(li);
+  }
+  function renderBoards() {
+    treeRoot.replaceChildren();
+    if (boards) addBoard(boards, treeRoot);
+  }
+  function renderCrumbs() {
+    crumbs.replaceChildren();
+    const path = [];
+    const find = (node, acc) => {
+      if (!node || typeof node.target !== "string") return false;
+      const next = acc.concat(node);
+      if (node.target === shownTarget) {
+        for (const item of next) path.push(item);
+        return true;
+      }
+      const kids = Array.isArray(node.children) ? node.children : [];
+      for (const child of kids) if (find(child, next)) return true;
+      return false;
+    };
+    if (boards) find(boards, []);
+    path.forEach((node, index) => {
+      if (index) {
+        const sep = document.createElement("span");
+        sep.className = "sep";
+        sep.textContent = "/";
+        crumbs.append(sep);
+      }
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = boardText(node);
+      btn.addEventListener("click", () => postBoard(node.target));
+      crumbs.append(btn);
+    });
+  }
+  function placeLinks(links) {
+    hotspots.replaceChildren();
+    if (!Array.isArray(links)) return;
+    for (const link of links) {
+      if (!link || typeof link.target !== "string") continue;
+      if (![link.x, link.y, link.w, link.h].every((n) => typeof n === "number" && isFinite(n))) continue;
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "hotspot";
+      b.style.left = (link.x * 100) + "%";
+      b.style.top = (link.y * 100) + "%";
+      b.style.width = (link.w * 100) + "%";
+      b.style.height = (link.h * 100) + "%";
+      b.setAttribute("aria-label", link.target ? "Board " + link.target : "Root board");
+      b.addEventListener("mousedown", (e) => e.stopPropagation());
+      b.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        postBoard(link.target);
+      });
+      hotspots.append(b);
+    }
+  }
+  function setBoards(next) {
+    boards = next && typeof next === "object" ? next : null;
+    renderBoards();
+    renderCrumbs();
+  }
+  boardToggle.addEventListener("click", () => {
+    const collapsed = boardsPanel.classList.toggle("collapsed");
+    boardToggle.setAttribute("aria-expanded", String(!collapsed));
+    boardToggle.textContent = collapsed ? "Show" : "Hide";
+    boardToggle.title = collapsed ? "Show boards" : "Hide boards";
+    if (mode === "fit") apply();
+  });
 
   function sendView() {
     api.postMessage({ type: "view", view: { mode, zoom, x: viewport.scrollLeft, y: viewport.scrollTop } });
@@ -390,7 +682,11 @@ const PAGE_JS = `
   window.addEventListener("message", (event) => {
     const m = event.data;
     if (!m || typeof m !== "object") return;
-    if (m.type === "svg" && typeof m.base64 === "string") show(m);
+    if (m.type === "svg" && typeof m.base64 === "string") {
+      if (Object.prototype.hasOwnProperty.call(m, "boards")) setBoards(m.boards);
+      placeLinks(m.links);
+      show(m);
+    } else if (m.type === "boards") setBoards(m.boards);
     else if (m.type === "error" && typeof m.text === "string") {
       msg.className = "error";
       msg.textContent = m.text;
@@ -458,9 +754,21 @@ export function previewHtml(nonce: string): string {
   <button id="refresh" type="button" title="Render again and re-read imported .d2 files">Refresh</button>
   <button id="save" type="button" title="Save the diagram as an SVG file" disabled>Save SVG</button>
 </div>
+<div id="workspace">
+<aside id="boards" aria-label="Boards">
+  <div id="boards-head">
+    <span id="boards-title">Boards</span>
+    <button id="board-toggle" type="button" aria-expanded="true" aria-controls="board-tree" title="Hide boards">Hide</button>
+  </div>
+  <ul id="board-tree"></ul>
+</aside>
+<div id="maincol">
+<nav id="crumbs" aria-label="Board"></nav>
 <div id="msg" role="status"></div>
-<div id="viewport" tabindex="0" hidden aria-label="Diagram. Drag to pan. Arrow keys scroll."><div id="stage"><img id="img" alt="Diagram preview"></div></div>
+<div id="viewport" tabindex="0" hidden aria-label="Diagram. Drag to pan. Arrow keys scroll."><div id="stage"><div id="frame"><img id="img" alt="Diagram preview"><div id="hotspots"></div></div></div></div>
 <div id="empty">Rendering...</div>
+</div>
+</div>
 <script nonce="${nonce}">${PAGE_JS}</script>
 </body>
 </html>

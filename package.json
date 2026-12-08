@@ -23,6 +23,6 @@
     "d2t": "node bin/d2t.mjs",
     "cheatsheet:pdf": "node --experimental-strip-types editors/vscode/scripts/cheatsheet-pdf.ts",
     "demo:gif": "node --experimental-strip-types scripts/demo/gif.mjs",
-    "test": "node --experimental-strip-types --test src/compiler.test.ts src/cli.test.ts src/evaluate.test.ts src/calc.test.ts src/pipeline.test.ts src/style.test.ts src/style-boards.test.ts src/docs.test.ts editors/vscode/test/manifest.test.ts editors/vscode/test/d2.test.ts editors/vscode/test/policy.test.ts editors/vscode/test/preview.test.ts editors/vscode/test/snippets.test.ts editors/vscode/test/page.browser.test.ts editors/vscode/scripts/changelog.test.ts editors/vscode/scripts/pack-restore.test.ts .github/scripts/cut-release.test.ts"
+    "test": "node --experimental-strip-types --test src/compiler.test.ts src/cli.test.ts src/evaluate.test.ts src/calc.test.ts src/pipeline.test.ts src/style.test.ts src/style-boards.test.ts src/board-tree.test.ts src/docs.test.ts editors/vscode/test/manifest.test.ts editors/vscode/test/d2.test.ts editors/vscode/test/policy.test.ts editors/vscode/test/preview.test.ts editors/vscode/test/snippets.test.ts editors/vscode/test/page.browser.test.ts editors/vscode/scripts/changelog.test.ts editors/vscode/scripts/pack-restore.test.ts .github/scripts/cut-release.test.ts"
   }
 }

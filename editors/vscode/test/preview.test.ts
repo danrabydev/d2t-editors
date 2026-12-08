@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -16,6 +17,7 @@ import {
   renderSvg,
   resolveD2Import,
   scanD2Imports,
+  svgBoardHotspots,
   svgSize,
 } from "../src/preview-core.ts";
 import { VIEW_EXPORTS, VIEW_JS } from "../src/preview-view.ts";
@@ -95,14 +97,14 @@ test("the preview page has a strict CSP and never embeds diagram data", () => {
 test("renderSvg runs d2 with the file's folder as the working directory", { skip: win }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "d2t-render-"));
   const spy = join(dir, "d2");
-  writeFileSync(spy, '#!/bin/sh\npwd > "$0.cwd"\necho "$@" > "$0.args"\ncat > "$0.stdin"\necho "<svg></svg>"\n');
+  writeFileSync(spy, '#!/bin/sh\npwd > "$0.cwd"\nprintf "%s\\n" "$@" > "$0.args"\ncat > "$0.stdin"\necho "<svg></svg>"\n');
   chmodSync(spy, 0o755);
   const work = join(dir, "My Folder");
   mkdirSync(work);
   const result = await renderSvg(spy, "a -> b\n", work);
   assert.ok(result.ok);
   const read = (ext: string) => (readdirSync(dir).includes(`d2.${ext}`) ? readFileSync(join(dir, `d2.${ext}`), "utf8") : "");
-  assert.equal(read("args").trim(), "- -");
+  assert.equal(read("args"), "--target\n\n-\n-\n");
   assert.equal(read("stdin"), "a -> b\n");
   assert.ok(read("cwd").trim().endsWith("My Folder"));
 });
@@ -209,6 +211,11 @@ test("messages from the page are validated, and the page can only ask", () => {
   assert.deepEqual(parsePageMessage({ type: "refresh" }), { type: "refresh" });
   assert.deepEqual(parsePageMessage({ type: "save" }), { type: "save" });
   assert.deepEqual(parsePageMessage({ type: "save", path: "/etc/passwd" }), { type: "save" }, "a path from the page is ignored");
+  assert.deepEqual(parsePageMessage({ type: "board", target: "layers.night" }), { type: "board", target: "layers.night" });
+  assert.deepEqual(parsePageMessage({ type: "board", target: "" }), { type: "board", target: "" });
+  assert.deepEqual(parsePageMessage({ type: "board", target: "layers.night", path: "/tmp/x" }), { type: "board", target: "layers.night" });
+  assert.equal(parsePageMessage({ type: "board", target: 1 }), null);
+  assert.equal(parsePageMessage({ type: "board", target: "a\nb" }), null);
   assert.deepEqual(parsePageMessage({ type: "view", view: { mode: "manual", zoom: 2, x: 5, y: 6 } }), { type: "view", view: { mode: "manual", zoom: 2, x: 5, y: 6 } });
   assert.equal(parsePageMessage({ type: "view", view: { zoom: 0 } }), null);
   for (const bad of [null, undefined, 3, "save", [], { type: "write" }, { type: "view" }]) assert.equal(parsePageMessage(bad), null);
@@ -216,7 +223,9 @@ test("messages from the page are validated, and the page can only ask", () => {
 
 test("the page has the toolbar, and it cannot write files or load anything remote", () => {
   const html = previewHtml("n0nce");
-  for (const id of ["zoom-out", "zoom-in", "fit", "actual", "refresh", "save"]) assert.match(html, new RegExp(`id="${id}"`), id);
+  for (const id of ["zoom-out", "zoom-in", "fit", "actual", "refresh", "save", "board-tree", "crumbs", "hotspots", "boards"]) {
+    assert.match(html, new RegExp(`id="${id}"`), id);
+  }
   assert.match(html, /id="save"[^>]*disabled/, "Save SVG starts disabled");
   assert.ok(!/https?:\/\//.test(html.replace(/xmlns="[^"]*"/g, "")), "no URLs in the page");
   assert.ok(!/\bsrc="(?!data:)/.test(html.replace(/<img id="img"[^>]*>/, "")), "no external src");
@@ -224,7 +233,8 @@ test("the page has the toolbar, and it cannot write files or load anything remot
   const script = /<script nonce="n0nce">([\s\S]*)<\/script>/.exec(html)?.[1] as string;
   assert.ok(script);
   assert.doesNotThrow(() => new Function("acquireVsCodeApi", script), "the page script parses");
-  assert.equal(script.includes("postMessage({ type: \"save\" })"), true);
+  assert.equal(script.includes('postMessage({ type: "save" })'), true);
+  assert.equal(script.includes('postMessage({ type: "board", target: target })'), true);
 });
 
 test("svgSize reads width and height, or the viewBox d2 writes", () => {
@@ -256,10 +266,10 @@ test("the preview drops every D2_ variable so d2-config in the file decides", ()
   assert.deepEqual(clean, { PATH: "/bin", HOME: "/h" });
 });
 
-test("renderSvg passes no flags and no D2_ variables, so vars d2-config is not overridden", { skip: win }, async () => {
+test("renderSvg passes only an empty --target and no D2_ variables, so vars d2-config is not overridden", { skip: win }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "d2t-render-env-"));
   const spy = join(dir, "d2");
-  writeFileSync(spy, '#!/bin/sh\necho "argc=$# args=$*" > "$0.log"\nenv | grep -i "^D2_" >> "$0.log"\ncat > /dev/null\necho "<svg></svg>"\n');
+  writeFileSync(spy, '#!/bin/sh\nprintf "argc=%s\\n" "$#" > "$0.log"\nprintf "arg=%s\\n" "$@" >> "$0.log"\nenv | grep -i "^D2_" >> "$0.log"\ncat > /dev/null\necho "<svg></svg>"\n');
   chmodSync(spy, 0o755);
   const saved = { ...process.env };
   Object.assign(process.env, { D2_THEME: "4", D2_LAYOUT: "elk", D2_PAD: "1", D2_SKETCH: "true", D2_DARK_THEME: "200" });
@@ -269,7 +279,7 @@ test("renderSvg passes no flags and no D2_ variables, so vars d2-config is not o
     for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
     Object.assign(process.env, saved);
   }
-  assert.equal(readFileSync(`${spy}.log`, "utf8").trim(), "argc=2 args=- -");
+  assert.equal(readFileSync(`${spy}.log`, "utf8"), "argc=4\narg=--target\narg=\narg=-\narg=-\n");
 });
 
 test("d2-config in the file wins: theme, pad, sketch, layout and dark theme, even with D2_ variables set", { skip: !REAL_D2 || win }, async () => {
@@ -301,10 +311,41 @@ test("d2-config in the file wins: theme, pad, sketch, layout and dark theme, eve
     const bad = await renderSvg(REAL_D2 as string, config("    bogus: 1"), dir);
     assert.ok(!bad.ok);
     assert.match(bad.message, /not a valid config/);
+    const single = "x: X\ny: Y\nx -> y\n";
+    const direct = spawnSync(REAL_D2 as string, ["-", "-"], { input: single, encoding: "utf8", cwd: dir });
+    assert.equal(await run(single), direct.stdout, "one board matches d2 with no --target");
+    const multi = "api: API { link: layers.night }\nlayers: {\n  night: { cache: Cache }\n}\n";
+    const drawn = await run(multi);
+    assert.match(drawn, /API/);
+    assert.equal(drawn.includes(">Cache<"), false);
+    const spots = svgBoardHotspots(drawn);
+    assert.ok(spots.some((spot) => spot.target === "layers.night" && spot.w > 0 && spot.h > 0), JSON.stringify(spots));
   } finally {
     for (const [key, value] of Object.entries(saved)) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
   }
+});
+
+test("svgBoardHotspots maps a root link through d2's nested viewBox and skips ordinary urls", () => {
+  const svg = [
+    '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 238 85">',
+    '<svg width="238" height="85" viewBox="-1 -18 238 85">',
+    '<a href="root.layers.&#34;a.b&#34;" xlink:href="root.layers.&#34;a.b&#34;"><g><rect x="0" y="0" width="69" height="66"/></g></a>',
+    '<a href="https://example.com"><rect x="1" y="1" width="4" height="4"/></a>',
+    '<a href="root"><rect x="10" y="0" width="20" height="10"/></a>',
+    "</svg></svg>",
+  ].join("");
+  const spots = svgBoardHotspots(svg);
+  assert.deepEqual(
+    spots.map((spot) => spot.target),
+    ['layers."a.b"', ""],
+  );
+  assert.ok(Math.abs(spots[0].x - 1 / 238) < 1e-9);
+  assert.ok(Math.abs(spots[0].y - 18 / 85) < 1e-9);
+  assert.ok(Math.abs(spots[0].w - 69 / 238) < 1e-9);
+  assert.ok(Math.abs(spots[0].h - 66 / 85) < 1e-9);
+  assert.ok(Math.abs(spots[1].x - 11 / 238) < 1e-9);
+  assert.ok(Math.abs(spots[1].y - 18 / 85) < 1e-9);
 });

@@ -1,0 +1,369 @@
+/**
+ * Board navigation tree for compiled D2 text.
+ *
+ * `layers` start blank. `scenarios` inherit from their parent board. `steps`
+ * inherit from the previous step, and the first step inherits from the parent
+ * board. One board may hold all three, and boards nest. This module only reads
+ * the text: it does not apply that inheritance. A `.d2t` spread is visible
+ * when d2t has already inserted it. A `.d2` import left for d2 is not followed.
+ *
+ * Target paths use D2 v0.10.1 `--target` syntax. The root path is empty.
+ * A name that contains `.`, whitespace, or another character D2 will not take
+ * unquoted is quoted, so `layers."a.b"` is the path for a board named `a.b`.
+ * In a link, `_` is the parent board. A link that does not name a board is
+ * marked unresolved.
+ */
+
+import { isNullLiteral, parseD2, type Board, type BoardModel, type BoardNamePart, type Field } from "./d2-board.ts";
+
+export type BoardKind = "root" | "layer" | "scenario" | "step";
+
+export interface BoardSourcePosition {
+  offset: number;
+  line: number;
+  column: number;
+}
+
+export interface BoardLink {
+  /** Value after `link:`, trimmed, as written. */
+  raw: string;
+  /** `--target` path of the board this link names. Null when it does not resolve. */
+  target: string | null;
+  unresolved: boolean;
+  offset: number;
+}
+
+export interface BoardTreeNode {
+  kind: BoardKind;
+  /** Unquoted board name. The root name is empty. */
+  name: string;
+  /** D2 `--target` path. The root path is empty. */
+  target: string;
+  position: BoardSourcePosition | null;
+  children: BoardTreeNode[];
+  links: BoardLink[];
+}
+
+/** The tree the preview shows. Positions and link offsets stay on `BoardTreeNode`. */
+export interface BoardView {
+  kind: BoardKind;
+  name: string;
+  target: string;
+  children: BoardView[];
+}
+
+interface Built extends BoardTreeNode {
+  parent: Built | null;
+}
+
+interface PendingLink {
+  node: Built;
+  raw: string;
+  offset: number;
+}
+
+interface KeySeg {
+  text: string;
+  quoted: boolean;
+}
+
+const BOARD_KEYWORDS = new Set(["layers", "scenarios", "steps"]);
+
+/** Characters D2 treats as special in an unquoted key. A single `-` is allowed. */
+const KEY_SPECIAL = new Set(["#", ";", "\n", "\\", "{", "}", "[", "]", "'", '"', "|", ":", ".", "-", "<", ">", "*", "&", "(", ")", "@"]);
+
+export function parseBoardTree(d2: string): BoardTreeNode {
+  const model = parseD2(d2);
+  return treeFromModel(model, d2);
+}
+
+export function boardView(node: BoardTreeNode): BoardView {
+  return { kind: node.kind, name: node.name, target: node.target, children: node.children.map(boardView) };
+}
+
+function treeFromModel(model: BoardModel, text: string): BoardTreeNode {
+  const root = makeNode("root", "", "", null, null);
+  const placed = new Map<Board, Built>();
+  const pending: PendingLink[] = [];
+  const base = model.boards[0];
+  if (base) {
+    placed.set(base, root);
+    pending.push(...rawLinks(base, root));
+  }
+  for (const board of model.boards) {
+    if (board.kind === "base") continue;
+    const parentModel = board.parent == null ? base : model.boards[board.parent];
+    const parent = (parentModel && placed.get(parentModel)) || root;
+    const leaf = ensureChain(parent, board.kind, board.nameParts, positionAt(text, board.nameAt));
+    placed.set(board, leaf);
+    pending.push(...rawLinks(board, leaf));
+  }
+  for (const link of pending) {
+    const resolved = resolveLink(link.raw, link.offset, link.node, root);
+    if (resolved) link.node.links.push(resolved);
+  }
+  for (const node of flatten(root)) node.links.sort((a, b) => a.offset - b.offset || a.raw.localeCompare(b.raw));
+  return strip(root);
+}
+
+function makeNode(kind: BoardKind, name: string, target: string, parent: Built | null, position: BoardSourcePosition | null): Built {
+  return { kind, name, target, position, children: [], links: [], parent };
+}
+
+function ensureChain(parent: Built, kind: BoardKind, parts: BoardNamePart[], position: BoardSourcePosition | null): Built {
+  const steps = chainSteps(kind, parts);
+  let node = parent;
+  for (const step of steps) {
+    const existing = node.children.find((child) => child.kind === step.kind && child.name === step.name) as Built | undefined;
+    if (existing) {
+      node = existing;
+      continue;
+    }
+    const target = childTarget(node.target, step.kind, step.name);
+    const created = makeNode(step.kind, step.name, target, node, position);
+    node.children.push(created);
+    node = created;
+  }
+  return node;
+}
+
+/** The first segment is this board's name. A later unquoted `layers`, `scenarios`, or `steps` opens the next board. */
+function chainSteps(kind: BoardKind, parts: BoardNamePart[]): { kind: BoardKind; name: string }[] {
+  if (!parts.length) return [];
+  const steps = [{ kind, name: parts[0].text }];
+  let i = 1;
+  while (i + 1 < parts.length) {
+    const keyword = parts[i];
+    const nested = keywordKind(keyword);
+    if (!nested) break;
+    steps.push({ kind: nested, name: parts[i + 1].text });
+    i += 2;
+  }
+  return steps;
+}
+
+function keywordKind(part: BoardNamePart): BoardKind | null {
+  if (part.quoted) return null;
+  const text = part.text.toLowerCase();
+  if (text === "layers") return "layer";
+  if (text === "scenarios") return "scenario";
+  if (text === "steps") return "step";
+  return null;
+}
+
+function childTarget(parent: string, kind: BoardKind, name: string): string {
+  const keyword = kind === "layer" ? "layers" : kind === "scenario" ? "scenarios" : "steps";
+  const piece = `${keyword}.${formatTargetSegment(name)}`;
+  return parent ? `${parent}.${piece}` : piece;
+}
+
+export function formatTargetSegment(text: string): string {
+  if (!segmentNeedsQuotes(text)) return text;
+  if (text.includes("\n") || !text.includes('"')) {
+    return `"${text.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\r/g, "\\r").replace(/\n/g, "\\n")}"`;
+  }
+  return `'${text.replace(/'/g, "''").replace(/\r/g, "\\r").replace(/\n/g, "\\n")}'`;
+}
+
+function segmentNeedsQuotes(text: string): boolean {
+  if (text === "" || /\s/u.test(text)) return true;
+  const chars = [...text];
+  for (let i = 0; i < chars.length; i++) {
+    const ch = chars[i];
+    if (ch === "-" && i + 1 < chars.length && chars[i + 1] !== "-") continue;
+    if (KEY_SPECIAL.has(ch)) return true;
+  }
+  return false;
+}
+
+function rawLinks(board: Board, node: Built): PendingLink[] {
+  const found: PendingLink[] = [];
+  const push = (value: string, offset: number) => found.push({ node, raw: value.trim(), offset });
+  for (const field of board.rootFields) {
+    if (field.path === "link" && !isNullLiteral(field.value)) push(field.value, field.offset);
+  }
+  for (const shape of board.nodes) pushField(board, shape.fields, shape.classes, shape.offset, push);
+  for (const edge of board.edges) pushField(board, edge.fields, edge.classes, edge.offset, push);
+  return found;
+}
+
+function pushField(
+  board: Board,
+  fields: Field[],
+  classes: string[],
+  at: number,
+  push: (value: string, offset: number) => void,
+): void {
+  const direct = fields.find((field) => field.path === "link");
+  if (direct) {
+    if (!isNullLiteral(direct.value)) push(direct.value, direct.offset);
+    return;
+  }
+  let fromClass: Field | undefined;
+  for (const name of classes) {
+    const link = board.classDefs.get(name.toLowerCase())?.find((field) => field.path === "link" && !isNullLiteral(field.value));
+    if (link) fromClass = link;
+  }
+  if (fromClass) push(fromClass.value, at);
+}
+
+function resolveLink(raw: string, offset: number, from: Built, root: Built): BoardLink | null {
+  const text = unwrapQuoted(raw) ?? raw;
+  if (hasScheme(text)) return null;
+  const parsed = parseKey(text);
+  if (!parsed) {
+    if (looksLikeBoardLink(text) && !looksLikeUrl(text)) return { raw, target: null, unresolved: true, offset };
+    return null;
+  }
+  const head = parsed[0];
+  if (!head) return null;
+  if (!head.quoted && head.text === "root") {
+    if (parsed.length === 1) return { raw, target: root.target, unresolved: false, offset };
+    const second = parsed[1];
+    if (!second || second.quoted || !BOARD_KEYWORDS.has(second.text.toLowerCase())) return null;
+    return finish(raw, offset, walk(root, parsed.slice(1)), text);
+  }
+  if (!head.quoted && (head.text === "_" || BOARD_KEYWORDS.has(head.text.toLowerCase()))) {
+    let scope: Built = from;
+    let i = 0;
+    while (i < parsed.length && !parsed[i].quoted && parsed[i].text === "_") {
+      if (!scope.parent) return { raw, target: null, unresolved: true, offset };
+      scope = scope.parent;
+      i++;
+    }
+    if (i === parsed.length) return { raw, target: scope.target, unresolved: false, offset };
+    return finish(raw, offset, walk(scope, parsed.slice(i)), text);
+  }
+  if (parsed.length === 1 && !head.quoted && from.parent) {
+    const sibling = from.parent.children.some((child) => child.kind === from.kind && child.name === head.text);
+    if (sibling) return { raw, target: null, unresolved: true, offset };
+  }
+  return null;
+}
+
+function finish(raw: string, offset: number, node: Built | null, text: string): BoardLink | null {
+  if (node) return { raw, target: node.target, unresolved: false, offset };
+  // `layers.html?download=1` is a URL that happens to start with a board keyword.
+  if (looksLikeUrl(text) && !text.startsWith("_.")) return null;
+  return { raw, target: null, unresolved: true, offset };
+}
+
+function walk(start: Built, parts: KeySeg[]): Built | null {
+  let node: Built = start;
+  let i = 0;
+  while (i < parts.length) {
+    if (i + 1 >= parts.length) return null;
+    const keyword = parts[i];
+    const name = parts[i + 1];
+    if (keyword.quoted || !BOARD_KEYWORDS.has(keyword.text.toLowerCase())) return null;
+    const kind = keyword.text.toLowerCase() === "layers" ? "layer" : keyword.text.toLowerCase() === "scenarios" ? "scenario" : "step";
+    const child = node.children.find((item) => item.kind === kind && item.name === name.text) as Built | undefined;
+    if (!child) return null;
+    node = child;
+    i += 2;
+  }
+  return node;
+}
+
+function looksLikeBoardLink(text: string): boolean {
+  const head = text.split(".", 1)[0]?.trim().toLowerCase() ?? "";
+  return head === "root" || head === "_" || BOARD_KEYWORDS.has(head);
+}
+
+function looksLikeUrl(text: string): boolean {
+  if (hasScheme(text)) return true;
+  return !text.includes('"') && !text.includes("'") && /[/?#]/.test(text);
+}
+
+function hasScheme(text: string): boolean {
+  return /^[A-Za-z][A-Za-z0-9+.-]*:/.test(text);
+}
+
+/** A value that is one quoted string, such as `"layers.api"`. A path with an inner quote stays as written. */
+function unwrapQuoted(text: string): string | null {
+  if (text.length < 2) return null;
+  const quote = text[0];
+  if ((quote !== '"' && quote !== "'") || text[text.length - 1] !== quote) return null;
+  const body = text.slice(1, -1);
+  if (quote === '"' && body.includes('"')) return null;
+  if (quote === "'" && body.includes("'")) return null;
+  return body.replace(/\\(.)/g, "$1");
+}
+
+function parseKey(text: string): KeySeg[] | null {
+  let i = 0;
+  const segs: KeySeg[] = [];
+  const skip = () => {
+    while (text[i] === " " || text[i] === "\t") i++;
+  };
+  const read = (): KeySeg | null => {
+    skip();
+    if (text[i] === '"' || text[i] === "'") {
+      const quote = text[i];
+      i++;
+      let body = "";
+      while (i < text.length && text[i] !== quote && text[i] !== "\n") {
+        if (text[i] === "\\" && i + 1 < text.length) {
+          body += text[i + 1];
+          i += 2;
+          continue;
+        }
+        body += text[i];
+        i++;
+      }
+      if (text[i] !== quote) return null;
+      i++;
+      return { text: body, quoted: true };
+    }
+    const start = i;
+    while (i < text.length && text[i] !== "." && text[i] !== " " && text[i] !== "\t") i++;
+    if (i === start) return null;
+    return { text: text.slice(start, i), quoted: false };
+  };
+  const first = read();
+  if (!first) return null;
+  segs.push(first);
+  for (;;) {
+    const save = i;
+    skip();
+    if (text[i] !== ".") {
+      i = save;
+      break;
+    }
+    i++;
+    const next = read();
+    if (!next) return null;
+    segs.push(next);
+  }
+  skip();
+  return i === text.length ? segs : null;
+}
+
+function positionAt(text: string, offset: number | null): BoardSourcePosition | null {
+  if (offset == null || offset < 0) return null;
+  let line = 1;
+  let column = 1;
+  const end = Math.min(offset, text.length);
+  for (let i = 0; i < end; i++) {
+    if (text[i] === "\n") {
+      line++;
+      column = 1;
+    } else column++;
+  }
+  return { offset, line, column };
+}
+
+function flatten(node: Built): Built[] {
+  return [node, ...node.children.flatMap((child) => flatten(child as Built))];
+}
+
+function strip(node: Built): BoardTreeNode {
+  return {
+    kind: node.kind,
+    name: node.name,
+    target: node.target,
+    position: node.position,
+    links: node.links,
+    children: node.children.map((child) => strip(child as Built)),
+  };
+}

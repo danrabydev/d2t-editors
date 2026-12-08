@@ -1,0 +1,297 @@
+import assert from "node:assert/strict";
+import { spawnSync, type SpawnSyncReturns } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { formatTargetSegment, parseBoardTree, type BoardTreeNode } from "./board-tree.ts";
+import { compile } from "./compiler.ts";
+import { TEST_D2 } from "./d2-bin.test-util.ts";
+import { resolveImportPath } from "./d2-board.ts";
+import type { ReadFile } from "./imports.ts";
+
+const readFile: ReadFile = (file) => {
+  try {
+    return { ok: true, text: readFileSync(file, "utf8") };
+  } catch {
+    return { ok: false, reason: "missing" };
+  }
+};
+
+function flat(node: BoardTreeNode): BoardTreeNode[] {
+  return [node, ...node.children.flatMap(flat)];
+}
+
+function byTarget(node: BoardTreeNode): Map<string, BoardTreeNode> {
+  return new Map(flat(node).map((item) => [item.target, item]));
+}
+
+test("a board path quotes names D2 will not take unquoted", () => {
+  assert.equal(formatTargetSegment("night"), "night");
+  assert.equal(formatTargetSegment("a-b"), "a-b");
+  assert.equal(formatTargetSegment("WIDTH"), "WIDTH");
+  assert.equal(formatTargetSegment("10"), "10");
+  assert.equal(formatTargetSegment("null"), "null");
+  assert.equal(formatTargetSegment("a/b"), "a/b");
+  assert.equal(formatTargetSegment("a.b"), '"a.b"');
+  assert.equal(formatTargetSegment("two words"), '"two words"');
+  assert.equal(formatTargetSegment("a--b"), '"a--b"');
+  assert.equal(formatTargetSegment("*"), '"*"');
+  assert.equal(formatTargetSegment(""), '""');
+  assert.equal(formatTargetSegment('has"q'), "'has\"q'");
+  assert.equal(formatTargetSegment(" lead"), '" lead"');
+});
+
+test("resolveImportPath matches Node for relative import specs", () => {
+  const from = path.join(tmpdir(), "d2t-board", "main.d2");
+  for (const spec of ["people.d2", "sub/box.d2", "../up.d2", "a/../b.d2"]) {
+    assert.equal(resolveImportPath(from, spec), path.resolve(path.dirname(from), spec), spec);
+  }
+});
+
+test("layers, scenarios, and steps on one board, in source order", () => {
+  const text = `# layers: { hidden: {} }
+"""
+layers: { commented: {} }
+"""
+api: API { link: layers.night }
+layers: {
+  # the night board
+  night: {
+    cache: Cache { link: _ }
+  }
+  "two words": { box: Box }
+}
+scenarios: {
+  quiet: { api.style.opacity: 0.4 }
+}
+steps: {
+  1: { note: One }
+  2: { note: Two { link: _.scenarios.quiet } }
+}
+`;
+  const tree = parseBoardTree(text);
+  assert.equal(tree.kind, "root");
+  assert.equal(tree.name, "");
+  assert.equal(tree.target, "");
+  assert.equal(tree.position, null);
+  assert.deepEqual(
+    tree.children.map((child) => [child.kind, child.name, child.target]),
+    [
+      ["layer", "night", "layers.night"],
+      ["layer", "two words", 'layers."two words"'],
+      ["scenario", "quiet", "scenarios.quiet"],
+      ["step", "1", "steps.1"],
+      ["step", "2", "steps.2"],
+    ],
+  );
+  assert.equal(tree.children.some((child) => child.name === "hidden" || child.name === "commented"), false);
+  const night = tree.children[0];
+  assert.equal(night.position?.line, text.slice(0, text.indexOf("night:")).split("\n").length);
+  assert.equal(night.position?.column, text.split("\n").find((line) => line.includes("night:"))?.indexOf("night")! + 1);
+  assert.deepEqual(
+    tree.links.map((link) => [link.raw, link.target, link.unresolved]),
+    [["layers.night", "layers.night", false]],
+  );
+  assert.deepEqual(
+    night.links.map((link) => [link.raw, link.target, link.unresolved]),
+    [["_", "", false]],
+  );
+  assert.deepEqual(tree.children[4].links.map((link) => [link.target, link.unresolved]), [["scenarios.quiet", false]]);
+});
+
+test("nested boards, dotted keys, and quoted names", () => {
+  const text = `layers: {
+  L: {
+    scenarios: {
+      hotfix: {
+        steps: {
+          2: { z: Z { link: _._ } }
+        }
+      }
+    }
+  }
+  "a.b": { q: Q { link: root.layers."a.b" } }
+  a.b: { y: Y }
+  a.c: { z: Z }
+  a.scenarios.s: { inner: Inner { link: root.layers."a.b" } }
+}
+scenarios: {
+  outer: {
+    c: C { link: layers.missing }
+    layers: {
+      inner: { d: D { link: root.layers.L } }
+    }
+    steps: {
+      1: { e: E { link: _.steps.2 } }
+      2: { f: F { link: root } }
+    }
+  }
+}
+steps: {
+  10: { g: G { link: "root.scenarios.outer" } }
+}
+`;
+  const tree = parseBoardTree(text);
+  const boards = byTarget(tree);
+  for (const target of [
+    "layers.L",
+    "layers.L.scenarios.hotfix",
+    "layers.L.scenarios.hotfix.steps.2",
+    'layers."a.b"',
+    "layers.a",
+    "layers.a.scenarios.s",
+    "scenarios.outer",
+    "scenarios.outer.layers.inner",
+    "scenarios.outer.steps.1",
+    "scenarios.outer.steps.2",
+    "steps.10",
+  ]) {
+    assert.ok(boards.has(target), target);
+  }
+  assert.equal(boards.get("layers.a")?.children.map((child) => child.target).join(","), "layers.a.scenarios.s");
+  const step = boards.get("layers.L.scenarios.hotfix.steps.2");
+  assert.deepEqual(step?.links.map((link) => link.target), ["layers.L"]);
+  assert.deepEqual(boards.get('layers."a.b"')?.links.map((link) => [link.raw, link.target, link.unresolved]), [
+    ['root.layers."a.b"', 'layers."a.b"', false],
+  ]);
+  assert.deepEqual(boards.get("layers.a.scenarios.s")?.links.map((link) => link.target), ['layers."a.b"']);
+  const outer = boards.get("scenarios.outer");
+  assert.equal(outer?.links[0].unresolved, true);
+  assert.equal(outer?.links[0].target, null);
+  assert.equal(outer?.links[0].raw, "layers.missing");
+  assert.deepEqual(boards.get("scenarios.outer.layers.inner")?.links.map((link) => link.target), ["layers.L"]);
+  assert.deepEqual(boards.get("scenarios.outer.steps.1")?.links.map((link) => link.target), ["scenarios.outer.steps.2"]);
+  assert.deepEqual(boards.get("scenarios.outer.steps.2")?.links.map((link) => link.target), [""]);
+  assert.deepEqual(boards.get("steps.10")?.links.map((link) => link.target), ["scenarios.outer"]);
+});
+
+test("parent _, root, urls, classes, and a removed link", () => {
+  const text = `classes: {
+  portal: { link: layers.night }
+}
+home: Home { class: portal }
+web: Web { link: https://example.com }
+file: File { link: ./layers.pdf }
+query: Query { link: layers.html?download=1 }
+gone: Gone { link: layers.night; link: null }
+layers: {
+  night: {
+    up: Up { link: _ }
+    bare: Bare { link: night }
+    sib: Sib { link: _.scenarios.quiet }
+  }
+}
+scenarios: {
+  quiet: {
+    back: Back { link: _ }
+    rel: Rel { link: layers.night }
+    abs: Abs { link: root.layers.night }
+  }
+}
+`;
+  const tree = parseBoardTree(text);
+  const boards = byTarget(tree);
+  assert.deepEqual(tree.links.map((link) => [link.raw, link.target, link.unresolved]), [["layers.night", "layers.night", false]]);
+  const night = boards.get("layers.night");
+  assert.deepEqual(
+    night?.links.map((link) => [link.raw, link.target, link.unresolved]),
+    [
+      ["_", "", false],
+      ["night", null, true],
+      ["_.scenarios.quiet", "scenarios.quiet", false],
+    ],
+  );
+  const quiet = boards.get("scenarios.quiet");
+  assert.deepEqual(
+    quiet?.links.map((link) => [link.raw, link.target, link.unresolved]),
+    [
+      ["_", "", false],
+      ["layers.night", null, true],
+      ["root.layers.night", "layers.night", false],
+    ],
+  );
+});
+
+test("an edge link and a link on the root are kept, and a bad path does not throw", () => {
+  const text = `a -> b: { link: steps.nope }
+steps: {
+  1: { x: X { link: _ } }
+}
+`;
+  const tree = parseBoardTree(text);
+  assert.deepEqual(tree.links.map((link) => [link.raw, link.unresolved]), [["steps.nope", true]]);
+  assert.equal(tree.children[0].links[0].target, "");
+  assert.doesNotThrow(() => parseBoardTree('layers: { "a.b": { x.link: layers. } }\n'));
+  const broken = parseBoardTree('layers: { "a.b": { x.link: layers. } }\n');
+  assert.equal(broken.children[0].links[0].unresolved, true);
+});
+
+test("boards brought in by a d2t spread are already in the text", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "d2t-boards-"));
+  writeFileSync(path.join(dir, "piece.d2t"), "cache: Cache\nscenarios: {\n  burst: { extra: Extra { link: _ } }\n}\n");
+  const source = "layers: {\n  api: {\n    ...@piece.d2t\n  }\n}\n";
+  const filename = path.join(dir, "app.d2t");
+  const compiled = compile(source, { banner: false, filename, readFile });
+  assert.equal(compiled.ok, true, JSON.stringify(compiled.diagnostics));
+  const tree = parseBoardTree(compiled.d2);
+  const boards = byTarget(tree);
+  assert.ok(boards.has("layers.api"), compiled.d2);
+  assert.ok(boards.has("layers.api.scenarios.burst"), compiled.d2);
+  assert.deepEqual(boards.get("layers.api.scenarios.burst")?.links.map((link) => link.target), ["layers.api"]);
+});
+
+test("d2 renders every parsed target", { skip: !TEST_D2 }, () => {
+  const text = `rootmark: ROOTMARK { link: layers.night }
+layers: {
+  night: { nightmark: NIGHTMARK { link: _ } }
+  "two words": { wordmark: WORDMARK }
+  "a.b": { dotmark: DOTMARK }
+  a-b: { hyphenmark: HYPHENMARK }
+  "a--b": { dashmark: DASHMARK }
+  "*": { starmark: STARMARK }
+}
+scenarios: {
+  outer: {
+    outermark: OUTERMARK
+    layers: { inner: { innermark: INNERMARK } }
+    steps: {
+      1: { step1mark: STEP1MARK }
+      2: { step2mark: STEP2MARK }
+    }
+  }
+}
+steps: {
+  10: { step10mark: STEP10MARK }
+}
+`;
+  const tree = parseBoardTree(text);
+  const markers = new Map<string, string>([
+    ["", "ROOTMARK"],
+    ["layers.night", "NIGHTMARK"],
+    ['layers."two words"', "WORDMARK"],
+    ['layers."a.b"', "DOTMARK"],
+    ["layers.a-b", "HYPHENMARK"],
+    ['layers."a--b"', "DASHMARK"],
+    ['layers."*"', "STARMARK"],
+    ["scenarios.outer", "OUTERMARK"],
+    ["scenarios.outer.layers.inner", "INNERMARK"],
+    ["scenarios.outer.steps.1", "STEP1MARK"],
+    ["scenarios.outer.steps.2", "STEP2MARK"],
+    ["steps.10", "STEP10MARK"],
+  ]);
+  const bin = TEST_D2;
+  assert.ok(bin);
+  const seen = flat(tree).map((node) => node.target);
+  assert.deepEqual(seen.sort(), [...markers.keys()].sort());
+  for (const node of flat(tree)) {
+    const marker = markers.get(node.target);
+    assert.ok(marker, node.target);
+    const rendered: SpawnSyncReturns<string> = spawnSync(bin, ["--pad", "0", "--theme", "0", "--target", node.target, "-", "-"], {
+      input: text,
+      encoding: "utf8",
+    });
+    assert.equal(rendered.status, 0, `${node.target}\n${rendered.stderr}`);
+    assert.ok(rendered.stdout.includes(marker), `${node.target} did not paint ${marker}`);
+  }
+});

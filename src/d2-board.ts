@@ -7,7 +7,6 @@
  * `@file` imports stay as data under their prefix; they are not inlined.
  */
 
-import path from "node:path";
 import type { Diagnostic } from "./compiler.ts";
 import type { ReadFile } from "./imports.ts";
 
@@ -87,6 +86,12 @@ export interface AuthorGlob {
   offset: number;
 }
 
+/** One segment of a board key. `quoted` is true when the author used quotes or a block string. */
+export interface BoardNamePart {
+  text: string;
+  quoted: boolean;
+}
+
 /** Where a board's `{ ... }` sits in the text. */
 export interface BoardSpan {
   /** Offset of the board key. */
@@ -164,6 +169,14 @@ export interface Board {
   kind: "base" | "layer" | "scenario" | "step";
   /** Index of the parent board in `model.boards`. Null on the base board. */
   parent: number | null;
+  /**
+   * Key segments of this board, as written under `layers`, `scenarios`, or `steps`.
+   * Empty on the base board. A quoted segment keeps `quoted` so a name such as
+   * `"scenarios"` is not read as the scenarios keyword.
+   */
+  nameParts: BoardNamePart[];
+  /** Byte offset of this board's key. Null on the base board. */
+  nameAt: number | null;
   /** Source order among boards that share a parent. */
   order: number;
   /** Null on the base board. Otherwise the board's braces. */
@@ -297,6 +310,8 @@ function emptyBoard(name: string | null, kind: Board["kind"]): Board {
     name,
     kind,
     parent: null,
+    nameParts: [],
+    nameAt: null,
     order: 0,
     span: null,
     keywordAt: null,
@@ -503,6 +518,8 @@ function unquote(value: string): string {
 
 interface Seg {
   text: string;
+  /** True when this segment was quoted or written as a block string. */
+  quoted?: boolean;
 }
 
 interface GlobBuild {
@@ -812,9 +829,12 @@ class Scan {
         this.skipStatement();
         continue;
       }
-      const name = key.map((seg) => seg.text).join(".");
+      const nameParts = key.map((seg) => ({ text: seg.text, quoted: seg.quoted === true }));
+      const name = nameParts.map((seg) => seg.text).join(".");
       const childTail = this.readTail();
       const sub = emptyBoard(board.name ? `${board.name}.${keyword}.${name}` : `${keyword}.${name}`, kind);
+      sub.nameParts = nameParts;
+      sub.nameAt = keyStart;
       sub.parent = this.model.boards.indexOf(board);
       sub.keywordAt = headerStart;
       sub.order = order;
@@ -1382,13 +1402,15 @@ class Scan {
   }
 
   private readKeySegment(): Seg | null {
-    if (this.ch() === '"') return { text: unquote(this.readQuoted('"')) };
-    if (this.ch() === "'") return { text: unquote(this.readQuoted("'")) };
+    if (this.ch() === '"') return { text: unquote(this.readQuoted('"')), quoted: true };
+    if (this.ch() === "'") return { text: unquote(this.readQuoted("'")), quoted: true };
     if (this.ch() === "|") {
       const raw = this.readBlockString();
-      if (raw !== null) return { text: raw };
+      if (raw !== null) return { text: raw, quoted: true };
     }
-    return this.readUnquoted();
+    const plain = this.readUnquoted();
+    if (!plain) return null;
+    return { text: plain.text, quoted: false };
   }
 
   private readKeyPath(): Seg[] | null {
@@ -1597,6 +1619,56 @@ function reindexEdges(board: Board): void {
 const MAX_IMPORT_DEPTH = 32;
 
 /**
+ * Directory of `fromFile` plus `specFile`. Absolute specs stay absolute.
+ * This stays free of Node so the board parser can load in a browser build.
+ */
+export function resolveImportPath(fromFile: string, specFile: string): string {
+  const win = fromFile.includes("\\") || specFile.includes("\\") || /^[A-Za-z]:/.test(fromFile) || /^[A-Za-z]:/.test(specFile);
+  const sep = win ? "\\" : "/";
+  const combined = isAbsPath(specFile, win) ? specFile : `${parentDir(fromFile, win)}${sep}${specFile}`;
+  return normalizePath(combined, win);
+}
+
+function isAbsPath(file: string, win: boolean): boolean {
+  if (win && (/^[A-Za-z]:[\\/]/.test(file) || file.startsWith("\\"))) return true;
+  return file.startsWith("/");
+}
+
+function parentDir(file: string, win: boolean): string {
+  const sep = win ? "\\" : "/";
+  const norm = file.replace(/[/\\]/g, sep);
+  const cut = norm.lastIndexOf(sep);
+  if (cut < 0) return "";
+  if (win && /^[A-Za-z]:$/.test(norm.slice(0, cut))) return `${norm.slice(0, cut)}${sep}`;
+  if (!win && cut === 0) return sep;
+  return norm.slice(0, cut);
+}
+
+function normalizePath(file: string, win: boolean): string {
+  const sep = win ? "\\" : "/";
+  let rest = file.replace(/[/\\]/g, sep);
+  let drive = "";
+  if (win && /^[A-Za-z]:/.test(rest)) {
+    drive = rest.slice(0, 2);
+    rest = rest.slice(2);
+  }
+  const absolute = rest.startsWith(sep);
+  const out: string[] = [];
+  for (const part of rest.split(sep)) {
+    if (part === "" || part === ".") continue;
+    if (part === "..") {
+      out.pop();
+      continue;
+    }
+    out.push(part);
+  }
+  const body = out.join(sep);
+  if (drive) return body ? `${drive}${sep}${body}` : `${drive}${sep}`;
+  if (absolute) return body ? `${sep}${body}` : sep;
+  return body;
+}
+
+/**
  * d2 merges an imported edge into the same index when that connection already
  * exists earlier in the file. Extra imported edges are inserted at the import,
  * ahead of edges written after it.
@@ -1750,7 +1822,7 @@ function absorbImports(
   const pending = [...board.imports].sort((a, b) => a.offset - b.offset);
   for (const spec of pending) {
     if (spec.file.endsWith(".d2t")) continue;
-    const abs = path.resolve(path.dirname(fromFile), spec.file);
+    const abs = resolveImportPath(fromFile, spec.file);
     if (stack.has(abs)) continue;
     const got = readFile(abs);
     if (!got.ok) continue;

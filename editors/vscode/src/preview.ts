@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
+import { boardView, parseBoardTree } from "../../../src/board-tree.ts";
 import { compile, MAX_SOURCE_BYTES } from "../../../src/compiler.ts";
 import { siblingD2css } from "../../../src/style-rules.ts";
 import { styledResult } from "../../../src/styles.ts";
@@ -14,10 +15,12 @@ import {
   isDarkThemeKind,
   parsePageMessage,
   previewHtml,
+  type PreviewBoardNode,
   type PreviewMessage,
   type PreviewZoomAction,
   REFRESH_DEBOUNCE_MS,
   renderSvg,
+  svgBoardHotspots,
   svgSize,
   type ViewState,
 } from "./preview-core.ts";
@@ -70,6 +73,7 @@ class Panel {
   last?: PreviewMessage;
   lastSvg?: PreviewMessage;
   rendered?: string;
+  boards?: PreviewBoardNode | null;
   view?: ViewState;
   ready = false;
   loads = 0;
@@ -114,6 +118,9 @@ class Panel {
       void this.refresh();
     } else if (message.type === "save") {
       void this.saveSvg();
+    } else if (message.type === "board") {
+      const where = message.target === "" ? "(root)" : message.target;
+      this.host.output.info(`Preview board target: ${where}`);
     }
   }
 
@@ -138,6 +145,8 @@ class Panel {
       width: size?.width,
       height: size?.height,
       view: withView ? this.view : undefined,
+      boards: this.boards,
+      links: svgBoardHotspots(this.rendered),
     };
     this.post(message);
   }
@@ -236,9 +245,12 @@ class Panel {
     }
     if (result.templateOnly) {
       publish();
+      this.boards = null;
+      this.post({ type: "boards", boards: null });
       this.post({ type: "note", text: "This file only defines templates. It has no diagram of its own to preview." });
       return;
     }
+    this.publishBoards(result.d2);
     if (!vscode.workspace.isTrusted) {
       this.post({ type: "error", text: "d2t never runs d2 in Restricted Mode. Trust this workspace to preview." });
       return;
@@ -265,6 +277,17 @@ class Panel {
       new vscode.Diagnostic(new vscode.Range(0, 0, 0, 1), rendered.message, vscode.DiagnosticSeverity.Error),
     ]);
     this.post({ type: "error", text: at ? `${rendered.message}\nThe position refers to the generated d2 text.` : rendered.message });
+  }
+
+  /** The navigation tree follows the compiled text, including when d2 cannot draw it. */
+  private publishBoards(d2: string) {
+    try {
+      this.boards = boardView(parseBoardTree(d2));
+    } catch (err) {
+      this.host.output.info(`Preview board tree: ${(err as Error).message}`);
+      return;
+    }
+    this.post({ type: "boards", boards: this.boards });
   }
 
   /** Called once after opening: tell the user if d2 is missing. */
