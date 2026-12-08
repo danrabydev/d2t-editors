@@ -20,6 +20,12 @@
 - docs: styles and calculations guides
 - docs: demo GIF of templates, styles, and calculations
 
+## 0.3.9
+
+- Release 0.3.8 (#31)
+- Highlight and format .d2css, and add file icons (#32)
+- docs: feature images for README (#33)
+
 ## 0.3.8
 
 - Release 0.3.7 (#23)
