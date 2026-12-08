@@ -1,61 +1,121 @@
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { dirname, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const dir = dirname(fileURLToPath(import.meta.url));
 const version = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).version;
 const vsix = join(dir, `d2t-${version}.vsix`);
 const listFile = join(dir, "vsix-files.txt");
-const updateList = process.argv.includes("--update-list");
-
-for (const file of ["LICENSE", "THIRD_PARTY_NOTICES.md"]) copyFileSync(join(dir, "..", "..", file), join(dir, file));
+const readmePath = join(dir, "README.md");
+const rawBase = `https://raw.githubusercontent.com/danrabydev/d2t-editors/v${version}/`;
 
 function run(cmd, args, capture = false) {
   const result = spawnSync(cmd, args, { cwd: dir, stdio: capture ? ["inherit", "pipe", "inherit"] : "inherit", encoding: "utf8", shell: process.platform === "win32" });
-  if (result.status !== 0) process.exit(result.status ?? 1);
+  if (result.status !== 0) {
+    const error = new Error(`${cmd} exited ${result.status ?? 1}`);
+    error.status = result.status ?? 1;
+    throw error;
+  }
   return result.stdout;
 }
 
-// Tools come from devDependencies (npm ci). --no-install refuses to fetch anything else.
-run("npx", ["--no-install", "esbuild", "src/extension.ts", "--bundle", "--platform=node", "--format=cjs", "--external:vscode", "--outfile=dist/extension.js"]);
-
-const listed = run("npx", ["--no-install", "vsce", "ls", "--no-dependencies"], true)
-  .split(/\r?\n/)
-  .map((line) => line.trim())
-  .filter(Boolean)
-  .sort()
-  .join("\n");
-if (updateList) {
-  writeFileSync(listFile, `${listed}\n`);
-  console.log("wrote", listFile);
-} else if (!existsSync(listFile) || readFileSync(listFile, "utf8").trim() !== listed) {
-  console.error("The files that would go into the vsix changed. Review them, then run: node editors/vscode/pack.mjs --update-list\n");
-  console.error(listed);
-  process.exit(1);
+/** Relative image paths become a raw URL under v<version>. https URLs are left alone. */
+export function packagedImageUrl(urlPath) {
+  const pathOnly = urlPath.split(/[?#]/)[0];
+  const suffix = urlPath.slice(pathOnly.length);
+  if (pathOnly.startsWith("#")) return null;
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(pathOnly);
+  if (scheme) {
+    if (scheme[1].toLowerCase() !== "https") throw new Error(`readme image must be a relative path or https URL: ${urlPath}`);
+    return null;
+  }
+  if (pathOnly.startsWith("/") || pathOnly.startsWith("\\")) throw new Error(`readme image must be a relative path: ${urlPath}`);
+  const rel = relative(join(dir, "..", ".."), join(dir, pathOnly)).split(sep).join("/");
+  if (!rel || rel.startsWith("..")) throw new Error(`readme image is outside the repository: ${urlPath}`);
+  return `${rawBase}${rel}${suffix}`;
 }
 
-const packageArgs = ["--no-install", "vsce", "package", "--no-dependencies", "--no-rewrite-relative-links"];
-if (process.argv.includes("--pre-release")) {
-  packageArgs.push("--pre-release");
+function rewriteReadmeImages(text) {
+  const markdown = text.replace(/!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?\s*\)/g, (all, alt, url) => {
+    const next = packagedImageUrl(url);
+    return next ? `![${alt}](${next})` : all;
+  });
+  return markdown.replace(/(<img\b[^>]*\bsrc\s*=\s*["'])([^"']+)(["'])/gi, (all, pre, url, post) => {
+    const next = packagedImageUrl(url);
+    return next ? `${pre}${next}${post}` : all;
+  });
 }
-run("npx", packageArgs);
 
-const readme = spawnSync("unzip", ["-p", vsix, "extension/readme.md"], { encoding: "utf8" });
-if (readme.status !== 0) {
-  console.error(readme.stderr || "could not read extension/readme.md from the vsix");
-  process.exit(readme.status ?? 1);
+function packageVsix() {
+  const readmeSource = readFileSync(readmePath, "utf8");
+  // vsce --baseImagesUrl joins the path as written. ../../docs/d2t-demo.gif
+  // would climb out of v<version>/. Rewrite relative images to a repo-root raw
+  // URL first. Other relative links stay as written, because the rewriter stays off.
+  writeFileSync(readmePath, rewriteReadmeImages(readmeSource));
+  let code = 0;
+  try {
+    if (process.env.D2T_PACK_FAIL === "1") {
+      const error = new Error("simulated package failure");
+      error.status = 1;
+      throw error;
+    }
+    const packageArgs = ["--no-install", "vsce", "package", "--no-dependencies", "--no-rewrite-relative-links"];
+    if (process.argv.includes("--pre-release")) packageArgs.push("--pre-release");
+    run("npx", packageArgs);
+    const readme = spawnSync("unzip", ["-p", vsix, "extension/readme.md"], { encoding: "utf8" });
+    if (readme.status !== 0) {
+      console.error(readme.stderr || "could not read extension/readme.md from the vsix");
+      code = readme.status ?? 1;
+    } else {
+      // The Extensions page only loads absolute https images. Raw URLs are pinned to the release tag.
+      const urls = [
+        ...[...readme.stdout.matchAll(/!\[[^\]]*\]\(\s*<?([^)\s>]+)/g)].map((m) => m[1]),
+        ...[...readme.stdout.matchAll(/<img\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/gi)].map((m) => m[1]),
+      ];
+      const bad = urls.filter((url) => !url.startsWith(rawBase) || /\.svg(\?|#|$)/i.test(url));
+      if (bad.length) {
+        console.error(`readme images must be https URLs under ${rawBase} and not SVG. Found:\n${bad.join("\n")}`);
+        code = 1;
+      } else {
+        console.log(`readme images ok (${urls.length})`, vsix);
+      }
+    }
+  } catch (err) {
+    console.error(err.message || err);
+    code = err.status ?? 1;
+  } finally {
+    writeFileSync(readmePath, readmeSource);
+  }
+  return code;
 }
 
-// The Extensions page only loads absolute https images. Raw URLs are pinned to the release tag.
-const allowedPrefix = `https://raw.githubusercontent.com/danrabydev/d2t-editors/v${version}/`;
-const urls = [
-  ...[...readme.stdout.matchAll(/!\[[^\]]*\]\(\s*<?([^)\s>]+)/g)].map((m) => m[1]),
-  ...[...readme.stdout.matchAll(/<img\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/gi)].map((m) => m[1]),
-];
-const bad = urls.filter((url) => !url.startsWith(allowedPrefix) || /\.svg(\?|#|$)/i.test(url));
-if (bad.length) {
-  console.error(`readme images must be https URLs under ${allowedPrefix} and not SVG. Found:\n${bad.join("\n")}`);
-  process.exit(1);
+function main() {
+  for (const file of ["LICENSE", "THIRD_PARTY_NOTICES.md"]) copyFileSync(join(dir, "..", "..", file), join(dir, file));
+  if (process.env.D2T_PACK_FAIL === "1") return packageVsix();
+
+  // Tools come from devDependencies (npm ci). --no-install refuses to fetch anything else.
+  run("npx", ["--no-install", "esbuild", "src/extension.ts", "--bundle", "--platform=node", "--format=cjs", "--external:vscode", "--outfile=dist/extension.js"]);
+
+  const listed = run("npx", ["--no-install", "vsce", "ls", "--no-dependencies"], true)
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .sort()
+    .join("\n");
+  const updateList = process.argv.includes("--update-list");
+  if (updateList) {
+    writeFileSync(listFile, `${listed}\n`);
+    console.log("wrote", listFile);
+    return 0;
+  }
+  if (!existsSync(listFile) || readFileSync(listFile, "utf8").trim() !== listed) {
+    console.error("The files that would go into the vsix changed. Review them, then run: node editors/vscode/pack.mjs --update-list\n");
+    console.error(listed);
+    return 1;
+  }
+  return packageVsix();
 }
-console.log(`readme images ok (${urls.length})`, vsix);
+
+const entry = process.argv[1] ? pathToFileURL(resolve(process.argv[1])).href : "";
+if (import.meta.url === entry) process.exitCode = main();

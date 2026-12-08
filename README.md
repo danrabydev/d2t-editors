@@ -1,5 +1,7 @@
 # d2t
 
+![A plain column of shapes, then a template, one style rule, a calculation, and the stylesheet commented out.](https://raw.githubusercontent.com/danrabydev/d2t-editors/main/docs/d2t-demo.gif)
+
 A source-to-source preprocessor that gives [D2](https://d2lang.com) diagrams stable identities.
 
 Dan Raby · [danrabydev/d2t-editors](https://github.com/danrabydev/d2t-editors)

@@ -1,0 +1,13 @@
+direction: down
+vars: {
+  templates: {
+    svc: {
+      shape: hexagon
+    }
+  }
+}
+web: Web { [[svc]] }
+api: API { [[svc]] }
+db: DB { [[svc]] }
+web -> api
+api -> db

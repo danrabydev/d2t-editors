@@ -1,0 +1,6 @@
+direction: down
+web: Web
+api: API
+db: DB
+web -> api
+api -> db
