@@ -3,11 +3,13 @@ import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 import { formatTargetSegment, parseBoardTree, type BoardTreeNode } from "./board-tree.ts";
 import { compile } from "./compiler.ts";
 import { TEST_D2 } from "./d2-bin.test-util.ts";
 import { resolveImportPath } from "./d2-board.ts";
+import { createNodeHost } from "./host-node.ts";
 import type { ReadFile } from "./imports.ts";
 
 const readFile: ReadFile = (file) => {
@@ -40,6 +42,7 @@ test("a board path quotes names D2 will not take unquoted", () => {
   assert.equal(formatTargetSegment(""), '""');
   assert.equal(formatTargetSegment('has"q'), "'has\"q'");
   assert.equal(formatTargetSegment(" lead"), '" lead"');
+  assert.equal(formatTargetSegment('say "hi"\rthere'), '"say \\"hi\\"\\rthere"');
 });
 
 test("resolveImportPath matches Node for absolute sources and stays relative otherwise", () => {
@@ -370,4 +373,152 @@ steps: {
     assert.equal(rendered.status, 0, `${node.target}\n${rendered.stderr}`);
     assert.ok(rendered.stdout.includes(marker), `${node.target} did not paint ${marker}`);
   }
+});
+
+test("an inline markdown block does not hide the next step", () => {
+  const text = `steps: {
+  read: {
+    annotation: |md Read the [database](db). |
+    db.style.opacity: 0
+  }
+  show: {
+    annotation: |md See the [database](db). |
+    db.style.opacity: 1
+  }
+}
+`;
+  assert.deepEqual(
+    parseBoardTree(text).children.map((child) => child.target),
+    ["steps.read", "steps.show"],
+  );
+});
+
+test("layers inside a shape are not boards", () => {
+  const text = `layers: {
+  asdf: {
+    qwer: {
+      layers: {
+        ok: {
+          bok
+        }
+      }
+    }
+  }
+  wert: {
+    classes: @classes
+  }
+}
+`;
+  const tree = parseBoardTree(text);
+  assert.deepEqual(
+    flat(tree).map((node) => node.target),
+    ["", "layers.asdf", "layers.wert"],
+  );
+});
+
+test("globs and connections inside a board group are not boards", () => {
+  const text = `scenarios: {
+  *: { x.style.opacity: 0 }
+  a -> *
+  quiet: { q: Q }
+}
+scenarios.*: { y: Y }
+steps: { (* -> *)[*].style.stroke: red; s1: { a: A } }
+layers: { "*": { star: STAR } }
+`;
+  assert.deepEqual(
+    flat(parseBoardTree(text)).map((node) => node.target),
+    ["", "scenarios.quiet", "steps.s1", 'layers."*"'],
+  );
+});
+
+test("boards in an imported .d2 file are kept, and a path outside the root is not", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "d2t-board-import-"));
+  const outside = mkdtempSync(path.join(tmpdir(), "d2t-board-outside-"));
+  writeFileSync(path.join(dir, "ok.d2"), "steps: {\n  1: { step1: STEP }\n}\n");
+  writeFileSync(path.join(dir, "x.d2"), "layers: {\n  b: { d: D }\n}\n");
+  writeFileSync(path.join(outside, "secret.d2"), "steps: {\n  hidden: { z: Z }\n}\n");
+  const host = createNodeHost({ roots: [{ uri: pathToFileURL(dir).href, shared: false }] });
+  const filename = path.join(dir, "index.d2");
+  const nested = parseBoardTree("layers: {\n  ok: @ok\n  x: {...@x}\n}\n", { filename, host });
+  const targets = flat(nested).map((node) => node.target);
+  assert.ok(targets.includes("layers.ok.steps.1"), targets.join(","));
+  assert.ok(targets.includes("layers.x.layers.b"), targets.join(","));
+  assert.equal(targets.includes("steps.hidden"), false);
+
+  const escaped = parseBoardTree(`layers: {\n  bad: @${path.join(outside, "secret.d2")}\n}\n`, { filename, host });
+  assert.deepEqual(
+    flat(escaped).map((node) => node.target),
+    ["", "layers.bad"],
+  );
+  const relative = parseBoardTree("layers: {\n  bad: @../secret\n}\n", { filename, host });
+  assert.equal(flat(relative).some((node) => node.name === "hidden"), false);
+
+  const unread = parseBoardTree("layers: {\n  ok: @ok\n}\n");
+  assert.deepEqual(
+    flat(unread).map((node) => node.target),
+    ["", "layers.ok"],
+  );
+});
+
+test("a board name with a quote and a carriage return is a target d2 can find", () => {
+  const text = `steps: {\n  "say \\"hi\\"\\rthere": { mark: QUOTECR }\n}\n`;
+  const target = 'steps."say \\"hi\\"\\rthere"';
+  assert.equal(byTarget(parseBoardTree(text)).get(target)?.name, 'say "hi"\rthere');
+  if (!TEST_D2) return;
+  const run = spawnSync(TEST_D2, ["--pad", "0", "--theme", "0", "--target", target, "-", "-"], { input: text, encoding: "utf8" });
+  assert.equal(run.status, 0, `${target}\n${run.stderr}`);
+  assert.ok(run.stdout.includes("QUOTECR"), run.stdout);
+});
+
+test("escaped board names stay distinct and d2 can target them", () => {
+  const text = `steps: {
+  "b\\nb": { mark: NEWLINE }
+  'c\\nc': { mark: SLASH }
+  d\\nd: { mark: BARE }
+}
+`;
+  const boards = byTarget(parseBoardTree(text));
+  assert.equal(boards.get('steps."b\\nb"')?.name, "b\nb");
+  assert.equal(boards.get('steps."c\\\\nc"')?.name, "c\\nc");
+  assert.equal(boards.get('steps."d\\nd"')?.name, "d\nd");
+  if (!TEST_D2) return;
+  const bin = TEST_D2;
+  for (const [target, marker] of [
+    ['steps."b\\nb"', "NEWLINE"],
+    ['steps."c\\\\nc"', "SLASH"],
+    ['steps."d\\nd"', "BARE"],
+  ] as const) {
+    const run = spawnSync(bin, ["--pad", "0", "--theme", "0", "--target", target, "-", "-"], { input: text, encoding: "utf8" });
+    assert.equal(run.status, 0, `${target}\n${run.stderr}`);
+    assert.ok(run.stdout.includes(marker), `${target} missing ${marker}`);
+  }
+});
+
+test("a binary import dag is parsed once per file", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "d2t-board-dag-"));
+  const depth = 12;
+  for (let level = 0; level < depth; level++) {
+    for (const side of ["A", "B"]) {
+      const body = level + 1 === depth ? "leaf: LEAF\n" : `layers: {\n  a: @L${level + 1}A\n  b: @L${level + 1}B\n}\n`;
+      writeFileSync(path.join(dir, `L${level}${side}.d2`), body);
+    }
+  }
+  const inner = createNodeHost({ roots: [{ uri: pathToFileURL(dir).href, shared: false }] });
+  let reads = 0;
+  const host = {
+    roots: () => inner.roots(),
+    canRead: () => inner.canRead(),
+    path: inner.path,
+    read(resource: string) {
+      reads += 1;
+      return inner.read(resource);
+    },
+    renderers: () => [],
+    log: () => undefined,
+  };
+  const tree = parseBoardTree("layers: {\n  a: @L0A\n  b: @L0B\n}\n", { filename: path.join(dir, "index.d2"), host });
+  assert.equal(reads, depth * 2, String(reads));
+  const deepest = (node: BoardTreeNode): number => node.children.reduce((max, child) => Math.max(max, deepest(child) + 1), 0);
+  assert.equal(deepest(tree), depth);
 });

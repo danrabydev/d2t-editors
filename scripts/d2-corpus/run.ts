@@ -14,10 +14,11 @@ import { existsSync, readFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { formatTargetSegment, parseBoardTree, type BoardTreeNode } from "../../src/board-tree.ts";
 import { compile } from "../../src/compiler.ts";
 import { confineReader } from "../../src/confine.ts";
+import { createNodeHost } from "../../src/host-node.ts";
 import type { ReadFile } from "../../src/imports.ts";
 import { extractGoTest, type CorpusCase, type SkippedInput } from "./extract.ts";
 
@@ -474,6 +475,18 @@ interface SymbolNode {
   children?: SymbolNode[];
 }
 
+/** A language-server symbol that is a glob, not a board. A quoted name such as `"*"` is a real board. */
+function globSymbol(name: string): boolean {
+  // An edge glob such as `** -> hub` or `*.x -> *.y` has no board name. The server prints that as `(empty)`.
+  // A quoted empty board is `""`, which is not this sentinel.
+  if (name === "(empty)") return true;
+  if (name.length >= 2) {
+    const quote = name[0];
+    if ((quote === '"' || quote === "'") && name.endsWith(quote)) return false;
+  }
+  return name.includes("*");
+}
+
 function boardsFromSymbols(symbols: SymbolNode[], parent = ""): string[] {
   const found: string[] = [];
   for (const symbol of symbols) {
@@ -481,10 +494,8 @@ function boardsFromSymbols(symbols: SymbolNode[], parent = ""): string[] {
     const word = name.toLowerCase();
     if (symbol.kind === NS && BOARD_WORDS.has(word)) {
       for (const child of symbol.children ?? []) {
-        if (child.kind !== PKG || child.name == null) continue;
-        // The language server prints an empty board name as "(empty)".
-        const boardName = child.name === "(empty)" ? "" : child.name;
-        const target = joinTarget(parent, word, formatTargetSegment(unquote(boardName)));
+        if (child.kind !== PKG || child.name == null || globSymbol(child.name)) continue;
+        const target = joinTarget(parent, word, formatTargetSegment(unquote(child.name)));
         found.push(target, ...boardsFromSymbols(child.children ?? [], target));
       }
       continue;
@@ -670,17 +681,19 @@ function missingExports(our: BoardTreeNode, exported: ExportedBoard[], prefix: s
 }
 
 async function boardOne(bin: string, item: CorpusCase, outline: string[] | null): Promise<PhaseResult> {
-  let tree: BoardTreeNode;
-  try {
-    tree = parseBoardTree(item.text);
-  } catch (error) {
-    return { status: "fail", detail: `crash: ${oneLine(error instanceof Error ? error.message : String(error))}` };
-  }
-  const ours = new Set(treeTargets(tree).filter((target) => target !== ""));
   const lsp = outline ?? [];
-  if (ours.size === 0 && lsp.length === 0) return { status: "na", detail: "no boards" };
-
   return withCaseDir(item, async (dir) => {
+    let tree: BoardTreeNode;
+    try {
+      const filename = path.join(dir, "index.d2");
+      const host = createNodeHost({ roots: [{ uri: pathToFileURL(dir).href, shared: false }] });
+      tree = parseBoardTree(item.text, { filename, host });
+    } catch (error) {
+      return { status: "fail", detail: `crash: ${oneLine(error instanceof Error ? error.message : String(error))}` };
+    }
+    const ours = new Set(treeTargets(tree).filter((target) => target !== ""));
+    if (ours.size === 0 && lsp.length === 0) return { status: "na", detail: "no boards" };
+
     const root = await renderFiles(bin, dir, "root.svg", "");
     if (!root.ok) return { status: "na", detail: `d2 does not render this input (${root.detail})` };
     const bad: string[] = [];

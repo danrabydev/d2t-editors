@@ -5,7 +5,9 @@
  * inherit from the previous step, and the first step inherits from the parent
  * board. One board may hold all three, and boards nest. This module only reads
  * the text: it does not apply that inheritance. A `.d2t` spread is visible
- * when d2t has already inserted it. A `.d2` import left for d2 is not followed.
+ * when d2t has already inserted it. A `.d2` import is followed when a host is
+ * passed to `parseBoardTree`. The host's root confinement applies. Without a
+ * host, that import stays unread.
  *
  * Target paths use D2 v0.10.1 `--target` syntax. The root path is empty.
  * A name that contains `.`, whitespace, or another character D2 will not take
@@ -15,6 +17,7 @@
  */
 
 import { isNullLiteral, parseD2, type Board, type BoardModel, type BoardNamePart, type Field } from "./d2-board.ts";
+import { readResource, withinRoots, type Host } from "./host.ts";
 
 export type BoardKind = "root" | "layer" | "scenario" | "step";
 
@@ -72,9 +75,78 @@ const BOARD_KEYWORDS = new Set(["layers", "scenarios", "steps"]);
 /** Characters D2 treats as special in an unquoted key. A single `-` is allowed. */
 const KEY_SPECIAL = new Set(["#", ";", "\n", "\\", "{", "}", "[", "]", "'", '"', "|", ":", ".", "-", "<", ">", "*", "&", "(", ")", "@"]);
 
-export function parseBoardTree(d2: string): BoardTreeNode {
+export interface BoardTreeOptions {
+  /** Diagram path. Relative imports resolve from its directory. */
+  filename?: string;
+  /** Reads imported `.d2` files. Imports stay unread when this is omitted. */
+  host?: Host;
+}
+
+const MAX_BOARD_IMPORT_DEPTH = 32;
+const MAX_IMPORT_BYTES = 1_000_000;
+
+export function parseBoardTree(d2: string, options: BoardTreeOptions = {}): BoardTreeNode {
   const model = parseD2(d2);
+  if (options.host && options.filename && options.host.canRead()) {
+    inlineBoardImports(model, options.host, options.filename, [], new Map());
+  }
   return treeFromModel(model, d2);
+}
+
+/**
+ * Boards that exist only in an imported `.d2` file are attached to the board
+ * that imported them. Shape imports (`box: @file`) and partial imports stay
+ * out: a `layers` block inside a shape is not a board. Reading goes through
+ * the host, so a path outside the host's roots is refused.
+ */
+function inlineBoardImports(model: BoardModel, host: Host, from: string, stack: string[], cache: Map<string, BoardModel>): void {
+  if (stack.length > MAX_BOARD_IMPORT_DEPTH) return;
+  const count = model.boards.length;
+  for (let i = 0; i < count; i++) {
+    const board = model.boards[i];
+    for (const spec of board.imports) {
+      if (spec.prefix || spec.partial.length || spec.file.endsWith(".d2t")) continue;
+      if (!host.canRead()) continue;
+      const resource = host.path.resolve(from, spec.file);
+      if (!withinRoots(host, resource, spec.file) || stack.includes(resource)) continue;
+      let child = cache.get(resource);
+      if (!child) {
+        const read = readResource(host, from, spec.file);
+        // A confined host already refuses an oversized file before reading it. This drops a host that returned the text anyway.
+        if (!read.result.ok || read.result.text.length > MAX_IMPORT_BYTES || read.resource !== resource) continue;
+        child = parseD2(read.result.text);
+        cache.set(resource, child);
+        inlineBoardImports(child, host, resource, [...stack, resource], cache);
+      }
+      graftBoards(model, board, child);
+    }
+  }
+}
+
+function graftBoards(model: BoardModel, dest: Board, imported: BoardModel): void {
+  const destIndex = model.boards.indexOf(dest);
+  if (destIndex < 0 || imported.boards.length < 2) return;
+  const map = new Map<number, number>([[0, destIndex]]);
+  const shift = model.boards.filter((board) => board.parent === destIndex).length;
+  for (let i = 1; i < imported.boards.length; i++) {
+    const src = imported.boards[i];
+    const copy: Board = {
+      ...src,
+      nameParts: src.nameParts.map((part) => ({ text: part.text, quoted: part.quoted })),
+      imports: [],
+      nameAt: null,
+      parent: null,
+    };
+    model.boards.push(copy);
+    map.set(i, model.boards.length - 1);
+  }
+  for (let i = 1; i < imported.boards.length; i++) {
+    const copy = model.boards[map.get(i)!];
+    const parentOld = imported.boards[i].parent;
+    const parent = parentOld == null ? destIndex : (map.get(parentOld) ?? destIndex);
+    copy.parent = parent;
+    if (parent === destIndex) copy.order += shift;
+  }
 }
 
 export function boardView(node: BoardTreeNode): BoardView {
@@ -159,10 +231,11 @@ function childTarget(parent: string, kind: BoardKind, name: string): string {
 
 export function formatTargetSegment(text: string): string {
   if (!segmentNeedsQuotes(text)) return text;
-  if (text.includes("\n") || !text.includes('"')) {
+  // A carriage return in single quotes would be a literal `\r`, which `d2 --target` does not decode.
+  if (text.includes("\n") || text.includes("\r") || !text.includes('"')) {
     return `"${text.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\r/g, "\\r").replace(/\n/g, "\\n")}"`;
   }
-  return `'${text.replace(/'/g, "''").replace(/\r/g, "\\r").replace(/\n/g, "\\n")}'`;
+  return `'${text.replace(/'/g, "''")}'`;
 }
 
 function segmentNeedsQuotes(text: string): boolean {

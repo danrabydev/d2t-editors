@@ -5,7 +5,7 @@ import { locate, peelTemplates, type ForeignTemplate } from "./templates.ts";
 
 export type ReadFile = (
   absPath: string,
-) => { ok: true; text: string } | { ok: false; reason: "missing" | "symlink" | "directory" | "outside" | "unavailable" };
+) => { ok: true; text: string } | { ok: false; reason: "missing" | "symlink" | "directory" | "outside" | "unavailable" | "oversize" };
 
 export interface LinkedSource {
   text: string;

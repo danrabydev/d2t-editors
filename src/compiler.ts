@@ -332,9 +332,17 @@ class Parser {
     return this.s.slice(start, this.i);
   }
 
-  matchArrow(): string | null {
+  /**
+   * `allowBareLeft` is set once a source key is already in hand.
+   * `x <= y` and `x < y` are connections: the arrow is the single `<`.
+   * A `<` that opens a key, or a `<` at the end of a line, stays text.
+   */
+  matchArrow(allowBareLeft = false): string | null {
     const s = this.s;
     const i = this.i;
+    if (allowBareLeft && s[i] === "<" && s[i + 1] !== "-" && s[i + 1] !== ">" && s[i + 1] !== "*") {
+      return bareLeftArrow(s, i) ? "<" : null;
+    }
     let j = i;
     const startHead = s[j] === "<" || s[j] === "*";
     if (startHead) j++;
@@ -351,12 +359,12 @@ class Parser {
     return s.slice(i, j);
   }
 
-  isKeyStop(): boolean {
+  isKeyStop(allowBareLeft = false): boolean {
     const c = this.ch();
     if (!c) return true;
     if ("{:};#()[]\n\r".includes(c)) return true;
     if (c === ".") return true;
-    return this.matchArrow() !== null;
+    return this.matchArrow(allowBareLeft) !== null;
   }
 
   readQuoted(q: '"' | "'"): string {
@@ -524,22 +532,27 @@ class Parser {
         end = this.i;
         continue;
       }
+      const begun = end > start;
       if (this.ch() === " " || this.ch() === "\t") {
         let j = this.i;
         while (this.s[j] === " " || this.s[j] === "\t") j++;
         const save = this.i;
         this.i = j;
-        const stop = this.isKeyStop() || this.ch() === "" ;
+        const stop = this.isKeyStop(begun) || this.ch() === "";
         this.i = save;
         if (stop) break;
       }
-      if (this.isKeyStop()) break;
+      if (this.isKeyStop(begun)) break;
       this.i++;
       end = this.i;
     }
     if (end === start) return null;
     const raw = this.s.slice(start, end);
-    return { raw, text: unescapeBare(raw), offset: start };
+    const text = unescapeBare(raw);
+    if (text.startsWith("@")) {
+      this.diag(start, raw.length, "error", `${text} is not a valid import, did you mean ...${text}?`);
+    }
+    return { raw, text, offset: start };
   }
 
   readKeySegment(): Seg | null {
@@ -596,6 +609,8 @@ class Parser {
       return this.s.slice(start, this.i);
     }
     const from = this.i;
+    // A leading `#` is part of the value (`#fff`). A later `#` starts a comment.
+    if (this.ch() === "#") this.i++;
     while (this.i < this.n) {
       const c = this.ch();
       if (c === "\\") {
@@ -625,11 +640,17 @@ class Parser {
     let block: Entry[] | null = null;
     let blockRaw: string | null = null;
     let braceAt = -1;
+    let colonAt = -1;
     this.hspace();
     if (this.ch() === ":") {
+      colonAt = this.i;
       this.i++;
       this.hspace();
-      if (this.ch() !== "{" && this.ch() !== "\n" && this.ch() !== "\r" && this.ch() !== "#" && this.ch() !== ";" && this.ch() !== "}" && this.i < this.n) {
+      // `#fff` is a color. `# comment` and a bare `#` are comments, so the value is missing.
+      const hashComment =
+        this.ch() === "#" &&
+        (this.ch(1) === "" || " \t#\n\r".includes(this.ch(1)));
+      if (this.ch() !== "{" && this.ch() !== "\n" && this.ch() !== "\r" && !hashComment && this.ch() !== ";" && this.ch() !== "}" && this.i < this.n) {
         labelStart = this.i;
         labelRaw = this.readScalar();
         hasLabel = true;
@@ -655,6 +676,7 @@ class Parser {
     } else {
       this.i = save;
     }
+    if (colonAt >= 0 && !hasLabel && !block) this.diag(colonAt, 1, "error", "missing value after colon");
     return { hasLabel, labelRaw, labelStart, block, blockRaw, braceAt };
   }
 
@@ -672,7 +694,7 @@ class Parser {
     this.hspace();
     const first = this.readKeyPath();
     this.hspace();
-    const arrow = this.matchArrow();
+    const arrow = this.matchArrow(true);
     if (!first || !arrow) {
       this.i = save;
       return null;
@@ -690,7 +712,7 @@ class Parser {
       endpoints.push(toEndpoint(key));
       this.hspace();
       if (this.ch() === ")") break;
-      const next = this.matchArrow();
+      const next = this.matchArrow(true);
       if (!next) break;
       arrows.push(next);
       this.i += next.length;
@@ -733,7 +755,7 @@ class Parser {
 
   tryEdgeChain(start: number, column: number, trivia: string, first: KeyPath): EdgeEntry | null {
     this.hspace();
-    const arrow = this.matchArrow();
+    const arrow = this.matchArrow(true);
     if (!arrow) return null;
     const endpoints = [toEndpoint(first)];
     const arrows = [arrow];
@@ -748,7 +770,7 @@ class Parser {
       endpoints.push(toEndpoint(key));
       const save = this.i;
       this.hspace();
-      const next = this.matchArrow();
+      const next = this.matchArrow(true);
       if (!next) {
         this.i = save;
         break;
@@ -981,11 +1003,46 @@ class Parser {
   }
 }
 
+/** The rune after a backslash in a D2 string. Unknown escapes keep the rune and drop the slash. */
+export function decodeEscape(ch: string): string {
+  switch (ch) {
+    case "a":
+      return "\u0007";
+    case "b":
+      return "\u0008";
+    case "f":
+      return "\u000c";
+    case "n":
+      return "\n";
+    case "r":
+      return "\r";
+    case "t":
+      return "\t";
+    case "v":
+      return "\u000b";
+    case "\\":
+      return "\\";
+    case '"':
+      return '"';
+    default:
+      return ch;
+  }
+}
+
+/** A `<` with a source already read, when the next non-space rune is not a statement end. */
+function bareLeftArrow(s: string, i: number): boolean {
+  let j = i + 1;
+  while (s[j] === " " || s[j] === "\t" || s[j] === "\r") j++;
+  const c = s[j] ?? "";
+  if (!c || "\n;#{}:.(@".includes(c)) return false;
+  return true;
+}
+
 function unescapeBare(raw: string): string {
   let out = "";
   for (let i = 0; i < raw.length; i++) {
     if (raw[i] === "\\" && i + 1 < raw.length) {
-      out += raw[i + 1];
+      out += decodeEscape(raw[i + 1]);
       i++;
       continue;
     }
@@ -999,12 +1056,12 @@ function unescapeQuoted(raw: string): string {
   let inner = raw;
   if ((q === '"' || q === "'") && raw.endsWith(q) && raw.length >= 2) inner = raw.slice(1, -1);
   else if (q === '"' || q === "'") inner = raw.slice(1);
+  // Single quotes keep every backslash. `\n` is a backslash and an n, not a newline.
+  if (q === "'") return inner;
   let out = "";
   for (let i = 0; i < inner.length; i++) {
     if (inner[i] === "\\" && i + 1 < inner.length) {
-      const n = inner[i + 1];
-      const map: Record<string, string> = { n: "\n", t: "\t", r: "\r" };
-      out += map[n] ?? n;
+      out += decodeEscape(inner[i + 1]);
       i++;
       continue;
     }
@@ -1119,7 +1176,42 @@ function projectBlock(raw: string, entryColumn: number, indent: string): string 
 
 function quoteId(id: string): string {
   if (/^[A-Za-z_][A-Za-z0-9_-]*$/.test(id)) return id;
-  return `"${id.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n")}"`;
+  let out = "";
+  for (const ch of id) {
+    switch (ch) {
+      case "\\":
+        out += "\\\\";
+        break;
+      case '"':
+        out += '\\"';
+        break;
+      case "\n":
+        out += "\\n";
+        break;
+      case "\r":
+        out += "\\r";
+        break;
+      case "\t":
+        out += "\\t";
+        break;
+      case "\u0007":
+        out += "\\a";
+        break;
+      case "\u0008":
+        out += "\\b";
+        break;
+      case "\u000b":
+        out += "\\v";
+        break;
+      case "\u000c":
+        out += "\\f";
+        break;
+      default:
+        // NUL, U+2028, and U+2029 stay raw. d2's `\u` is the letter u, so `\u2028` is not that code point.
+        out += ch;
+    }
+  }
+  return `"${out}"`;
 }
 
 function bareIdent(labelRaw: string): string | null {

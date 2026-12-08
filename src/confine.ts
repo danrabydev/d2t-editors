@@ -3,6 +3,9 @@ import path from "node:path";
 import { escapesRoot } from "./host.ts";
 import type { ReadFile } from "./imports.ts";
 
+/** Same cap as a diagram source. Checked on the file size, before the bytes are read. */
+const MAX_READ_BYTES = 1_000_000;
+
 export { escapesRoot };
 
 /** Resolve symlinks in the part of `file` that exists, and append the part that does not. */
@@ -47,7 +50,10 @@ export function confineReader(root: string | undefined, read: ReadFile): ReadFil
  * macOS has `O_NOFOLLOW`, but `/dev/fd/N` often names the descriptor rather
  * than the file, so the same path check is used there.
  */
-export function readConfinedFile(file: string, roots: readonly string[]): { ok: true; text: string } | { ok: false; reason: "missing" | "symlink" | "directory" | "outside" } {
+export function readConfinedFile(
+  file: string,
+  roots: readonly string[],
+): { ok: true; text: string } | { ok: false; reason: "missing" | "symlink" | "directory" | "outside" | "oversize" } {
   let st: fs.Stats;
   try {
     st = fs.lstatSync(file);
@@ -71,6 +77,8 @@ export function readConfinedFile(file: string, roots: readonly string[]): { ok: 
   try {
     const real = descriptorPath(fd, file);
     if (!roots.some((root) => insideRoot(real, root))) return { ok: false, reason: "outside" };
+    const opened = fs.fstatSync(fd);
+    if (st.size > MAX_READ_BYTES || opened.size > MAX_READ_BYTES) return { ok: false, reason: "oversize" };
     return { ok: true, text: fs.readFileSync(fd, "utf8") };
   } finally {
     fs.closeSync(fd);
