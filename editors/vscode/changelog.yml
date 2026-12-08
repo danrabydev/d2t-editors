@@ -12,6 +12,10 @@ releases:
       - "feat: saving a sibling `.d2css` recompiles the diagram and refreshes open previews"
       - "feat: highlight `.d2css` files and root `stylesheet` / `$selector` blocks"
       - "docs: styles and calculations guides"
+  - version: "0.3.6"
+    changes:
+      - "Release 0.3.5 (#18)"
+      - "Style connections by class, and group stylesheet output (#19)"
   - version: "0.3.5"
     changes:
       - "Release 0.3.4 (#16)"

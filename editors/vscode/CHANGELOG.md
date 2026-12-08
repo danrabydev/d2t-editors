@@ -11,6 +11,11 @@
 - feat: highlight `.d2css` files and root `stylesheet` / `$selector` blocks
 - docs: styles and calculations guides
 
+## 0.3.6
+
+- Release 0.3.5 (#18)
+- Style connections by class, and group stylesheet output (#19)
+
 ## 0.3.5
 
 - Release 0.3.4 (#16)
