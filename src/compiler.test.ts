@@ -214,7 +214,7 @@ test("a root key does not need a comma", () => {
   validD2(out.d2, "root-bare");
 });
 
-test("missing parents, cycles, and unknown endpoints are errors", () => {
+test("missing parents and cycles are errors, and a missing endpoint is created", () => {
   const src = `a,: A
 b,missing: Orphan
 c,d: C
@@ -227,7 +227,9 @@ nope -> a
   assert.equal(messages.some((m) => m.includes('Duplicate stable identifier "a"')), false);
   assert.ok(messages.some((m) => m.includes('Missing parent "missing"')));
   assert.ok(messages.some((m) => m.includes("Parent cycle")));
-  assert.ok(messages.some((m) => m.includes('Unknown stable identifier "nope"')));
+  assert.equal(messages.some((m) => m.includes('Unknown stable identifier "nope"')), false);
+  assert.ok(out.objects.some((o) => o.id === "nope" && o.path === "nope"));
+  assert.match(out.d2, /nope -> a/);
   assert.ok(out.d2.includes("b: Orphan"));
 });
 
@@ -297,7 +299,11 @@ legend -> key: not stable
   const out = compile(src);
   assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
   assert.match(out.d2, /legend -> key: not stable/);
-  assert.equal(out.links.length, 0);
+  assert.equal(out.diagnostics.length, 0);
+  assert.deepEqual(
+    out.links.map((l) => `${l.from} ${l.arrow} ${l.to}`),
+    ["legend -> key"],
+  );
   validD2(out.d2, "mixed-edge");
 });
 
@@ -908,4 +914,156 @@ test("template names are not renameable symbols, imported or not", () => {
 
 test("d2 is available when the run requires it", () => {
   if (REQUIRE_D2) assert.ok(TEST_D2, "D2T_REQUIRE_D2=1 but no runnable d2 was found (set D2_BIN or put d2 on PATH)");
+});
+
+test("a nested child with its parent's leaf is a distinct shape", () => {
+  const src = `red: {
+  red: {
+    shape: circle
+    label: nested
+  }
+}
+`;
+  const out = compile(src);
+  assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
+  assert.equal(out.diagnostics.length, 0);
+  assert.equal(out.objects.find((o) => o.id === "red")?.path, "red");
+  assert.equal(out.objects.find((o) => o.id === "red.red")?.path, "red.red");
+  assert.equal(out.objects.find((o) => o.id === "red.red")?.parent, "red");
+  assert.match(out.d2, /red \{\n  red \{\n    shape: circle\n    label: nested\n  \}\n\}/);
+  assert.doesNotMatch(out.d2, /label: nested\n\}/);
+  validD2(out.d2, "same-name-child");
+});
+
+test("the same leaf in another container is not rewritten as an absolute path", () => {
+  const src = `inner: {
+  red: { shape: circle }
+  inner-inner: {
+    red: { shape: square }
+  }
+}
+`;
+  const out = compile(src);
+  assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
+  assert.equal(out.diagnostics.some((d) => d.message.includes("absolute path")), false);
+  assert.equal(out.objects.find((o) => o.id === "red")?.path, "inner.red");
+  assert.equal(out.objects.find((o) => o.id === "inner.inner-inner.red")?.path, "inner.inner-inner.red");
+  assert.match(out.d2, /inner-inner \{\n    red \{\n      shape: square\n    \}\n  \}/);
+  assert.doesNotMatch(out.d2, /inner\.red/);
+  validD2(out.d2, "scoped-leaf");
+});
+
+test("a connection inside a container binds to that container's shapes", () => {
+  const src = `inner: {
+  a: A
+  b: B
+  inner-inner: {
+    a: A2
+    b: B2
+    a -> b: deep
+  }
+  a -> b: mid
+}
+a -> b: top
+`;
+  const out = compile(src);
+  assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
+  assert.match(out.d2, /inner-inner \{\n    a: A2\n    b: B2\n    a -> b: deep\n  \}/);
+  assert.match(out.d2, /a -> b: mid/);
+  assert.match(out.d2, /inner\.a -> inner\.b: top/);
+  assert.equal(out.d2.match(/a -> b: deep/g)?.length, 1);
+  assert.ok(out.diagnostics.some((d) => d.severity === "warning" && d.message.includes('"a" names more than one shape')));
+  assert.ok(out.links.some((l) => l.from === "inner.inner-inner.a" && l.to === "inner.inner-inner.b" && l.label === "deep"));
+  assert.ok(out.links.some((l) => l.from === "a" && l.to === "b" && l.label === "mid"));
+  assert.ok(out.links.some((l) => l.from === "a" && l.to === "b" && l.label === "top"));
+  validD2(out.d2, "scoped-edge");
+});
+
+test("a missing connection endpoint is created and does not fail the compile", () => {
+  const root = compile(`box: Box\na: A\na -> b\n`);
+  assert.equal(root.ok, true, JSON.stringify(root.diagnostics));
+  assert.equal(root.diagnostics.length, 0);
+  assert.equal(root.objects.find((o) => o.id === "b")?.path, "b");
+  assert.match(root.d2, /a -> b/);
+  validD2(root.d2, "create-root");
+
+  const inside = compile(`box: {\n  a: A\n  a -> b\n}\n`);
+  assert.equal(inside.ok, true, JSON.stringify(inside.diagnostics));
+  assert.equal(inside.diagnostics.length, 0);
+  assert.equal(inside.objects.find((o) => o.id === "b")?.path, "box.b");
+  assert.match(inside.d2, /a -> b/);
+  validD2(inside.d2, "create-inside");
+
+  const forward = compile(`box: {\n  a -> b\n  a: A\n  b: B\n}\n`);
+  assert.equal(forward.ok, true, JSON.stringify(forward.diagnostics));
+  assert.equal(forward.objects.filter((o) => o.id === "a" || o.id === "b").length, 2);
+  assert.deepEqual(
+    forward.links.map((l) => `${l.from}->${l.to}`),
+    ["a->b"],
+  );
+  validD2(forward.d2, "create-forward");
+});
+
+test("an edge inside a container binds to an existing id instead of creating a local shape", () => {
+  const src = `app: {
+  api: API
+}
+box: {
+  api -> ghost
+}
+`;
+  const out = compile(src);
+  assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
+  assert.equal(out.diagnostics.length, 0);
+  assert.equal(out.objects.filter((o) => o.path === "box.api").length, 0);
+  assert.equal(out.objects.find((o) => o.id === "ghost")?.path, "box.ghost");
+  assert.match(out.d2, /app\.api -> box\.ghost/);
+  assert.equal(out.d2.includes("api -> ghost"), false);
+  validD2(out.d2, "bind-existing");
+});
+
+test("a root key reopens a shape that only exists nested", () => {
+  const src = `inner: {
+  red: circle
+}
+red: { shape: square }
+`;
+  const out = compile(src);
+  assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
+  assert.equal(out.objects.filter((o) => o.id === "red").length, 1);
+  assert.equal(out.objects.find((o) => o.id === "red")?.path, "inner.red");
+  assert.equal(out.objects.some((o) => o.path === "red"), false);
+  assert.match(out.d2, /red: circle/);
+  assert.match(out.d2, /inner\.red \{\n  shape: square\n\}/);
+  validD2(out.d2, "reopen-nested");
+});
+
+test("a root edge with several matches uses the first shape and warns", () => {
+  const src = `inner: { a: A }
+outer: { a: A2 }
+a -> z
+`;
+  const out = compile(src);
+  assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
+  assert.ok(out.diagnostics.some((d) => d.severity === "warning" && d.message.includes('"a" names more than one shape') && d.message.includes("inner.a")));
+  assert.equal(out.diagnostics.filter((d) => d.message.includes('"z"')).length, 0);
+  assert.deepEqual(
+    out.links.map((l) => `${l.from}->${l.to}`),
+    ["a->z"],
+  );
+  assert.match(out.d2, /inner\.a -> z/);
+  validD2(out.d2, "ambiguous-root");
+});
+
+test("a path id that is already used is an error", () => {
+  const src = `"inner.red,": Taken
+red,: Red
+inner: {
+  red: Child
+}
+`;
+  const out = compile(src);
+  assert.equal(out.ok, false);
+  assert.ok(out.diagnostics.some((d) => d.severity === "error" && d.message.includes('Path id "inner.red" is already used')));
+  assert.equal(out.objects.filter((o) => o.path === "inner.red" && o.parent === "inner").length, 0);
 });

@@ -4,13 +4,16 @@
  * Source convention (already valid D2 keys; the comma is not a new token):
  *   id,parent: Label     parent is another stable id
  *   id,: Label           empty parent → root
- *   key: Label           nested in a stable shape, missing parent inherits it
- *   child -> other       connections name stable ids, not paths
+ *   key: Label           belongs to the container it is written in
+ *   child -> other       an existing id, or a shape created where the edge is written
  *
- * The compiler resolves parent ids to paths, rewrites connections to those
- * paths, and emits each declaration where it was written. It does not fold
- * shapes into one nested tree: declaration order is part of the diagram for
- * globs and for layout engines such as Tala.
+ * The first shape with a leaf owns that short id. The same leaf in another
+ * container is a new shape whose id is its path, so `red` inside `red` is
+ * `red.red`. A root key whose leaf already exists reopens that shape.
+ * Connections use an existing id when one matches, and otherwise create the
+ * missing shape. The compiler emits each declaration where it was written.
+ * It does not fold shapes into one nested tree: declaration order is part of
+ * the diagram for globs and for layout engines such as Tala.
  */
 
 import { CalcError, resolveCalc } from "./calc.ts";
@@ -131,6 +134,8 @@ interface Endpoint {
   raw: string;
   glob: boolean;
   segs: Seg[];
+  /** Object id this endpoint was bound to, when it names a shape. */
+  resolved?: string;
 }
 
 interface EdgeRec {
@@ -177,6 +182,8 @@ type Item =
 
 interface Obj {
   id: string;
+  /** Key segment written in the source. The path is these leaves, not the ids. */
+  leaf: string;
   parentId: string;
   linkedParent: string | null;
   hasLabel: boolean;
@@ -1129,9 +1136,61 @@ function bareIdentSpan(labelRaw: string, labelStart: number): { offset: number; 
 interface Build {
   objects: Obj[];
   index: Map<string, Obj>;
+  /** Parent id and leaf of each shape declared in that container. */
+  byScope: Map<string, Obj>;
+  byLeaf: Map<string, Obj[]>;
   diags: Diagnostic[];
   uses: SymbolUse[];
   pos: (offset: number) => { line: number; column: number };
+}
+
+function scopeKey(parentId: string, leaf: string): string {
+  return `${parentId}\0${leaf}`;
+}
+
+function remember(build: Build, obj: Obj) {
+  build.index.set(obj.id, obj);
+  build.byScope.set(scopeKey(obj.parentId, obj.leaf), obj);
+  const list = build.byLeaf.get(obj.leaf);
+  if (list) list.push(obj);
+  else build.byLeaf.set(obj.leaf, [obj]);
+}
+
+/** Leaves from the root down to `id`, using parent ids so it works before linking. */
+function ancestorLeaves(build: Build, id: string): string[] {
+  const segs: string[] = [];
+  const seen = new Set<string>();
+  let cur: string | null = id;
+  while (cur && !seen.has(cur)) {
+    seen.add(cur);
+    const obj = build.index.get(cur);
+    if (!obj) break;
+    segs.push(obj.leaf);
+    cur = obj.parentId ? obj.parentId : null;
+  }
+  return segs.reverse();
+}
+
+/**
+ * The short id when `leaf` is free. Otherwise the path (`inner.red`).
+ * A path that is already an id is an error.
+ */
+function allocateId(build: Build, leaf: string, parentId: string, offset: number): string | null {
+  if (!build.index.has(leaf)) return leaf;
+  const pathId = [...ancestorLeaves(build, parentId), leaf].join(".");
+  if (pathId === leaf || build.index.has(pathId)) {
+    const p = build.pos(offset);
+    build.diags.push({
+      severity: "error",
+      message: `Path id "${pathId}" is already used`,
+      line: p.line,
+      column: p.column,
+      offset,
+      length: Math.max(1, leaf.length),
+    });
+    return null;
+  }
+  return pathId;
 }
 
 function isRecordBlock(entries: Entry[]): boolean {
@@ -1188,11 +1247,20 @@ function consume(entries: Entry[], build: Build, into: Item[], lexicalParent: st
       single &&
       !seg0.text.includes("*") &&
       !SHAPE_FIELDS.has(seg0.text);
-    const declaredId = stable ? stable.id : bare ? seg0.text : null;
-    const known = declaredId ? build.index.get(declaredId) : undefined;
-    const inherited = bare && inherit && !known;
-    const rootBare = bare && !record && atRoot && !known;
-    const cascade = !!known && (!!stable || (bare && !record));
+    const leaf = stable ? stable.id : bare ? seg0.text : null;
+    if (stable && !leaf) {
+      const p = build.pos(e.start);
+      build.diags.push({
+        severity: "error",
+        message: "Stable identifier before the comma is empty",
+        line: p.line,
+        column: p.column,
+        offset: e.start,
+        length: Math.max(1, e.header.length),
+      });
+      continue;
+    }
+    const shaped = !!leaf && (!!stable || (bare && !record && (inherit || atRoot)));
     if (e.key.segs.length > 1 && e.key.segs.some((seg) => splitStable(seg.raw, seg.raw.startsWith('"') || seg.raw.startsWith("'")) !== null)) {
       const p = build.pos(e.start);
       build.diags.push({
@@ -1204,22 +1272,12 @@ function consume(entries: Entry[], build: Build, into: Item[], lexicalParent: st
         length: e.key.raw.length,
       });
     }
-    if (stable || inherited || rootBare || cascade) {
+    if (shaped && leaf) {
       extracted = true;
-      const id = declaredId ?? "";
-      const parent = known ? known.parentId : stable ? stable.parent : inherited ? lexicalParent! : "";
-      if (!id) {
-        const p = build.pos(e.start);
-        build.diags.push({
-          severity: "error",
-          message: "Stable identifier before the comma is empty",
-          line: p.line,
-          column: p.column,
-          offset: e.start,
-          length: Math.max(1, e.header.length),
-        });
-        continue;
-      }
+      const parentId = stable ? stable.parent : inherit ? lexicalParent! : "";
+      const sameScope = build.byScope.get(scopeKey(parentId, leaf));
+      const rootOwner = !stable && atRoot ? build.index.get(leaf) : undefined;
+      const prev = stable ? build.index.get(leaf) : (sameScope ?? rootOwner);
       if (stable?.extra) {
         const p = build.pos(e.start);
         build.diags.push({
@@ -1250,24 +1308,23 @@ function consume(entries: Entry[], build: Build, into: Item[], lexicalParent: st
         "scenarios",
         "steps",
       ]);
-      if (reserved.has(id)) {
+      if (reserved.has(leaf)) {
         const p = build.pos(e.start);
         build.diags.push({
           severity: "warning",
-          message: `Stable id "${id}" collides with a D2 keyword and may change meaning in the generated diagram`,
+          message: `Stable id "${leaf}" collides with a D2 keyword and may change meaning in the generated diagram`,
           line: p.line,
           column: p.column,
           offset: e.start,
-          length: id.length,
+          length: leaf.length,
         });
       }
-      const prev = known;
       if (prev) {
         if (stable && stable.parent !== prev.parentId) {
           const p = build.pos(e.start);
           build.diags.push({
             severity: "error",
-            message: `Parent mismatch for "${id}": already ${prev.parentId ? `"${prev.parentId}"` : "root"}, not ${stable.parent ? `"${stable.parent}"` : "root"}`,
+            message: `Parent mismatch for "${leaf}": already ${prev.parentId ? `"${prev.parentId}"` : "root"}, not ${stable.parent ? `"${stable.parent}"` : "root"}`,
             line: p.line,
             column: p.column,
             offset: e.start,
@@ -1279,12 +1336,12 @@ function consume(entries: Entry[], build: Build, into: Item[], lexicalParent: st
           prev.labelRaw = e.labelRaw;
           prev.labelColumn = e.labelStart > 0 ? e.labelStart : e.start;
         }
-        noteDeclare(build, seg0, stable, id);
+        noteDeclare(build, seg0, stable, prev.id);
         const again: Item[] = [];
-        if (e.block) consume(e.block, build, again, id);
+        if (e.block) consume(e.block, build, again, prev.id);
         into.push({
           type: "decl",
-          id,
+          id: prev.id,
           hasLabel: e.hasLabel,
           labelRaw: e.labelRaw,
           labelColumn: e.labelStart > 0 ? e.labelStart : e.start,
@@ -1295,11 +1352,14 @@ function consume(entries: Entry[], build: Build, into: Item[], lexicalParent: st
         });
         continue;
       }
+      const id = stable ? leaf : allocateId(build, leaf, parentId, e.start);
+      if (!id) continue;
       const loc = build.pos(e.start);
       const blockItems: Item[] = [];
       const obj: Obj = {
         id,
-        parentId: parent,
+        leaf,
+        parentId,
         linkedParent: null,
         hasLabel: e.hasLabel,
         labelRaw: e.labelRaw,
@@ -1313,7 +1373,7 @@ function consume(entries: Entry[], build: Build, into: Item[], lexicalParent: st
         children: [],
       };
       noteDeclare(build, seg0, stable, id);
-      build.index.set(id, obj);
+      remember(build, obj);
       build.objects.push(obj);
       if (e.block) consume(e.block, build, blockItems, id);
       into.push({
@@ -1364,23 +1424,49 @@ function itemsNeedRebuild(items: Item[], index: Map<string, Obj>): boolean {
   for (const it of items) {
     if (it.type === "decl") return true;
     if (it.type === "raw" && it.nearId) return true;
-    if (it.type === "edge" && edgeRefs(it.edge, index).hoist) return true;
+    if (it.type === "edge" && edgeRefs(it.edge, index)) return true;
     if (it.type === "nested" && (it.extracted || itemsNeedRebuild(it.items, index))) return true;
   }
   return false;
 }
 
-function edgeRefs(edge: EdgeRec, index: Map<string, Obj>): { hoist: boolean; bad: boolean } {
-  let resolved = 0;
-  let unknown = 0;
+function edgeRefs(edge: EdgeRec, index: Map<string, Obj>): boolean {
   for (const ep of edge.endpoints) {
     if (!ep.single || ep.glob) continue;
-    if (index.has(ep.text)) resolved++;
-    else unknown++;
+    if ((ep.resolved && index.has(ep.resolved)) || index.has(ep.text)) return true;
   }
-  if (resolved === 0) return { hoist: false, bad: false };
-  if (unknown > 0) return { hoist: false, bad: true };
-  return { hoist: true, bad: false };
+  return false;
+}
+
+/** A connection uses an existing id when one matches. Otherwise the missing shape is created. */
+function createImplicit(build: Build, leaf: string, parentId: string, offset: number): Obj | null {
+  const id = allocateId(build, leaf, parentId, offset);
+  if (!id) return null;
+  const loc = build.pos(offset);
+  const obj: Obj = {
+    id,
+    leaf,
+    parentId,
+    linkedParent: null,
+    hasLabel: false,
+    labelRaw: "",
+    labelColumn: offset,
+    column: loc.column,
+    comments: "",
+    items: [],
+    line: loc.line,
+    offset,
+    order: build.objects.length,
+    children: [],
+  };
+  remember(build, obj);
+  build.objects.push(obj);
+  const parent = parentId ? build.index.get(parentId) : undefined;
+  if (parent) {
+    obj.linkedParent = parent.id;
+    parent.children.push(obj);
+  }
+  return obj;
 }
 
 function withCalc(result: CompileResult): CompileResult {
@@ -1437,6 +1523,8 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
   const build: Build = {
     objects: [],
     index: new Map(),
+    byScope: new Map(),
+    byLeaf: new Map(),
     diags: parser.diags,
     uses: [],
     pos: (offset) => parser.pos(offset),
@@ -1555,10 +1643,56 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
     let cur: string | null = id;
     while (cur && !seen.has(cur)) {
       seen.add(cur);
-      segs.push(cur);
-      cur = build.index.get(cur)?.linkedParent ?? null;
+      const obj = build.index.get(cur);
+      if (!obj) break;
+      segs.push(obj.leaf);
+      cur = obj.linkedParent;
     }
     return segs.reverse();
+  }
+
+  function boundId(ep: Endpoint): string | null {
+    if (!ep.single || ep.glob) return null;
+    if (ep.resolved && build.index.has(ep.resolved)) return ep.resolved;
+    if (build.index.has(ep.text)) return ep.text;
+    return null;
+  }
+
+  function ensureEdges(items: Item[], containerId: string | null) {
+    for (const it of items) {
+      if (it.type === "decl") {
+        ensureEdges(it.items, it.id);
+        continue;
+      }
+      if (it.type === "nested") {
+        ensureEdges(it.items, containerId);
+        continue;
+      }
+      if (it.type !== "edge") continue;
+      const warned = new Set<string>();
+      for (const ep of it.edge.endpoints) {
+        if (!ep.single || ep.glob) continue;
+        const local = containerId ? build.byScope.get(scopeKey(containerId, ep.text)) : undefined;
+        let obj = local ?? build.index.get(ep.text);
+        const several = (build.byLeaf.get(ep.text)?.length ?? 0) > 1;
+        if (obj && !containerId && several && !warned.has(ep.text)) {
+          warned.add(ep.text);
+          const p = parser.pos(it.edge.offset);
+          const first = build.index.get(ep.text) ?? obj;
+          build.diags.push({
+            severity: "warning",
+            message: `"${ep.text}" names more than one shape; this connection uses the first, "${pathOf(first.id)}"`,
+            line: p.line,
+            column: p.column,
+            offset: it.edge.offset,
+            length: ep.raw.length,
+          });
+          obj = first;
+        }
+        if (!obj) obj = createImplicit(build, ep.text, containerId ?? "", it.edge.offset) ?? undefined;
+        if (obj) ep.resolved = obj.id;
+      }
+    }
   }
 
   function pathOf(id: string): string {
@@ -1580,56 +1714,41 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
 
   function noteEdge(edge: EdgeRec) {
     for (const ep of edge.endpoints) {
-      if (!ep.single || ep.glob || !ep.segs[0]) continue;
-      if (!build.index.has(ep.text)) continue;
+      const id = boundId(ep);
+      if (!id || !ep.segs[0]) continue;
       build.uses.push({
-        symbol: ep.text,
+        symbol: id,
         role: "endpoint",
         offset: ep.segs[0].offset,
         length: ep.segs[0].raw.length,
       });
     }
-    const { hoist, bad } = edgeRefs(edge, build.index);
-    if (bad) {
-      for (const ep of edge.endpoints) {
-        if (ep.single && !ep.glob && !build.index.has(ep.text)) {
-          const p = parser.pos(edge.offset);
-          build.diags.push({
-            severity: "error",
-            message: `Unknown stable identifier "${ep.text}" in connection`,
-            line: p.line,
-            column: p.column,
-            offset: edge.offset,
-            length: ep.raw.length,
-          });
-        }
-      }
-    }
-    return hoist;
+    return edgeRefs(edge, build.index);
   }
 
   function renderEdge(edge: EdgeRec, container: string[]): { text: string; place: "here" | "root" } | null {
     if (!noteEdge(edge)) return null;
     let escape = false;
     const ends = edge.endpoints.map((ep) => {
-      if (!ep.single || ep.glob || !build.index.has(ep.text)) return ep.raw;
-      const rel = container.length ? relativeIds(ep.text, container) : pathIds(ep.text);
+      const id = boundId(ep);
+      if (!id) return ep.raw;
+      const rel = container.length ? relativeIds(id, container) : pathIds(id);
       if (!rel) {
         escape = true;
-        return pathOf(ep.text);
+        return pathOf(id);
       }
       return rel.map(quoteId).join(".");
     });
     let rendered = ends[0] ?? "";
     for (let a = 0; a < edge.arrows.length; a++) {
       rendered += ` ${edge.arrows[a]} ${ends[a + 1] ?? ""}`;
-      const left = edge.endpoints[a];
-      const right = edge.endpoints[a + 1];
-      if (left?.single && right?.single && build.index.has(left.text) && build.index.has(right.text)) {
+      const left = edge.endpoints[a] ? boundId(edge.endpoints[a]) : null;
+      const right = edge.endpoints[a + 1] ? boundId(edge.endpoints[a + 1]) : null;
+      if (left && right) {
         const loc = locate(normalized, linked.mapOffset(expansion.mapOffset(edge.offset)));
         links.push({
-          from: left.text,
-          to: right.text,
+          from: left,
+          to: right,
           label: edge.hasLabel ? edge.labelRaw : null,
           arrow: edge.arrows[a] ?? "->",
           line: loc.line,
@@ -1643,9 +1762,10 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
       rendered += ` ${block.trimStart()}`;
     }
     if (escape && container.length) {
-      const absolute = edge.endpoints.map((ep) =>
-        ep.single && !ep.glob && build.index.has(ep.text) ? pathOf(ep.text) : ep.raw,
-      );
+      const absolute = edge.endpoints.map((ep) => {
+        const id = boundId(ep);
+        return id ? pathOf(id) : ep.raw;
+      });
       rendered = absolute[0] ?? "";
       for (let a = 0; a < edge.arrows.length; a++) rendered += ` ${edge.arrows[a]} ${absolute[a + 1] ?? ""}`;
       if (edge.grouped) rendered = `(${rendered})${edge.groupSuffix.trim()}`;
@@ -1713,15 +1833,9 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
     }
     const rel = relativeIds(decl.id, container);
     if (!rel && container.length) {
-      const p = parser.pos(decl.offset);
-      build.diags.push({
-        severity: "warning",
-        message: `"${decl.id}" is declared inside a shape that is not its parent, so its key is written as an absolute path`,
-        line: p.line,
-        column: p.column,
-        offset: decl.offset,
-        length: decl.id.length,
-      });
+      const parked = emitDecl(decl, "", []);
+      if (parked.trim()) hoistedText.push(parked);
+      return "";
     }
     const key = (rel ?? scope).map(quoteId).join(".");
     const chunks: string[] = [];
@@ -1745,6 +1859,8 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
     else chunks.push(`${head} {\n${inner.join("\n")}\n${indent}}`);
     return chunks.join("\n");
   }
+
+  ensureEdges(rootItems, null);
 
   const sections: string[] = [];
   if (options.banner) {
