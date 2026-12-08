@@ -70,11 +70,6 @@
     "reason": "d2 accepts `11:20` as a sequence timestamp. d2t reads it as a stable id and reports that its parent is missing."
   },
   {
-    "id": "d2compiler/compile_test.go:3331#TestCompile/sequence_scoping",
-    "phase": "passthrough",
-    "reason": "d2t rewrites this diagram instead of copying it through, and the SVG is not byte-identical to native d2."
-  },
-  {
     "id": "d2compiler/compile_test.go:3807#TestCompile/icon-near-composite-together",
     "phase": "passthrough",
     "reason": "d2t rewrites the diagram. Both renders fail while fetching the same remote image, so there is no SVG to compare."
@@ -988,16 +983,6 @@
     "id": "d2oracle/sequence_edge_test.go:322#TestSequenceFrameObjectEdits",
     "phase": "passthrough",
     "reason": "d2 renders this diagram. d2t rebuilds it into a line d2 rejects as an unquoted key."
-  },
-  {
-    "id": "d2oracle/sequence_edge_test.go:338#TestSequenceFrameObjectEdits",
-    "phase": "passthrough",
-    "reason": "d2t rebuilds a branched sequence edge-group and moves the No message onto the yes branch, so the SVG is not the diagram d2 renders."
-  },
-  {
-    "id": "d2oracle/sequence_edge_test.go:349#TestSequenceFrameObjectEdits",
-    "phase": "passthrough",
-    "reason": "d2t rebuilds the sequence diagram and rewrites `b -> c` as `g.b -> c`, so the SVG is not the diagram d2 renders."
   },
   {
     "id": "d2parser/parse_test.go:189#TestParse/key_with_edge",

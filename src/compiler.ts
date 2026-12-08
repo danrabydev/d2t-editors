@@ -155,6 +155,12 @@ interface EdgeRec {
   blockRaw: string | null;
   grouped: boolean;
   groupSuffix: string;
+  /**
+   * When set, this edge is inside a sequence-diagram group, note, or span.
+   * Endpoints are actors of that diagram ("" is the root board) and the edge
+   * stays where it was written.
+   */
+  seqDiagram?: string;
 }
 
 type Item =
@@ -1199,6 +1205,48 @@ function allocateId(build: Build, leaf: string, parentId: string, offset: number
   return pathId;
 }
 
+function normShape(name: string): string {
+  return name.toLowerCase().replace(/_/g, "-");
+}
+
+function shapeFromItems(items: Item[]): { name: string; branched: boolean } | null {
+  let name = "";
+  let branched = false;
+  for (const it of items) {
+    if (it.type === "raw") {
+      const named = /^\s*shape\s*:\s*([A-Za-z0-9_-]+)/.exec(it.text);
+      if (named?.[1]) name = normShape(named[1]);
+      if (/^\s*shape\.branched\s*:\s*true\b/.test(it.text)) branched = true;
+      continue;
+    }
+    if (it.type !== "nested" || !/^\s*shape\b/.test(it.header)) continue;
+    const named = /^\s*shape\s*:\s*([A-Za-z0-9_-]+)/.exec(it.header);
+    if (named?.[1]) name = normShape(named[1]);
+    if (it.items.some((child) => child.type === "raw" && /^\s*branched\s*:\s*true\b/.test(child.text))) branched = true;
+  }
+  if (!name) return null;
+  return { name, branched };
+}
+
+/** `leaf.shape: ...` and `leaf.shape.branched: true` written on the parent. */
+function externalShape(items: Item[], leaf: string): { name: string; branched: boolean } {
+  const escaped = leaf.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const nameRe = new RegExp(`^\\s*${escaped}\\.shape\\s*:\\s*([A-Za-z0-9_-]+)`);
+  const branchRe = new RegExp(`^\\s*${escaped}\\.shape\\.branched\\s*:\\s*true\\b`);
+  let name = "";
+  let branched = false;
+  for (const it of items) {
+    const text = it.type === "raw" ? it.text : it.type === "nested" ? it.header : "";
+    const named = nameRe.exec(text);
+    if (named?.[1]) name = normShape(named[1]);
+    if (branchRe.test(text)) branched = true;
+    if (it.type === "nested" && nameRe.test(it.header)) {
+      if (it.items.some((child) => child.type === "raw" && /^\s*branched\s*:\s*true\b/.test(child.text))) branched = true;
+    }
+  }
+  return { name, branched };
+}
+
 function isRecordBlock(entries: Entry[]): boolean {
   for (const e of entries) {
     if (e.kind !== "kv" || !e.hasLabel || e.key.segs.length !== 1 || e.key.segs[0].text !== "shape") continue;
@@ -1664,6 +1712,146 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
     return null;
   }
 
+  const rootSeq = shapeFromItems(rootItems)?.name === "sequence-diagram";
+
+  function shapeOf(obj: Obj): { name: string; branched: boolean } | null {
+    const chain: Obj[] = [];
+    const seen = new Set<string>();
+    let cur: Obj | undefined = obj;
+    while (cur && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      chain.push(cur);
+      cur = cur.parentId ? build.index.get(cur.parentId) : undefined;
+    }
+    chain.reverse();
+    let name = "";
+    let branched = false;
+    const take = (found: { name: string; branched: boolean }) => {
+      if (found.name) name = found.name;
+      if (found.branched) branched = true;
+    };
+    // `a.b.shape.branched` may be written in any ancestor, not only the parent.
+    take(externalShape(rootItems, chain.map((item) => item.leaf).join(".")));
+    for (let i = 0; i < chain.length - 1; i++) {
+      take(externalShape(chain[i].items, chain.slice(i + 1).map((item) => item.leaf).join(".")));
+    }
+    const inside = shapeFromItems(obj.items);
+    if (inside?.name) name = inside.name;
+    if (inside?.branched) branched = true;
+    if (!name) return null;
+    return { name, branched };
+  }
+
+  function isEdgeGroup(obj: Obj): boolean {
+    return shapeOf(obj)?.name === "edge-group";
+  }
+
+  function isBranchedGroup(obj: Obj): boolean {
+    const shape = shapeOf(obj);
+    return shape?.name === "edge-group" && shape.branched;
+  }
+
+  function isActorGroup(obj: Obj): boolean {
+    return shapeOf(obj)?.name === "actor-group";
+  }
+
+  function isSequenceDiagramObj(obj: Obj): boolean {
+    return shapeOf(obj)?.name === "sequence-diagram";
+  }
+
+  function isBranch(obj: Obj): boolean {
+    const parent = obj.parentId ? build.index.get(obj.parentId) : undefined;
+    return !!parent && isBranchedGroup(parent);
+  }
+
+  function isActorObject(obj: Obj): boolean {
+    const name = shapeOf(obj)?.name ?? "";
+    if (
+      name === "edge-group" ||
+      name === "actor-group" ||
+      name === "sequence-diagram" ||
+      name === "sequence-diagram-checkpoint" ||
+      name === "page" ||
+      isBranch(obj)
+    ) {
+      return false;
+    }
+    const parent = obj.parentId ? build.index.get(obj.parentId) : undefined;
+    if (parent) return isSequenceDiagramObj(parent) || isActorGroup(parent);
+    return rootSeq;
+  }
+
+  function underActor(obj: Obj): boolean {
+    const seen = new Set<string>();
+    let cur = obj.parentId ? build.index.get(obj.parentId) : undefined;
+    while (cur && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      if (isActorObject(cur)) return true;
+      if (isSequenceDiagramObj(cur)) return false;
+      cur = cur.parentId ? build.index.get(cur.parentId) : undefined;
+    }
+    return false;
+  }
+
+  function containsEdge(items: Item[]): boolean {
+    for (const it of items) {
+      if (it.type === "edge") return true;
+      if ((it.type === "decl" || it.type === "nested") && containsEdge(it.items)) return true;
+    }
+    return false;
+  }
+
+  function isNote(obj: Obj): boolean {
+    return shapeFromItems(obj.items)?.name === "page" && underActor(obj);
+  }
+
+  function isSpan(obj: Obj): boolean {
+    return !shapeFromItems(obj.items) && underActor(obj) && containsEdge(obj.items);
+  }
+
+  function inSequence(obj: Obj): boolean {
+    const seen = new Set<string>();
+    let cur: Obj | undefined = obj;
+    while (cur && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      if (isSequenceDiagramObj(cur)) return true;
+      if (!cur.parentId) return rootSeq;
+      cur = build.index.get(cur.parentId);
+    }
+    return false;
+  }
+
+  function sequenceDiagramOf(obj: Obj): string | null {
+    const seen = new Set<string>();
+    let cur: Obj | undefined = obj;
+    while (cur && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      if (isSequenceDiagramObj(cur)) return cur.id;
+      if (!cur.parentId) return rootSeq ? "" : null;
+      cur = build.index.get(cur.parentId);
+    }
+    return null;
+  }
+
+  function findSequenceActor(diagramId: string, leaf: string): Obj | undefined {
+    let best: Obj | undefined;
+    for (const obj of build.objects) {
+      if (obj.leaf !== leaf || !isActorObject(obj)) continue;
+      if (sequenceDiagramOf(obj) !== diagramId) continue;
+      if (!best || obj.order < best.order) best = obj;
+    }
+    return best;
+  }
+
+  /** Groups, branches, notes, and spans share the enclosing sequence diagram's actors. */
+  function sequenceMessageScope(containerId: string | null): string | null {
+    if (!containerId) return null;
+    const obj = build.index.get(containerId);
+    if (!obj || !inSequence(obj)) return null;
+    if (!(isEdgeGroup(obj) || isBranch(obj) || isNote(obj) || isSpan(obj))) return null;
+    return sequenceDiagramOf(obj);
+  }
+
   function ensureEdges(items: Item[], containerId: string | null) {
     for (const it of items) {
       if (it.type === "decl") {
@@ -1675,9 +1863,17 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
         continue;
       }
       if (it.type !== "edge") continue;
+      const seq = sequenceMessageScope(containerId);
+      if (seq !== null) it.edge.seqDiagram = seq;
       const warned = new Set<string>();
       for (const ep of it.edge.endpoints) {
         if (!ep.single || ep.glob) continue;
+        if (seq !== null) {
+          let actor = findSequenceActor(seq, ep.text);
+          if (!actor) actor = createImplicit(build, ep.text, seq, it.edge.offset) ?? undefined;
+          if (actor) ep.resolved = actor.id;
+          continue;
+        }
         const local = containerId ? build.byScope.get(scopeKey(containerId, ep.text)) : undefined;
         let obj = local ?? build.index.get(ep.text);
         const several = (build.byLeaf.get(ep.text)?.length ?? 0) > 1;
@@ -1734,13 +1930,17 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
 
   function renderEdge(edge: EdgeRec, container: string[]): { text: string; place: "here" | "root" } | null {
     if (!noteEdge(edge)) return null;
+    const diagram = edge.seqDiagram;
+    const seq = diagram !== undefined;
+    const base = diagram === undefined ? container : diagram === "" ? [] : pathIds(diagram);
     let escape = false;
     const ends = edge.endpoints.map((ep) => {
       const id = boundId(ep);
       if (!id) return ep.raw;
-      const rel = container.length ? relativeIds(id, container) : pathIds(id);
+      if (seq && ep.single && !ep.glob) return quoteId(ep.text);
+      const rel = base.length ? relativeIds(id, base) : pathIds(id);
       if (!rel) {
-        escape = true;
+        if (!seq) escape = true;
         return pathOf(id);
       }
       return rel.map(quoteId).join(".");
@@ -1767,7 +1967,7 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
       const block = projectBlock(edge.blockRaw, edge.column, "");
       rendered += ` ${block.trimStart()}`;
     }
-    if (escape && container.length) {
+    if (escape && container.length && !seq) {
       const absolute = edge.endpoints.map((ep) => {
         const id = boundId(ep);
         return id ? pathOf(id) : ep.raw;
@@ -1778,7 +1978,7 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
       if (edge.hasLabel) rendered += `: ${edge.labelRaw}`;
       if (edge.blockRaw) rendered += ` ${projectBlock(edge.blockRaw, edge.column, "").trimStart()}`;
     }
-    return { text: rendered, place: escape && container.length ? "root" : "here" };
+    return { text: rendered, place: escape && container.length && !seq ? "root" : "here" };
   }
 
   function emitItems(items: Item[], indent: string, container: string[]): string[] {
