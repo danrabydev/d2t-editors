@@ -26,12 +26,11 @@
  * does not discover them from the file path.
  *
  * Renderers are an ordered fallback. The first factory is the native `d2`
- * binary. A later host may append a factory that imports `@d2lang/d2` only
- * when that factory runs, and only for SVG, when the binary is missing or
- * fails to spawn. VS Code for the Web would register only that WASM factory.
- * This tree ships the binary renderer and does not depend on the WASM package.
- * Factories are not called until a diagram is rendered, so merely loading
- * the host does not load a renderer.
+ * binary, except on a web host, which cannot spawn and registers only the
+ * WASM factory. The WASM factory imports `@d2lang/d2` from `render`, not
+ * from `info` and not when the binary renders. Factories are not called
+ * until a diagram is rendered, so merely loading the host does not load a
+ * renderer. The core does not import the WASM package itself.
  */
 
 import type { ReadFile } from "./imports.ts";
@@ -81,10 +80,10 @@ export interface HostPath {
 export type LogLevel = "info" | "warn" | "error";
 
 /**
- * Formats a renderer can write. The native binary reports the formats it
- * implements. The WASM renderer supports only `svg`.
+ * Formats a renderer can write. The native binary reports `svg`, `png`, and
+ * `pdf` when the program is present. The WASM renderer supports only `svg`.
  */
-export type RenderFormat = "svg";
+export type RenderFormat = "svg" | "png" | "pdf";
 
 export interface RenderIssue {
   line?: number;
@@ -102,6 +101,12 @@ export interface RendererInfo {
   formats: readonly RenderFormat[];
   /** Why `available` is false. */
   detail?: string;
+  /**
+   * When true, an unavailable renderer is the final answer.
+   * The chain does not try the next factory. A configured `d2` path that
+   * does not exist, and Restricted Mode, set this.
+   */
+  terminal?: boolean;
 }
 
 export interface RenderRequest {
@@ -140,6 +145,11 @@ export type RenderResult =
       unavailable?: boolean;
       aborted?: boolean;
       issues?: RenderIssue[];
+      /**
+       * PNG, PDF, a written output file, or another operation the WASM
+       * renderer cannot do. The host should offer Install d2.
+       */
+      needsBinary?: boolean;
     };
 
 export interface Renderer {
@@ -316,15 +326,22 @@ export function readResolved(host: Host, resource: string): ReadResult {
   return result;
 }
 
+/** PNG, PDF, and the other outputs the bundled renderer cannot write. */
+export function exportNeedsBinary(format: string): string {
+  return `${format.toUpperCase()} export needs the d2 binary. The bundled WASM renderer only writes SVG.`;
+}
+
 /**
  * Try each renderer until one produces the picture.
- * A renderer that is unavailable, that does not support `request.format`,
- * or whose process cannot be spawned, yields to the next factory.
- * A diagram error does not.
+ * A renderer that is unavailable or whose process cannot be spawned yields
+ * to the next factory, unless it is `terminal`. A diagram error does not.
+ * A format the available binary cannot be asked to write, and that WASM
+ * cannot write either, says the d2 binary is required.
  */
 export async function renderWith(host: Host, request: RenderRequest): Promise<RenderResult> {
   const factories = host.renderers();
   let last: RenderResult | undefined;
+  let binaryAvailable = false;
   for (let i = 0; i < factories.length; i++) {
     let renderer: Renderer;
     try {
@@ -335,19 +352,35 @@ export async function renderWith(host: Host, request: RenderRequest): Promise<Re
       continue;
     }
     const info = await renderer.info();
-    if (!info.available || !info.formats.includes(request.format)) {
-      last = { ok: false, unavailable: true, renderer: info.id, message: info.detail ?? `${info.id} is not available` };
+    if (info.id === "binary" && info.available) binaryAvailable = true;
+    if (!info.available) {
+      const failure: RenderResult = {
+        ok: false,
+        unavailable: !info.terminal,
+        renderer: info.id,
+        message: info.detail ?? `${info.id} is not available`,
+      };
+      if (info.terminal) return failure;
+      last = failure;
+      continue;
+    }
+    if (!info.formats.includes(request.format)) {
+      last = last ?? { ok: false, unavailable: true, renderer: info.id, message: `${info.id} does not write ${request.format}` };
       continue;
     }
     const result = await renderer.render(request);
     if (result.ok) return { ...result, renderer: result.renderer || info.id };
     if (result.aborted) return result;
+    if (result.needsBinary) return { ...result, renderer: result.renderer ?? info.id };
     if (result.unavailable) {
       last = { ...result, renderer: result.renderer ?? info.id };
       if (i + 1 < factories.length) host.log("info", `${info.id} could not start. Trying the next renderer.`);
       continue;
     }
     return { ...result, renderer: result.renderer ?? info.id };
+  }
+  if (request.format !== "svg" && !binaryAvailable) {
+    return { ok: false, needsBinary: true, unavailable: true, message: exportNeedsBinary(request.format) };
   }
   return last ?? { ok: false, unavailable: true, message: "No renderer is available." };
 }

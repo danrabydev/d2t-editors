@@ -9,7 +9,7 @@ The extension previews the diagram as you edit, and writes an ordinary `.d2` fil
 ## Get started
 
 1. Install **d2t** from the Extensions view. Releases before 1.0.0 are pre-releases: choose **Install Pre-Release Version**. You can also install a VSIX from the [releases](https://github.com/danrabydev/d2t-editors/releases).
-2. Install [d2](https://d2lang.com/tour/install) if you want the preview, format, or validate. Put it on your `PATH`, or set `d2t.d2Path` to the program (the file must be named `d2` or `d2.exe`). Compiling a `.d2t` does not need `d2`.
+2. Install [d2](https://d2lang.com/tour/install) for format, validate, and PNG or PDF export. Put it on your `PATH`, or set `d2t.d2Path` to the program (the file must be named `d2` or `d2.exe`). The SVG preview uses that program when it is available, and the bundled renderer when it is missing or fails to start. Compiling a `.d2t` does not need `d2`.
 3. Open a file that ends in `.d2t`.
 4. Open the preview: the preview button in the editor title, or **d2t: Open Preview to the Side**.
 5. Write the `.d2` when you want it: **d2t: Compile File**. With the default setting, saving the `.d2t` does not write a `.d2`.
@@ -51,11 +51,11 @@ A child names its parent after that comma. Declare the parent first.
 
 ## Preview
 
-The preview compiles the open `.d2t` in memory and renders it with `d2`. Nothing is written. It refreshes as you type, when an imported `.d2t` or `.d2` changes, and when a sibling or imported `.d2css` changes. Saving that `.d2css` refreshes the preview. You do not have to edit the `.d2t` first.
+The preview compiles the open `.d2t` in memory and renders it. Nothing is written. It uses the installed `d2` when that program can be started, and otherwise the bundled SVG renderer (D2 v0.10.1). It refreshes as you type, when an imported `.d2t` or `.d2` changes, and when a sibling or imported `.d2css` changes. Saving that `.d2css` refreshes the preview. You do not have to edit the `.d2t` first.
 
 An error leaves the last diagram on screen, dimmed, and adds a Problems entry. A file that is still being typed reports the error and returns. The preview does not freeze.
 
-The preview needs `d2` and a trusted workspace. In Restricted Mode, d2t still compiles and never runs `d2`, so the preview, validate, and format are off. **d2t: Check d2 Installation** shows which `d2` was found. **d2t: Refresh Preview** renders again and looks for `d2` again, which helps right after you install it.
+The preview needs a trusted workspace. In Restricted Mode, d2t still compiles, never runs `d2`, and does not load the bundled renderer, so the preview, validate, and format are off. **d2t: Check d2 Installation** shows which `d2` was found. **d2t: Refresh Preview** renders again and looks for `d2` again, which helps right after you install it. PNG and PDF export need the `d2` binary.
 
 Zoom from the toolbar, with Ctrl/Cmd and the wheel (at the pointer), or with Ctrl/Cmd `+`, `-`, and `0`. `F` fits the diagram. **Fit** and **100%** are on the toolbar and in the command palette. Drag to pan, or use the scrollbars or the arrow keys. Clicking the diagram toggles Fit and 100%. Zoom and pan stay put when the preview refreshes.
 
@@ -387,7 +387,7 @@ d2t does not claim the `d2` language. Install a D2 extension such as `d2lang.d2l
 | `d2t.banner` | `true` | Header comment on the generated `.d2`. |
 | `d2t.validate` | `true` | Run `d2 validate` before writing. |
 | `d2t.format.enable` | `true` | Offer Format Document. |
-| `d2t.d2Path` | `d2` | Absolute path to `d2`, or `d2` on `PATH`. Set per machine. |
+| `d2t.d2Path` | `d2` | Absolute path to `d2`, or `d2` on `PATH`. The preview uses it first. Validate, format, and PNG or PDF need it. Set per machine. |
 | `d2t.sharedRoots` | none | Extra absolute, UNC, or URI folders imports may read. User, machine, or policy settings only. Ignored in an untrusted workspace. |
 | `d2t.snippetsForD2Files` | `true` | Color, icon, and class snippets in `.d2` files. |
 | `d2t.enableForD2Files` | `false` | Rename, completion, and format on `.d2` files. |

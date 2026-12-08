@@ -13,6 +13,22 @@ How d2t uses each item:
 
 ## Shipped
 
+### @d2lang/d2
+
+- **Source:** https://www.npmjs.com/package/@d2lang/d2, version 0.3.0, published from https://github.com/d2lang/d2 (`d2js/js`). Checked December 8, 2026. `d2.version()` reports `v0.10.1`.
+- **Owner:** the license file says "Copyright 2022 Terrastruct Inc." See [D2 and the d2 program](#d2-and-the-d2-program) for the later change in who maintains D2.
+- **License:** Mozilla Public License 2.0. The package's `LICENSE.txt` is copied into the VSIX at `dist/d2/LICENSE.txt`.
+- **How d2t uses it:** shipped, inside the VS Code extension only. The CLI does not depend on it. `editors/vscode/scripts/stage-d2.mjs` copies the Node build into `dist/d2` when the VSIX is packed. The extension loads that copy the first time a diagram is rendered and the `d2` binary is missing or fails to start. It is not loaded at activation, and it is not loaded when the binary renders. Restricted Mode does not load it.
+- **What is copied into the VSIX:**
+  - `dist/node-esm/index.js` and `dist/node-esm/worker.js` (the Node entry and its worker thread)
+  - `dist/wasm/d2.wasm` (11,585,917 bytes) and `dist/wasm/wasm_exec.js` (the TinyGo runtime glue)
+  - `LICENSE.txt` and `THIRD_PARTY_NOTICES.txt`
+  - a `package.json` with `"type": "module"` so Node treats those files as ESM
+- **What is not copied:** `dist/browser/index.js` (5,422,867 bytes; the browser bundle, which embeds the WebAssembly module and is the "about 5.4 MB" build), `dist/browser/worker.js`, `dist/node-cjs/`, and `cli/d2-svg.js`. The desktop extension host is Node and uses the Node build. A VS Code for the Web package is not built here.
+- **The module's own filesystem read:** the Node entry reads `d2.wasm` and `wasm_exec.js` from `dist/d2/wasm` next to itself. That is the extension's own packaged module, not a diagram file, and it is not a download. Diagram `@` imports are read through the host, which refuses symbolic links and paths outside the allowed roots.
+- **One local change:** `dist/d2/node-esm/worker.js` has a prelude, added by `stage-d2.mjs`, that sets `globalThis.crypto.getRandomValues` from Node's `crypto` when the host does not provide it. VS Code 1.85's extension host has no Web Crypto object inside a worker thread, and the Go WebAssembly runtime stops without `getRandomValues`. The rest of the file is the published worker.
+- **Notices inside the module:** `dist/d2/THIRD_PARTY_NOTICES.txt` is the package's own notice file, shipped unchanged. It covers, among other things, Dagro (MIT, from Dagre and Graphlib), rough-go (MIT, from Rough.js), Go's `golang.org/x/image` and related modules (BSD), mathjax-go (Apache-2.0), Eclipse Layout Kernel (EPL-2.0), Source Sans, Source Code Pro, Fuzzy Bubbles and Noto Color Emoji (SIL Open Font License 1.1), and the TinyGo runtime (BSD, with the Go standard library's license). The fonts are compiled into `d2.wasm` and can be embedded in the SVG it writes.
+
 ### D2 icon index
 
 - **Source:** https://icons.d2lang.com/icons.json. `editors/vscode/scripts/icons-index.json` is a copy of it (1,523 file paths, identical to the live file). `editors/vscode/scripts/gen-snippets.ts` turns it into `editors/vscode/snippets/icons.json` and `editors/vscode/snippets/icon-sets.json`. Each snippet holds an icon's path and its address under https://icons.terrastruct.com/.
@@ -46,7 +62,7 @@ How d2t uses each item:
 - **Source:** https://github.com/d2lang/d2 (formerly terrastruct/d2).
 - **Owner:** the license file says "Copyright 2022 Terrastruct Inc." https://d2lang.com/sponsor/ says "In August 2026, I donated D2 to Hack Club so it could continue as an independent nonprofit project" and "D2 is fiscally sponsored by The Hack Foundation, the 501(c)(3) nonprofit behind Hack Club." https://d2lang.com/blog/d2-non-profit/ says of Terrastruct: "The company is shutting down". **TO VERIFY** who holds the copyright now.
 - **License:** Mozilla Public License 2.0, https://github.com/d2lang/d2/blob/master/LICENSE.txt.
-- **How d2t uses it:** run alongside. d2t runs the d2 program that the user installs (`d2 validate`, `d2 fmt`, `d2 --version`, and rendering through `d2 - -` and the CLI's `--render`) and ships no part of it. CI downloads d2 v0.10.1 from https://github.com/terrastruct/d2/releases and checks its checksum before running the tests (`.github/scripts/install-d2.sh`). That download is neither committed nor redistributed. The corpus workflow (`.github/workflows/d2-corpus.yml`) also checks out https://github.com/terrastruct/d2 at tag v0.10.1, sparsely and only on the runner, and runs those test inputs through d2t. The sources are not committed.
+- **How d2t uses it:** run alongside, for the native program. d2t runs the d2 program that the user installs (`d2 validate`, `d2 fmt`, `d2 --version`, and rendering through `d2 - -` and the CLI's `--render`). The WASM build of the same project is a separate shipped item; see [@d2lang/d2](#d2langd2). CI downloads d2 v0.10.1 from https://github.com/terrastruct/d2/releases and checks its checksum before running the tests (`.github/scripts/install-d2.sh`). That download is neither committed nor redistributed. The corpus workflow (`.github/workflows/d2-corpus.yml`) also checks out https://github.com/terrastruct/d2 at tag v0.10.1, sparsely and only on the runner, and runs those test inputs through d2t. The sources are not committed.
 - **Fonts in d2's output:** d2 bundles Source Sans Pro, Source Code Pro, Fuzzy Bubbles and Noto Color Emoji under the SIL Open Font License 1.1 and can embed them in the SVG it renders (https://github.com/d2lang/d2/blob/master/d2renderers/d2fonts/NOTICE.txt). The preview's Save SVG command writes d2's output unchanged.
 
 ### Icons at icons.terrastruct.com
@@ -87,7 +103,7 @@ How d2t uses each item:
 
 ## Development only
 
-None of these ship. The extension is packaged with `--no-dependencies`, and the root CLI has no dependencies.
+The extension is packaged with `--no-dependencies`. The Node build of `@d2lang/d2` is copied into the VSIX by `pack.mjs`, as described under Shipped. The root CLI has no dependencies. None of the development packages below are shipped.
 
 ### npm packages
 
@@ -103,7 +119,7 @@ None of these ship. The extension is packaged with `--no-dependencies`, and the 
 | ovsx | 1.4.0 | EPL-2.0 |
 | typescript | 7.0.2 | Apache-2.0 |
 
-`editors/vscode/package-lock.json` records 278 packages in all, every one marked development-only. Their declared licenses are MIT (217), Apache-2.0 (22), ISC (12), SEE LICENSE IN LICENSE.txt (10), Artistic-2.0 (5), BSD-2-Clause (3), BlueOak-1.0.0 (3), BSD-3-Clause (2), MIT OR GPL-3.0-or-later (1, jszip), EPL-2.0 (1, ovsx), MIT AND Zlib (1, pako) and 0BSD (1). Apart from the seven above, these are the licenses the lockfile declares; they were not checked one by one.
+`editors/vscode/package-lock.json` records 279 packages besides the lockfile root. `@d2lang/d2` 0.3.0 (MPL-2.0) is the runtime dependency. The other 278 are development-only, with the same declared licenses as before: MIT (217), Apache-2.0 (22), ISC (12), SEE LICENSE IN LICENSE.txt (10), Artistic-2.0 (5), BSD-2-Clause (3), BlueOak-1.0.0 (3), BSD-3-Clause (2), MIT OR GPL-3.0-or-later (1, jszip), EPL-2.0 (1, ovsx), MIT AND Zlib (1, pako) and 0BSD (1). Apart from the seven development packages above and `@d2lang/d2`, these are the licenses the lockfile declares; they were not checked one by one.
 
 The ten SEE LICENSE packages are `@vscode/vsce-sign` and its platform builds, which `@vscode/vsce` installs. Their Microsoft Software License Terms allow use "only with Microsoft Visual Studio, Visual Studio for Mac, Visual Studio Code, Azure DevOps, Team Foundation Server, Code Spaces and successor Microsoft products and services ... to develop and test your applications", and forbid users to "share, publish, rent or lease the software" (`LICENSE.txt` in https://registry.npmjs.org/@vscode/vsce-sign/-/vsce-sign-2.1.1.tgz).
 

@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { stageD2 } from "./scripts/stage-d2.mjs";
 
 const dir = dirname(fileURLToPath(import.meta.url));
 const version = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).version;
@@ -95,7 +96,8 @@ function main() {
   if (process.env.D2T_PACK_FAIL === "1") return packageVsix();
 
   // Tools come from devDependencies (npm ci). --no-install refuses to fetch anything else.
-  run("npx", ["--no-install", "esbuild", "src/extension.ts", "--bundle", "--platform=node", "--format=cjs", "--external:vscode", "--outfile=dist/extension.js"]);
+  run("npx", ["--no-install", "esbuild", "src/extension.ts", "--bundle", "--platform=node", "--format=cjs", "--external:vscode", "--external:@d2lang/d2", "--outfile=dist/extension.js"]);
+  stageD2();
 
   const listed = run("npx", ["--no-install", "vsce", "ls", "--no-dependencies"], true)
     .split(/\r?\n/)

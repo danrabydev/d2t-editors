@@ -15,6 +15,11 @@ export interface D2Notice {
   actions: string[];
 }
 
+/** PNG, PDF, and the other jobs the bundled renderer cannot do. */
+export function binaryRequiredNotice(message: string): D2Notice {
+  return { level: "warning", message: message.startsWith("d2t:") ? message : `d2t: ${message}`, actions: [INSTALL_ACTION, SET_PATH_ACTION] };
+}
+
 /** What to tell the user when d2 cannot be used. Every case where d2 may be missing or broken offers the install page. */
 export function noticeFor(found: Extract<D2Resolution, { ok: false }>): D2Notice {
   if (found.reason === "untrusted") return { level: "warning", message: `d2t: ${found.detail}.`, actions: [] };

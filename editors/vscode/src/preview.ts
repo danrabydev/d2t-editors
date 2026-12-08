@@ -36,6 +36,8 @@ export interface PreviewHost {
   toDiagnostic(d: { line: number; column: number; length: number; message: string; severity: string }): vscode.Diagnostic;
   /** Called once, when the preview is opened and d2 cannot be used. */
   unavailable(found: Extract<D2Resolution, { ok: false }>): void;
+  /** PNG, PDF, or another render the bundled SVG renderer cannot do. */
+  binaryRequired(message: string): void;
   /** True when auto-compile is off, so the preview owns the Problems entries for its file. */
   compileIsOff(): boolean;
 }
@@ -260,7 +262,7 @@ class Panel {
     }
     const found = await this.host.locator.get();
     if (signal.aborted) return;
-    if (!found.ok) {
+    if (!found.ok && found.reason !== "missing") {
       this.post({ type: "error", text: noticeFor(found).message });
       return;
     }
@@ -279,6 +281,7 @@ class Panel {
       this.postSvg();
       return;
     }
+    if (rendered.needsBinary || (rendered.unavailable && !rendered.aborted)) this.host.binaryRequired(rendered.message);
     const at = rendered.issues[0];
     publish([
       new vscode.Diagnostic(new vscode.Range(0, 0, 0, 1), rendered.message, vscode.DiagnosticSeverity.Error),
@@ -301,7 +304,7 @@ class Panel {
   async checkAvailable() {
     if (!vscode.workspace.isTrusted) return;
     const found = await this.host.locator.get();
-    if (!found.ok) this.host.unavailable(found);
+    if (!found.ok && found.reason !== "missing") this.host.unavailable(found);
   }
 
   dispose() {

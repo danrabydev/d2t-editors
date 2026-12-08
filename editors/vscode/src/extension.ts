@@ -15,7 +15,8 @@ import { PreviewManager } from "./preview.ts";
 import { renderPreview } from "./preview-core.ts";
 import { createVsCodeHost } from "../../../src/host-vscode.ts";
 import { loadSnippets, snippetBody, typedPrefix, type SnippetDef } from "./snippets.ts";
-import { D2Locator, INSTALL_ACTION, INSTALL_URL, MIN_TESTED, SET_PATH_ACTION, noticeFor, type D2Notice, type D2Resolution } from "./d2.ts";
+import { D2Locator, INSTALL_ACTION, INSTALL_URL, MIN_TESTED, SET_PATH_ACTION, binaryRequiredNotice, noticeFor, type D2Notice, type D2Resolution } from "./d2.ts";
+import { loadBundledD2 } from "./d2-wasm.ts";
 
 const templateLegend = new vscode.SemanticTokensLegend(["d2tTemplate"]);
 let output: vscode.LogOutputChannel;
@@ -23,6 +24,7 @@ let locator: D2Locator;
 let extensionContext: vscode.ExtensionContext;
 let status: vscode.StatusBarItem;
 let missingNoticeShown = false;
+let versionMismatchShown = false;
 
 const settings = () => vscode.workspace.getConfiguration("d2t");
 
@@ -191,6 +193,7 @@ export function activate(context: vscode.ExtensionContext) {
     renderDiagram: (d2, cwd, signal) => renderPreview(extensionHost(), d2, cwd, signal),
     toDiagnostic,
     unavailable: reportPreviewUnavailable,
+    binaryRequired: (message) => showNotice(binaryRequiredNotice(message)),
     compileIsOff: () => parseCompileOn(settings().get("compileOn")) === "off",
   });
   context.subscriptions.push(preview);
@@ -311,6 +314,8 @@ function extensionHost(overlay?: { path: string; text: string }): Host {
     trusted: () => vscode.workspace.isTrusted,
     inspectSharedRoots,
     canRead: () => true,
+    web: vscode.env.uiKind === vscode.UIKind.Web,
+    loadWasm: loadBundledD2,
     fileAccess: () => vscode.env.uiKind !== vscode.UIKind.Web,
     openText: (resource) => {
       if (overlay && !resource.includes("://") && path.resolve(resource) === path.resolve(overlay.path)) return overlay.text;
@@ -323,12 +328,14 @@ function extensionHost(overlay?: { path: string; text: string }): Host {
     },
     log: (level, message) => {
       if (level === "error") output.error(message);
-      else if (level === "warn") output.warn(message);
-      else output.info(message);
+      else if (level === "warn") {
+        output.warn(message);
+        if (message.startsWith("Installed d2 is ")) showVersionMismatch(message);
+      } else output.info(message);
     },
     resolveBinary: async () => {
       const found = await locator.get();
-      if (!found.ok) return { bin: null, detail: found.detail };
+      if (!found.ok) return { bin: null, detail: found.detail, fallback: found.reason === "missing" };
       return { bin: found.bin, version: found.version };
     },
   });
@@ -683,10 +690,19 @@ function offerInstall(message: string, force: boolean) {
   });
 }
 
+function showVersionMismatch(message: string) {
+  if (versionMismatchShown) return;
+  versionMismatchShown = true;
+  void vscode.window.showWarningMessage(`d2t: ${message}`);
+}
+
 function reportPreviewUnavailable(found: Extract<D2Resolution, { ok: false }>) {
   output.warn(`d2: ${found.detail}`);
-  if (found.reason === "missing") offerInstall("d2t: The preview needs the d2 command, and d2 was not found.", true);
-  else showNotice(noticeFor(found));
+  if (found.reason === "missing") {
+    offerInstall("d2t: d2 was not found. SVG preview can use the bundled renderer. Validate, format, and PNG or PDF export need the d2 binary.", false);
+    return;
+  }
+  showNotice(noticeFor(found));
 }
 
 /** `explicit` is true when the user asked for something that needs d2, such as Format Document. */

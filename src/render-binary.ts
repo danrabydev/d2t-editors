@@ -19,6 +19,12 @@ export interface BinaryRendererOptions {
   version?: string;
   /** Why `bin` is null. */
   detail?: string;
+  /**
+   * When false, a missing binary is final and the chain does not try WASM.
+   * Restricted Mode and a configured path that does not exist set this.
+   * A missing program on `PATH` leaves it unset so the next renderer can run.
+   */
+  fallback?: boolean;
 }
 
 const SPAWN_CODES = new Set(["ENOENT", "EACCES", "EPERM"]);
@@ -62,8 +68,9 @@ export function createBinaryRenderer(load: BinaryRendererOptions | (() => Promis
         id: "binary",
         available: Boolean(opts.bin),
         version,
-        formats: ["svg"],
+        formats: opts.bin ? ["svg", "png", "pdf"] : ["svg"],
         detail: opts.bin ? undefined : (opts.detail ?? "d2 was not found"),
+        terminal: !opts.bin && opts.fallback === false,
       };
     },
     render(request: RenderRequest): Promise<RenderResult> {
@@ -78,11 +85,21 @@ async function renderBinary(options: () => Promise<BinaryRendererOptions>, reque
     return { ok: false, unavailable: true, renderer: "binary", message: opts.detail ?? "d2 was not found" };
   }
   if (request.signal?.aborted) return { ok: false, aborted: true, renderer: "binary", message: "cancelled" };
-  if (request.format !== "svg") {
-    return { ok: false, unavailable: true, renderer: "binary", message: "The d2 binary renderer was asked for a format it was not given." };
-  }
+  if (request.format !== "svg") return renderExport(opts.bin, request);
   if (request.inputFile && request.outputFile) return renderFile(opts.bin, request);
   return renderStdin(opts.bin, request);
+}
+
+function renderExport(bin: string, request: RenderRequest): RenderResult {
+  if (!request.inputFile || !request.outputFile) {
+    const name = request.format.toUpperCase();
+    return {
+      ok: false,
+      renderer: "binary",
+      message: `${name} export writes a file with the d2 binary. The bundled WASM renderer only writes SVG.`,
+    };
+  }
+  return renderFile(bin, request);
 }
 
 function renderFile(bin: string, request: RenderRequest): RenderResult {

@@ -108,13 +108,15 @@ test("format keeps [[...]] calls and colors exact", async () => {
   assert.match(text, /\[\[box,\s*"#c4552a"\]\]/);
 }, { only: ["trusted"], skip: !realD2 });
 
-test("without d2 compile works, format does nothing, and the check command does not throw", async () => {
+test("without d2 compile works, format does nothing, and the check command offers Install d2", async () => {
   write("n1.d2t", "app,: App\n");
   await d2Of("n1.d2t", "app: App");
   await openDoc("n1.d2t");
   const edits = await format("n1.d2t");
   assert.ok(!edits || edits.length === 0);
-  await vscode.commands.executeCommand("d2t.checkD2");
+  const result = await vscode.commands.executeCommand<{ ok: boolean; actions?: string[] }>("d2t.checkD2");
+  assert.equal(result?.ok, false);
+  assert.deepEqual(result?.actions, ["Install d2", "Set d2 path"]);
 }, { only: ["nod2"] });
 
 test("Restricted Mode compiles but never spawns d2", async () => {
