@@ -231,12 +231,11 @@ users -> db
 It becomes:
 
 ```d2
-app: Application {
-  api: API
-  api.auth: Authentication
-  api.users: Users
-  db: Database
-}
+app: Application
+app.api: API
+app.api.auth: Authentication
+app.api.users: Users
+app.db: Database
 app.api.auth -> app.api.users
 app.api.users -> app.db
 ```
@@ -340,7 +339,7 @@ The preview has zoom (toolbar, Ctrl/Cmd with the wheel or `+` `-` `0`, Fit, 100%
 
 By default the extension writes no `.d2`. Set `d2t.compileOn` to `save` or `change` to write the sibling `.d2` automatically, or run **d2t: Compile File**.
 
-`d2` is optional for compile and for the SVG preview. Without it, compile still works, the preview uses the bundled renderer, and validate and format are skipped (a one-time message links to the install page, and **d2t: Check d2 Installation** shows what was found). PNG and PDF export need the `d2` binary. In Restricted Mode the extension compiles but never runs `d2` and does not load the bundled renderer.
+`d2` is optional for compile and for the SVG preview. Without it, compile still works, the preview uses the bundled renderer, and validate and `.d2t` format are skipped (a one-time message links to the install page, and **d2t: Check d2 Installation** shows what was found). `.d2css` format never runs `d2` and stays available, including in Restricted Mode. PNG and PDF export need the `d2` binary. In Restricted Mode the extension compiles but never runs `d2` and does not load the bundled renderer.
 
 Settings: `d2t.compileOn` (`off`, `save`, `change`; default `off`), `d2t.watch`, `d2t.banner`, `d2t.validate`, `d2t.format.enable`, `d2t.d2Path`, `d2t.snippetsForD2Files`, `d2t.enableForD2Files`. The extension README describes each one.
 
