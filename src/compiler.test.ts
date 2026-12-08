@@ -1126,3 +1126,89 @@ inner: {
   assert.ok(out.diagnostics.some((d) => d.severity === "error" && d.message.includes('Path id "inner.red" is already used')));
   assert.equal(out.objects.filter((o) => o.path === "inner.red" && o.parent === "inner").length, 0);
 });
+
+test("shape.branched marks an edge-group's branches", () => {
+  const src = `shape: sequence-diagram
+f: {
+  shape: edge-group
+  shape.branched: true
+  yes: {a -> b: Yes}
+  no: {a -> b: No}
+}
+`;
+  const out = compile(src);
+  assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
+  assert.match(out.d2, /no \{\n\s+a -> b: No\n\s+\}/);
+  assert.equal(out.d2.includes("f.yes"), false);
+  assert.equal(out.d2.includes("yes.a"), false);
+  validD2(out.d2, "seq-shape-branched");
+
+  const dotted = compile(`shape: sequence-diagram
+f: {
+  shape: edge-group
+  yes: {a -> b: Yes}
+  no: {a -> b: No}
+}
+f.shape.branched: true
+`);
+  assert.equal(dotted.ok, true, JSON.stringify(dotted.diagnostics));
+  assert.match(dotted.d2, /a -> b: No/);
+  assert.equal(dotted.d2.includes("f.yes"), false);
+  validD2(dotted.d2, "seq-dotted-branched");
+});
+
+test("a nested sequence diagram honors shape.branched", () => {
+  const src = `board: {
+  shape: sequence-diagram
+  f: {
+    shape: edge-group
+    shape.branched: true
+    yes: {a -> b: Yes}
+    no: {a -> b: No}
+  }
+}
+`;
+  const out = compile(src);
+  assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
+  assert.match(out.d2, /no \{\n\s+a -> b: No\n\s+\}/);
+  assert.equal(out.d2.includes("board.f.yes"), false);
+  assert.equal(out.d2.includes("yes.a"), false);
+  assert.equal(out.objects.find((o) => o.id === "a")?.parent, "board");
+  validD2(out.d2, "seq-nested-branched");
+});
+
+test("an edge-group finds actors declared in an actor-group", () => {
+  const src = `shape: sequence-diagram
+team: {
+  shape: actor-group
+  a: A
+  b: B
+}
+g: {
+  shape: edge-group
+  a -> b: hi
+}
+`;
+  const out = compile(src);
+  assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
+  assert.equal(out.diagnostics.some((d) => d.message.includes("already used")), false);
+  assert.match(out.d2, /a -> b: hi/);
+  assert.equal(out.d2.includes("team.a"), false);
+  assert.ok(out.links.some((l) => l.from === "a" && l.to === "b" && l.label === "hi"));
+  validD2(out.d2, "seq-actor-group");
+});
+
+test("sequence parent walks stop on a parent cycle", { timeout: 2000 }, () => {
+  const src = `seq,loop: {
+  shape: sequence-diagram
+  g: {
+    shape: edge-group
+    a -> b: m
+  }
+}
+loop,seq: Loop
+`;
+  const out = compile(src);
+  assert.equal(out.ok, false);
+  assert.ok(out.diagnostics.some((d) => d.message.includes("Parent cycle")));
+});
