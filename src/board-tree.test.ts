@@ -42,11 +42,15 @@ test("a board path quotes names D2 will not take unquoted", () => {
   assert.equal(formatTargetSegment(" lead"), '" lead"');
 });
 
-test("resolveImportPath matches Node for relative import specs", () => {
+test("resolveImportPath matches Node for absolute sources and stays relative otherwise", () => {
   const from = path.join(tmpdir(), "d2t-board", "main.d2");
   for (const spec of ["people.d2", "sub/box.d2", "../up.d2", "a/../b.d2"]) {
     assert.equal(resolveImportPath(from, spec), path.resolve(path.dirname(from), spec), spec);
   }
+  assert.equal(resolveImportPath("main.d2", "lib.d2"), "lib.d2");
+  assert.equal(resolveImportPath("dir/main.d2", "lib.d2"), "dir/lib.d2");
+  assert.equal(resolveImportPath("dir/main.d2", "../lib.d2"), "lib.d2");
+  assert.equal(resolveImportPath("dir/sub/main.d2", "../../lib.d2"), "lib.d2");
 });
 
 test("layers, scenarios, and steps on one board, in source order", () => {
@@ -164,6 +168,78 @@ steps: {
   assert.deepEqual(boards.get("scenarios.outer.steps.1")?.links.map((link) => link.target), ["scenarios.outer.steps.2"]);
   assert.deepEqual(boards.get("scenarios.outer.steps.2")?.links.map((link) => link.target), [""]);
   assert.deepEqual(boards.get("steps.10")?.links.map((link) => link.target), ["scenarios.outer"]);
+});
+
+test("a dotted board keyword is a board, and the same key inside a shape is not", () => {
+  const nested = `layers: {
+  night: {
+    scenarios.quiet: {
+      dim: DIM { link: _ }
+    }
+    steps.1: {
+      note: ONE { link: _ }
+    }
+  }
+}
+`;
+  const inside = parseBoardTree(nested);
+  const insideBoards = byTarget(inside);
+  assert.deepEqual(
+    flat(inside).map((node) => node.target),
+    ["", "layers.night", "layers.night.scenarios.quiet", "layers.night.steps.1"],
+  );
+  assert.deepEqual(insideBoards.get("layers.night.scenarios.quiet")?.links.map((link) => link.target), ["layers.night"]);
+  assert.deepEqual(insideBoards.get("layers.night.steps.1")?.links.map((link) => link.target), ["layers.night"]);
+
+  const root = `api: API { link: layers.night }
+layers.night: { mark: NIGHTMARK }
+scenarios.quiet: { mark: QUIETMARK }
+steps.1: { mark: STEP1MARK }
+layers.a.scenarios.b.steps.2: { mark: DEEPMARK { link: _ } }
+`;
+  const dotted = parseBoardTree(root);
+  const got = byTarget(dotted);
+  for (const target of ["layers.night", "scenarios.quiet", "steps.1", "layers.a", "layers.a.scenarios.b", "layers.a.scenarios.b.steps.2"]) {
+    assert.ok(got.has(target), target);
+  }
+  assert.deepEqual(dotted.links.map((link) => [link.target, link.unresolved]), [["layers.night", false]]);
+  assert.deepEqual(got.get("layers.a.scenarios.b.steps.2")?.links.map((link) => link.target), ["layers.a.scenarios.b"]);
+
+  const shape = `x: {
+  layers.night: {
+    n: NEST
+  }
+}
+`;
+  assert.deepEqual(parseBoardTree(shape).children, []);
+
+  if (!TEST_D2) return;
+  const bin = TEST_D2;
+  const paint = (text: string, target: string) =>
+    spawnSync(bin, ["--pad", "0", "--theme", "0", "--target", target, "-", "-"], { input: text, encoding: "utf8" });
+  const quiet = paint(nested, "layers.night.scenarios.quiet");
+  assert.equal(quiet.status, 0, quiet.stderr);
+  assert.ok(quiet.stdout.includes("DIM"));
+  assert.equal(paint(nested, "layers.night").stdout.includes("DIM"), false);
+  const step = paint(nested, "layers.night.steps.1");
+  assert.equal(step.status, 0, step.stderr);
+  assert.ok(step.stdout.includes("ONE"));
+  for (const [target, marker] of [
+    ["", "API"],
+    ["layers.night", "NIGHTMARK"],
+    ["scenarios.quiet", "QUIETMARK"],
+    ["steps.1", "STEP1MARK"],
+    ["layers.a.scenarios.b.steps.2", "DEEPMARK"],
+  ] as const) {
+    const run = paint(root, target);
+    assert.equal(run.status, 0, `${target}\n${run.stderr}`);
+    assert.ok(run.stdout.includes(marker), `${target} missing ${marker}`);
+  }
+  assert.equal(paint(root, "").stdout.includes("NIGHTMARK"), false);
+  const nest = paint(shape, "");
+  assert.equal(nest.status, 0, nest.stderr);
+  assert.ok(nest.stdout.includes("NEST"));
+  assert.notEqual(paint(shape, "layers.night").status, 0);
 });
 
 test("parent _, root, urls, classes, and a removed link", () => {

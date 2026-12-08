@@ -591,6 +591,13 @@ class Scan {
         this.parseKeyword(board, headKey, start);
         continue;
       }
+      // `layers.night:` and `scenarios.quiet:` are boards. A keyword inside a shape stays a shape.
+      const dotted = key[0];
+      const dottedKey = dotted && !dotted.quoted ? dotted.text.toLowerCase() : "";
+      if (mode === "map" && !node && key.length > 1 && (dottedKey === "layers" || dottedKey === "scenarios" || dottedKey === "steps")) {
+        this.parseDottedBoard(board, dottedKey, key.slice(1), start);
+        continue;
+      }
       if (!node && mode === "map" && key.length === 1 && headKey === "stylesheet") {
         if (this.takeStylesheet(board, start)) continue;
       }
@@ -848,6 +855,28 @@ class Scan {
       this.finishTail();
     }
     if (this.ch() === "}") this.i++;
+    this.finishTail();
+  }
+
+  /** `layers.night:` and `layers.a.scenarios.b:` at a board root. The block belongs to that board. */
+  private parseDottedBoard(board: Board, keyword: string, rest: Seg[], headerStart: number): void {
+    const tail = this.readTail();
+    const kind = keyword === "layers" ? "layer" : keyword === "scenarios" ? "scenario" : "step";
+    if (board.kind === "base" && this.model.firstBoardAt == null) this.model.firstBoardAt = headerStart;
+    const nameParts = rest.map((seg) => ({ text: seg.text, quoted: seg.quoted === true }));
+    const name = nameParts.map((seg) => seg.text).join(".");
+    const sub = emptyBoard(board.name ? `${board.name}.${keyword}.${name}` : `${keyword}.${name}`, kind);
+    sub.nameParts = nameParts;
+    sub.nameAt = headerStart;
+    sub.parent = this.model.boards.indexOf(board);
+    sub.keywordAt = headerStart;
+    sub.order = this.model.boards.filter((item) => item.parent === sub.parent).length;
+    this.model.boards.push(sub);
+    if (tail.block) {
+      const open = this.i;
+      this.parseBlock(sub, null, "map", null, this.stripStyle);
+      sub.span = { start: headerStart, open, close: this.i - 1 };
+    }
     this.finishTail();
   }
 
@@ -1625,7 +1654,10 @@ const MAX_IMPORT_DEPTH = 32;
 export function resolveImportPath(fromFile: string, specFile: string): string {
   const win = fromFile.includes("\\") || specFile.includes("\\") || /^[A-Za-z]:/.test(fromFile) || /^[A-Za-z]:/.test(specFile);
   const sep = win ? "\\" : "/";
-  const combined = isAbsPath(specFile, win) ? specFile : `${parentDir(fromFile, win)}${sep}${specFile}`;
+  if (isAbsPath(specFile, win)) return normalizePath(specFile, win);
+  const dir = parentDir(fromFile, win);
+  // `main.d2` has no directory. Joining with a separator would invent `/lib.d2`.
+  const combined = dir ? `${dir}${sep}${specFile}` : specFile;
   return normalizePath(combined, win);
 }
 

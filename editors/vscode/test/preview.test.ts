@@ -216,6 +216,8 @@ test("messages from the page are validated, and the page can only ask", () => {
   assert.deepEqual(parsePageMessage({ type: "board", target: "layers.night", path: "/tmp/x" }), { type: "board", target: "layers.night" });
   assert.equal(parsePageMessage({ type: "board", target: 1 }), null);
   assert.equal(parsePageMessage({ type: "board", target: "a\nb" }), null);
+  assert.equal(parsePageMessage({ type: "board", target: "a\u2028b" }), null);
+  assert.equal(parsePageMessage({ type: "board", target: "a\u2029b" }), null);
   assert.deepEqual(parsePageMessage({ type: "view", view: { mode: "manual", zoom: 2, x: 5, y: 6 } }), { type: "view", view: { mode: "manual", zoom: 2, x: 5, y: 6 } });
   assert.equal(parsePageMessage({ type: "view", view: { zoom: 0 } }), null);
   for (const bad of [null, undefined, 3, "save", [], { type: "write" }, { type: "view" }]) assert.equal(parsePageMessage(bad), null);

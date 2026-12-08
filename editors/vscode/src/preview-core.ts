@@ -329,7 +329,7 @@ export function parsePageMessage(data: unknown): PageMessage | null {
   if (!data || typeof data !== "object") return null;
   const m = data as Record<string, unknown>;
   if (m.type === "ready" || m.type === "refresh" || m.type === "save") return { type: m.type };
-  if (m.type === "board" && typeof m.target === "string" && m.target.length <= 2048 && !/[\u0000-\u001f]/.test(m.target)) {
+  if (m.type === "board" && typeof m.target === "string" && m.target.length <= 2048 && !/[\u0000-\u001f\u2028\u2029]/.test(m.target)) {
     return { type: "board", target: m.target };
   }
   if (m.type === "view" && m.view && typeof m.view === "object") {
