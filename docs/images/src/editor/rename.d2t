@@ -1,0 +1,7 @@
+app,: Application {
+  api,app: API
+  auth,api: Authentication {
+    near: api
+  }
+}
+api -> auth: calls

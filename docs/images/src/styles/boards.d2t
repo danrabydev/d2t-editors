@@ -1,0 +1,32 @@
+direction: right
+
+stylesheet: {
+  circle: {
+    style.fill: "#336699"
+    style.font-color: "#ffffff"
+  }
+}
+
+api: API { shape: circle }
+db: DB { shape: cylinder }
+api -> db: reads
+
+layers: {
+  night: {
+    cache: Cache { shape: circle }
+  }
+}
+scenarios: {
+  quiet: {
+    api.style.opacity: 0.4
+  }
+}
+steps: {
+  1: {
+    api.style.fill: "#c4552a"
+    api.style.font-color: "#ffffff"
+  }
+  2: {
+    log: Log { shape: circle }
+  }
+}

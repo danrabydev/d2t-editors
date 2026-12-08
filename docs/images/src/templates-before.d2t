@@ -1,0 +1,7 @@
+direction: down
+
+web,: Web
+api,: API
+db,: Database
+web -> api: calls
+api -> db: reads

@@ -1,0 +1,13 @@
+direction: down
+
+stylesheet: @theme.d2css
+
+app,: Application {
+  api,app: API {
+    shape: hexagon
+  }
+  db,app: Database {
+    shape: cylinder
+  }
+}
+api -> db: queries

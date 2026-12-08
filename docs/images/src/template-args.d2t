@@ -1,0 +1,20 @@
+direction: down
+
+vars: {
+  templates: {
+    link: {
+      [[1]] -> [[2]]: "[[3]]" {
+        style.stroke: "[[4]]"
+        style.stroke-width: 2
+      }
+    }
+  }
+}
+
+api,: API
+cache,: Cache
+db,: Database {
+  shape: cylinder
+}
+[[link,api,cache,"hits","#2266aa"]]
+[[link,api,db,"reads","#c4552a"]]

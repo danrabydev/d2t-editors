@@ -1,0 +1,13 @@
+hexagon {
+  style.fill: "#c4552a"
+  style.font-color: "#ffffff"
+}
+
+cylinder {
+  style.fill: "#f6d7b0"
+}
+
+#app.api -> #app.db {
+  style.stroke: "#2266aa"
+  style.stroke-width: 2
+}

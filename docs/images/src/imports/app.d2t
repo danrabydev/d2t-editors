@@ -1,0 +1,7 @@
+...@shapes.d2t
+
+direction: down
+
+api,: API { [[service]] }
+db,: Database { [[store]] }
+api -> db: reads
