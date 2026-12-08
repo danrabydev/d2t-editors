@@ -69,7 +69,8 @@
       "supported": "limited",
       "description": "In Restricted Mode d2t still compiles .d2t files and offers its editor features, but it never runs d2, so the preview, validate and format are off.",
       "restrictedConfigurations": [
-        "d2t.d2Path"
+        "d2t.d2Path",
+        "d2t.sharedRoots"
       ]
     },
     "virtualWorkspaces": {
@@ -169,6 +170,13 @@
           "default": "d2",
           "scope": "machine",
           "markdownDescription": "Path to the `d2` executable. Leave as `d2` to find it on `PATH`. It must be an absolute path to a file named `d2` or `d2.exe`. Used for the preview, validate and format; compiling `.d2t` does not need d2. [Install d2](https://d2lang.com/tour/install). Set it per machine, not per workspace."
+        },
+        "d2t.sharedRoots": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "scope": "machine",
+          "markdownDescription": "Extra folders a `.d2t` import may read, such as a shared template library. Each entry is an absolute path, a UNC path, or a URI. An import written as an absolute or UNC path is allowed only inside one of these folders. Relative imports stay inside the open workspace folders. d2t reads this from user, machine, and policy settings, and ignores it in a workspace settings file and in an untrusted workspace."
         },
         "d2t.validate": {
           "type": "boolean",

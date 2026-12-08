@@ -1,9 +1,11 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { compile, formatDiagnostic, MAX_SOURCE_BYTES, type CompileResult } from "./compiler.ts";
-import { confineReader, escapesRoot, insideRoot } from "./confine.ts";
-import type { ReadFile } from "./imports.ts";
+import { escapesRoot, insideRoot } from "./confine.ts";
+import { createNodeHost } from "./host-node.ts";
+import { renderWith, type Host } from "./host.ts";
 import { lintGenerated } from "./lint.ts";
 import { styledResult } from "./styles.ts";
 
@@ -215,19 +217,11 @@ function findD2(): string | null {
   return null;
 }
 
-function renderSvg(d2File: string, flags: Flags) {
-  const bin = findD2();
-  if (!bin) {
-    console.error("d2t: --render needs d2 on PATH (or D2_BIN). Skipping SVG.");
-    return false;
-  }
+async function renderDiagram(d2File: string, flags: Flags, host: Host): Promise<boolean> {
   const svg = d2File.replace(/\.d2$/, ".svg");
-  const args = ["--pad", "16"];
-  if (flags.layout) args.push("--layout", flags.layout);
-  args.push(d2File, svg);
-  const run = spawnSync(bin, args, { encoding: "utf8", shell: false });
-  if (run.status !== 0) {
-    console.error(run.stderr || run.stdout || `d2t: d2 exited ${run.status}`);
+  const result = await renderWith(host, { format: "svg", inputFile: d2File, outputFile: svg, layout: flags.layout });
+  if (!result.ok) {
+    console.error(result.unavailable ? "d2t: --render needs d2 on PATH (or D2_BIN). Skipping SVG." : result.message);
     return false;
   }
   console.error(`[d2t] rendered ${svg}`);
@@ -248,32 +242,32 @@ function writeMap(src: string, generated: string, result: CompileResult) {
   writeAtomic(mapPath, `${JSON.stringify(body, null, 2)}\n`);
 }
 
-const readD2t: ReadFile = (file) => {
-  try {
-    const st = fs.lstatSync(file);
-    if (st.isSymbolicLink()) return { ok: false, reason: "symlink" };
-    if (st.isDirectory()) return { ok: false, reason: "directory" };
-    if (!st.isFile()) return { ok: false, reason: "missing" };
-    return { ok: true, text: fs.readFileSync(file, "utf8") };
-  } catch {
-    return { ok: false, reason: "missing" };
-  }
-};
-
-/** Imports may read inside this folder only. */
+/** Imports may read inside this folder only. The core does not derive this itself. */
 function importBoundary(src: string, flags: Flags, root: string): string {
   if (flags.importRoot) return flags.importRoot;
   const cwd = process.cwd();
   return insideRoot(src, cwd) ? cwd : root;
 }
 
-function compileSource(filename: string, source: string, flags: Flags, boundary: string, nearFile?: string): CompileResult {
-  const readFile = confineReader(boundary, readD2t);
-  const result = styledResult(compile(source, { banner: flags.banner, filename, readFile }), {
+function hostFor(boundary: string): Host {
+  return createNodeHost({
+    roots: [{ uri: pathToFileURL(boundary).href, shared: false }],
+    log: (level, message) => {
+      if (level === "error") console.error(message);
+    },
+    resolveBinary: async () => {
+      const bin = findD2();
+      return { bin, detail: bin ? undefined : "d2 was not found" };
+    },
+  });
+}
+
+function compileSource(filename: string, source: string, flags: Flags, host: Host, nearFile?: string): CompileResult {
+  const result = styledResult(compile(source, { banner: flags.banner, filename, host }), {
     filename,
     source,
     skipSiblingD2css: flags.skipSiblingD2css,
-    readFile,
+    host,
   });
   if (result.templateOnly || !result.ok) return result;
   return lintResult(result, nearFile);
@@ -294,7 +288,7 @@ function report(filename: string, result: CompileResult) {
 }
 
 /** Compile one file. Status 0 on success, 1 on errors. */
-function compileFile(src: string, flags: Flags, root: string): { status: number; imports: string[] } {
+async function compileFile(src: string, flags: Flags, root: string): Promise<{ status: number; imports: string[] }> {
   const info = fs.lstatSync(src);
   if (info.isSymbolicLink()) {
     console.error(`[d2t] skip symlink ${src}`);
@@ -313,7 +307,8 @@ function compileFile(src: string, flags: Flags, root: string): { status: number;
   } else if (!flags.stdout) {
     fs.mkdirSync(path.dirname(dest), { recursive: true });
   }
-  const result = compileSource(src, source, flags, importBoundary(src, flags, root), dest);
+  const host = hostFor(importBoundary(src, flags, root));
+  const result = compileSource(src, source, flags, host, dest);
   report(src, result);
   if (result.templateOnly && result.ok) {
     if (!flags.stdout && fs.existsSync(dest)) fs.unlinkSync(dest);
@@ -334,13 +329,13 @@ function compileFile(src: string, flags: Flags, root: string): { status: number;
   const e = result.links.length;
   const note = result.passthrough ? "passthrough" : `${n} object${n === 1 ? "" : "s"}, ${e} connection${e === 1 ? "" : "s"}`;
   console.error(`[d2t] wrote ${dest} (${note})`);
-  if (flags.render && result.ok) renderSvg(dest, flags);
+  if (flags.render && result.ok) await renderDiagram(dest, flags, host);
   return { status: result.ok ? 0 : 1, imports: result.dependencies };
 }
 
 function compileStdin(flags: Flags): number {
   const source = fs.readFileSync(0, "utf8");
-  const result = compileSource("stdin.d2t", source, flags, flags.importRoot ?? process.cwd());
+  const result = compileSource("stdin.d2t", source, flags, hostFor(flags.importRoot ?? process.cwd()));
   report("stdin.d2t", result);
   if (!result.ok && !flags.force) return 1;
   process.stdout.write(result.d2);
@@ -360,7 +355,7 @@ function watch(flags: Flags): void {
   const root = rootOf(inputs);
   const stamps = new Map<string, string>();
   const deps = new Map<string, string[]>();
-  const tick = () => {
+  const tick = async () => {
     let files: string[] = [];
     try {
       files = collect(inputs);
@@ -391,7 +386,7 @@ function watch(flags: Flags): void {
     for (const file of files) {
       if (!needs(file)) continue;
       try {
-        const result = compileFile(file, flags, root);
+        const result = await compileFile(file, flags, root);
         deps.set(file, result.imports);
       } catch (err) {
         console.error(`[d2t] ${file}: ${(err as Error).message}`);
@@ -399,8 +394,8 @@ function watch(flags: Flags): void {
     }
   };
   console.error(`[d2t] watching ${inputs.map((p) => path.resolve(p)).join(", ")} (*.d2t → *.d2)`);
-  tick();
-  const timer = setInterval(tick, Number.isFinite(flags.intervalMs) && flags.intervalMs >= 50 ? flags.intervalMs : 250);
+  void tick();
+  const timer = setInterval(() => void tick(), Number.isFinite(flags.intervalMs) && flags.intervalMs >= 50 ? flags.intervalMs : 250);
   const stop = () => {
     clearInterval(timer);
     process.exit(0);
@@ -409,7 +404,7 @@ function watch(flags: Flags): void {
   process.on("SIGTERM", stop);
 }
 
-function main(argv: string[]) {
+async function main(argv: string[]) {
   const flags = parseArgs(argv);
   if (flags.command === "help") {
     process.stdout.write(HELP);
@@ -444,7 +439,7 @@ function main(argv: string[]) {
   let failed = 0;
   for (const file of files) {
     try {
-      if (compileFile(file, flags, root).status !== 0) failed++;
+      if ((await compileFile(file, flags, root)).status !== 0) failed++;
     } catch (err) {
       console.error(`[d2t] ${file}: ${(err as Error).message}`);
       failed++;
@@ -453,4 +448,4 @@ function main(argv: string[]) {
   process.exit(failed ? 1 : 0);
 }
 
-main(process.argv.slice(2));
+void main(process.argv.slice(2));

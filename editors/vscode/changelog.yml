@@ -4,6 +4,7 @@
 releases:
   - version: "Unreleased"
     changes:
+      - "feat: imports may cross workspace folders, and `d2t.sharedRoots` allows absolute and UNC paths from user, machine, or policy settings"
       - "feat: the preview shows a board tree and renders the root board of a multi-board file"
       - "feat: import a `.d2css` with `stylesheet: @file`, and style layers, scenarios, and steps"
       - "feat: a class selector also styles connections that have that class"

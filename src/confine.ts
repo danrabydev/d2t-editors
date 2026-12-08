@@ -1,6 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
+import { escapesRoot } from "./host.ts";
 import type { ReadFile } from "./imports.ts";
+
+export { escapesRoot };
 
 /** Resolve symlinks in the part of `file` that exists, and append the part that does not. */
 function realpathLoose(file: string): string {
@@ -16,11 +19,6 @@ function realpathLoose(file: string): string {
       cur = parent;
     }
   }
-}
-
-/** True when a path from `path.relative(root, x)` leaves `root`. A folder named `..foo` stays inside. */
-export function escapesRoot(rel: string): boolean {
-  return rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel);
 }
 
 /** True when `file` is `root` or inside it after resolving symbolic links in both. */

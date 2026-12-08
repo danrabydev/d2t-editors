@@ -1,8 +1,11 @@
 import path from "node:path";
 import type { Diagnostic } from "./compiler.ts";
+import { readReasonText, readResource, type Host } from "./host.ts";
 import { locate, peelTemplates, type ForeignTemplate } from "./templates.ts";
 
-export type ReadFile = (absPath: string) => { ok: true; text: string } | { ok: false; reason: "missing" | "symlink" | "directory" | "outside" };
+export type ReadFile = (
+  absPath: string,
+) => { ok: true; text: string } | { ok: false; reason: "missing" | "symlink" | "directory" | "outside" | "unavailable" };
 
 export interface LinkedSource {
   text: string;
@@ -40,7 +43,7 @@ const MAX_DEPTH = 32;
  * A template defined in this file hides an imported one. When two imports define
  * the same name, the earlier import wins. Both cases are warnings.
  */
-export function linkImports(source: string, filename: string | undefined, readFile: ReadFile | undefined): LinkedSource {
+export function linkImports(source: string, filename: string | undefined, readFile: ReadFile | undefined, host?: Host): LinkedSource {
   const blank = (diagnostics: Diagnostic[] = []): LinkedSource => ({
     text: source,
     mapOffset: (offset) => offset,
@@ -51,13 +54,18 @@ export function linkImports(source: string, filename: string | undefined, readFi
     templateOnly: !hasRenderable(source),
   });
   if (!scanImports(source).some((hit) => hit.spec.endsWith(".d2t"))) return blank();
-  if (!filename || !readFile) {
+  if (host && !host.canRead()) {
+    const hit = scanImports(source).find((item) => item.spec.endsWith(".d2t"));
+    const at = hit?.start ?? 0;
+    return blank([diag(source, at, hit ? hit.end - at : 1, "error", `Cannot import "${hit?.spec ?? "file.d2t"}": ${readReasonText("unavailable")}`)]);
+  }
+  if (!filename || (!readFile && !host)) {
     const hit = scanImports(source).find((item) => item.spec.endsWith(".d2t"));
     const at = hit?.start ?? 0;
     return blank([diag(source, at, hit ? hit.end - at : 1, "error", "A .d2t import needs a filename so its path can be resolved")]);
   }
-  const root = path.resolve(filename);
-  const loaded = loadText(root, source, [root], new Map(), readFile, 0);
+  const root = host ? host.path.normalize(filename) : path.resolve(filename);
+  const loaded = loadText(root, source, [root], new Map(), readFile, host, 0);
   const replaced = applyHits(source, loaded.replacements);
   return {
     text: replaced.text,
@@ -70,13 +78,14 @@ export function linkImports(source: string, filename: string | undefined, readFi
   };
 }
 
-function loadText(file: string, text: string, stack: string[], cache: Map<string, Loaded>, readFile: ReadFile, depth: number): Loaded {
+function loadText(file: string, text: string, stack: string[], cache: Map<string, Loaded>, readFile: ReadFile | undefined, host: Host | undefined, depth: number): Loaded {
   const cuts = peelTemplates(text).cuts;
   const hits = scanImports(text).filter((hit) => !cuts.some((cut) => hit.start >= cut.start && hit.start < cut.end));
   const diagnostics: Diagnostic[] = [];
   const imports: string[] = [];
   const incoming: ForeignTemplate[] = [];
   const replacements: { start: number; end: number; insert: string }[] = [];
+  const base = (item: string) => (host ? host.path.basename(item) : path.basename(item));
   if (depth > MAX_DEPTH) {
     diagnostics.push(diag(text, 0, 1, "error", "Import nesting exceeds 32"));
   }
@@ -86,24 +95,24 @@ function loadText(file: string, text: string, stack: string[], cache: Map<string
       diagnostics.push(diag(text, hit.start, hit.end - hit.start, "error", `d2t imports are spreads. Use ...@${hit.spec}`));
       continue;
     }
-    const resolved = path.resolve(path.dirname(file), hit.spec);
+    let resolved: string;
+    let got: ReturnType<ReadFile>;
+    if (host) {
+      const read = readResource(host, file, hit.spec);
+      resolved = read.resource;
+      got = read.result;
+    } else {
+      resolved = path.resolve(path.dirname(file), hit.spec);
+      got = (readFile as ReadFile)(resolved);
+    }
     if (stack.includes(resolved)) {
-      const chain = [...stack.map((item) => path.basename(item)), path.basename(resolved)].join(" -> ");
+      const chain = [...stack.map((item) => base(item)), base(resolved)].join(" -> ");
       diagnostics.push(diag(text, hit.start, hit.end - hit.start, "error", `Import cycle: ${chain}`));
       continue;
     }
     if (!imports.includes(resolved)) imports.push(resolved);
-    const got = readFile(resolved);
     if (!got.ok) {
-      const why =
-        got.reason === "missing"
-          ? "no such file"
-          : got.reason === "symlink"
-            ? "symbolic links are not imported"
-            : got.reason === "outside"
-              ? "the file is outside the project folder"
-              : "not a file";
-      diagnostics.push(diag(text, hit.start, hit.end - hit.start, "error", `Cannot import "${hit.spec}": ${why}`));
+      diagnostics.push(diag(text, hit.start, hit.end - hit.start, "error", `Cannot import "${hit.spec}": ${readReasonText(got.reason)}`));
       continue;
     }
     if (got.text.length > 1_000_000) {
@@ -112,7 +121,7 @@ function loadText(file: string, text: string, stack: string[], cache: Map<string
     }
     let child = cache.get(resolved);
     if (!child) {
-      child = loadText(resolved, got.text, [...stack, resolved], cache, readFile, depth + 1);
+      child = loadText(resolved, got.text, [...stack, resolved], cache, readFile, host, depth + 1);
       cache.set(resolved, child);
     }
     for (const dep of child.imports) if (!imports.includes(dep)) imports.push(dep);
@@ -129,7 +138,7 @@ function loadText(file: string, text: string, stack: string[], cache: Map<string
             hit.start,
             hit.end - hit.start,
             "warning",
-            `Template "${tpl.name}" from ${path.basename(tpl.file)} is hidden by ${path.basename(prev.file)}`,
+            `Template "${tpl.name}" from ${base(tpl.file)} is hidden by ${base(prev.file)}`,
           ),
         );
         continue;
@@ -148,7 +157,7 @@ function loadText(file: string, text: string, stack: string[], cache: Map<string
         own.at,
         own.name.length,
         "warning",
-        `Template "${own.name}" from ${path.basename(hidden.file)} is hidden by a template in this file`,
+        `Template "${own.name}" from ${base(hidden.file)} is hidden by a template in this file`,
       ),
     );
   }

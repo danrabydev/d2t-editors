@@ -1,6 +1,10 @@
 import * as path from "node:path";
-import { runD2 } from "../../../src/lint.ts";
+import { createBinaryRenderer } from "../../../src/render-binary.ts";
+import { parseRenderError } from "../../../src/render-error.ts";
+import { renderWith, type Host } from "../../../src/host.ts";
 import { VIEW_EXPORTS, VIEW_JS } from "./preview-view.ts";
+
+export { parseRenderError };
 
 export const RENDER_TIMEOUT_MS = 30_000;
 export const MAX_SVG_BYTES = 8 * 1024 * 1024;
@@ -71,13 +75,18 @@ export function resolveD2Import(spec: string, fromDir: string): string {
  * Paths are returned whether or not they exist, so creating a missing file triggers a refresh.
  * `.d2t` imports are not here: the compiler already reports those.
  */
-export function collectD2Deps(d2: string, baseDir: string, read: (file: string) => string | undefined): string[] {
+export function collectD2Deps(
+  d2: string,
+  baseDir: string,
+  read: (file: string) => string | undefined,
+  resolveImport: (spec: string, fromDir: string) => string = resolveD2Import,
+): string[] {
   const found = new Set<string>();
   const queue: { text: string; dir: string; depth: number }[] = [{ text: d2, dir: baseDir, depth: 0 }];
   while (queue.length) {
     const item = queue.shift() as { text: string; dir: string; depth: number };
     for (const spec of scanD2Imports(item.text)) {
-      const file = resolveD2Import(spec, item.dir);
+      const file = resolveImport(spec, item.dir);
       if (found.has(file)) continue;
       if (found.size >= MAX_D2_FILES) return [...found];
       found.add(file);
@@ -99,19 +108,6 @@ export type RenderResult =
   | { ok: true; svg: string }
   | { ok: false; aborted?: boolean; message: string; issues: RenderIssue[] };
 
-/** Reads d2's stderr. Positions refer to the generated d2 text, which arrives on stdin as `-`. */
-export function parseRenderError(stderr: string): { message: string; issues: RenderIssue[] } {
-  const lines = stderr.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  const issues: RenderIssue[] = [];
-  for (const line of lines) {
-    const at = /^(?:err: )?(?:failed to compile -: )?-:(\d+):(\d+): (.+)$/.exec(line);
-    if (at) issues.push({ line: Number(at[1]), column: Number(at[2]), message: at[3] });
-  }
-  const first = lines.find((l) => l.startsWith("err:")) ?? lines[0] ?? "d2 failed without a message";
-  const message = issues.length ? `generated ${issues[0].line}:${issues[0].column}: ${issues[0].message}` : first.replace(/^err:\s*/, "");
-  return { message: `d2: ${message}`, issues };
-}
-
 /**
  * d2 takes `D2_THEME`, `D2_LAYOUT`, `D2_PAD`, `D2_SKETCH` and friends from the environment, and they beat
  * `vars: { d2-config }` in the file. The preview drops every `D2_*` variable so the diagram's own d2-config decides.
@@ -130,21 +126,44 @@ export function previewEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
  * `vars: { d2-config }` decides theme, layout, pad, and sketch. Relative
  * imports resolve from `cwd`.
  */
-export async function renderSvg(bin: string, d2: string, cwd: string, signal?: AbortSignal): Promise<RenderResult> {
-  const run = await runD2(bin, ["--target", "", "-", "-"], { input: d2, cwd, signal, timeoutMs: RENDER_TIMEOUT_MS, env: previewEnv(process.env) });
-  if (signal?.aborted) return { ok: false, aborted: true, message: "cancelled", issues: [] };
-  if (run.status === 0 && run.stdout.includes("<svg")) {
-    if (Buffer.byteLength(run.stdout) > MAX_SVG_BYTES) {
+/** Render SVG through the host's renderer chain. The native binary is first. */
+export async function renderPreview(host: Host, d2: string, cwd: string, signal?: AbortSignal): Promise<RenderResult> {
+  const result = await renderWith(host, {
+    source: d2,
+    format: "svg",
+    cwd,
+    target: "",
+    signal,
+    env: previewEnv(process.env),
+  });
+  if (result.ok) {
+    if (Buffer.byteLength(result.output) > MAX_SVG_BYTES) {
       return { ok: false, message: `The diagram is larger than ${MAX_SVG_BYTES / 1024 / 1024} MB, so it is not previewed`, issues: [] };
     }
-    return { ok: true, svg: run.stdout };
+    return { ok: true, svg: result.output };
   }
-  if (run.error && (run.error as NodeJS.ErrnoException & { killed?: boolean }).killed) {
-    return { ok: false, message: `d2 took longer than ${RENDER_TIMEOUT_MS / 1000} seconds and was stopped`, issues: [] };
-  }
-  if (run.status === null && run.error) return { ok: false, message: `d2: ${run.error.message.split("\n")[0]}`, issues: [] };
-  const parsed = parseRenderError(run.stderr || run.stdout);
-  return { ok: false, message: parsed.message, issues: parsed.issues };
+  return { ok: false, aborted: result.aborted, message: result.message, issues: result.issues ?? [] };
+}
+
+/** Render with one native binary. Tests and callers that already resolved `d2` use this. */
+export async function renderSvg(bin: string, d2: string, cwd: string, signal?: AbortSignal): Promise<RenderResult> {
+  const host: Host = {
+    roots: () => [],
+    canRead: () => true,
+    read: () => ({ ok: false, reason: "unavailable" }),
+    path: {
+      normalize: path.resolve,
+      dirname: path.dirname,
+      basename: path.basename,
+      resolve: (from, spec) => path.resolve(path.dirname(from), spec),
+      relative: path.relative,
+      isAbsolute: path.isAbsolute,
+      isUnc: (spec) => spec.startsWith("\\\\") || spec.startsWith("//"),
+    },
+    renderers: () => [async () => createBinaryRenderer({ bin, version: "preview" })],
+    log: () => undefined,
+  };
+  return renderPreview(host, d2, cwd, signal);
 }
 
 /**

@@ -5,8 +5,8 @@ import * as vscode from "vscode";
 import { boardView, parseBoardTree } from "../../../src/board-tree.ts";
 import { compile, MAX_SOURCE_BYTES } from "../../../src/compiler.ts";
 import { siblingD2css } from "../../../src/style-rules.ts";
+import type { Host } from "../../../src/host.ts";
 import { styledResult } from "../../../src/styles.ts";
-import type { ReadFile } from "../../../src/imports.ts";
 import { type D2Locator, type D2Resolution, noticeFor } from "./d2.ts";
 import {
   applyColorScheme,
@@ -19,7 +19,7 @@ import {
   type PreviewMessage,
   type PreviewZoomAction,
   REFRESH_DEBOUNCE_MS,
-  renderSvg,
+  type RenderResult,
   svgBoardHotspots,
   svgSize,
   type ViewState,
@@ -29,7 +29,10 @@ export interface PreviewHost {
   output: vscode.LogOutputChannel;
   locator: D2Locator;
   diagnostics: vscode.DiagnosticCollection;
-  readerFor(file: string, text: string): ReadFile;
+  /** Host for this file, including unsaved editor text for `file`. */
+  hostFor(file: string, text: string): Host;
+  /** Render SVG through the host's renderer chain. */
+  renderDiagram(d2: string, cwd: string, signal?: AbortSignal): Promise<RenderResult>;
   toDiagnostic(d: { line: number; column: number; length: number; message: string; severity: string }): vscode.Diagnostic;
   /** Called once, when the preview is opened and d2 cannot be used. */
   unavailable(found: Extract<D2Resolution, { ok: false }>): void;
@@ -226,11 +229,11 @@ class Panel {
       this.post({ type: "error", text: `Source exceeds ${MAX_SOURCE_BYTES} bytes` });
       return;
     }
-    const readFile = this.host.readerFor(this.file, source);
-    const result = styledResult(compile(source, { banner: false, filename: this.file, readFile }), {
+    const diagram = this.host.hostFor(this.file, source);
+    const result = styledResult(compile(source, { banner: false, filename: this.file, host: diagram }), {
       filename: this.file,
       source,
-      readFile,
+      host: diagram,
     });
     this.deps = new Set(result.dependencies.map(keyOf));
     this.deps.add(keyOf(siblingD2css(this.file)));
@@ -262,8 +265,12 @@ class Panel {
       return;
     }
     const cwd = path.dirname(this.file);
-    for (const dep of collectD2Deps(result.d2, cwd, readSmall)) this.deps.add(keyOf(dep));
-    const rendered = await renderSvg(found.bin, result.d2, cwd, signal);
+    for (const dep of collectD2Deps(result.d2, cwd, (file) => {
+      const got = diagram.read(file);
+      if (!got.ok || got.text.length > MAX_SOURCE_BYTES) return undefined;
+      return got.text;
+    })) this.deps.add(keyOf(dep));
+    const rendered = await this.host.renderDiagram(result.d2, cwd, signal);
     if (signal.aborted || this.disposed) return;
     if (rendered.ok) {
       publish();
@@ -305,17 +312,6 @@ class Panel {
     if (this.host.compileIsOff()) this.host.diagnostics.delete(vscode.Uri.file(this.file));
     this.panel.dispose();
     this.onClose();
-  }
-}
-
-/** Reads a small regular file, or nothing. Used to follow `.d2` imports for refresh. */
-function readSmall(file: string): string | undefined {
-  try {
-    const st = fs.lstatSync(file);
-    if (!st.isFile() || st.isSymbolicLink() || st.size > MAX_SOURCE_BYTES) return undefined;
-    return fs.readFileSync(file, "utf8");
-  } catch {
-    return undefined;
   }
 }
 

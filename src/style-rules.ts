@@ -1,5 +1,6 @@
 import type { BoardModel } from "./d2-board.ts";
 import { canonicalShape, normalizeProp } from "./d2-board.ts";
+import type { Host } from "./host.ts";
 import type { ReadFile } from "./imports.ts";
 
 /** Where a stylesheet rule was collected. */
@@ -69,8 +70,10 @@ export interface StylePassInput {
   imports?: readonly string[];
   /** Do not look beside `filename` for a sibling `.d2css`. */
   skipSiblingD2css?: boolean;
-  /** Reads a stylesheet. Absent, nothing on disk is opened. */
+  /** Reads a stylesheet. Absent, nothing on disk is opened. Ignored when `host` is set. */
   readFile?: ReadFile;
+  /** File access and import roots. When set, stylesheet paths are resolved through it. */
+  host?: Host;
 }
 
 /**
@@ -177,10 +180,12 @@ export function readStylesheets(
               ? "symbolic links are not read"
               : got.reason === "outside"
                 ? "the file is outside the project folder"
-                : "not a file";
+                : got.reason === "unavailable"
+                  ? "this host cannot read files"
+                  : "not a file";
         warnings.push({ file: item.file, message: `${why}: ${item.file}` });
       }
-      if (got.reason !== "outside") watch.push(item.file);
+      if (got.reason !== "outside" && got.reason !== "unavailable") watch.push(item.file);
       continue;
     }
     watch.push(item.file);
