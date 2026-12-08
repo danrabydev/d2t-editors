@@ -111,7 +111,18 @@ app.api.users -> app.db
 
 Move `db` under `api` by editing one parent (`db,api`). The connections do not change. Children may be declared before their parents. Each declaration is written where it appeared, with the path filled in. They are not folded into a single nested block, because declaration order changes globs and layout.
 
-Quote a whole key when the id needs spaces or punctuation: `"my api,my app": API`. A comma inside one D2 key is the convention; `"my app",api` is not valid D2 (the quote ends the key).
+Quote the whole key when an id needs spaces or punctuation. The comma still separates the id and the parent inside the quotes. A root id with a space has an empty parent. A child names that parent after the comma, and the parent is declared first. A quote that ends before the comma (`"my app",api`) is not valid D2.
+
+<!-- example: quoted-root contains="my api": API -->
+```d2t
+"my api,": API
+```
+
+<!-- example: quoted-child contains="my app"."my api" -->
+```d2t
+"my app,": Application
+"my api,my app": API
+```
 
 Files that never use a comma key are copied through unchanged.
 

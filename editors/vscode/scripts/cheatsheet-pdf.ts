@@ -80,8 +80,19 @@ function renderMarkdown(markdown: string): string {
   let i = 0;
   while (i < lines.length) {
     const line = lines[i] ?? "";
-    if (!line.trim()) {
+    if (!line.trim() || line.trim().startsWith("<!--")) {
       i++;
+      continue;
+    }
+    if (line.startsWith("```")) {
+      const body: string[] = [];
+      i++;
+      while (i < lines.length && !(lines[i] ?? "").startsWith("```")) {
+        body.push(lines[i] ?? "");
+        i++;
+      }
+      i++;
+      blocks.push(`<pre>${escapeHtml(body.join("\n"))}</pre>`);
       continue;
     }
     if (line.startsWith("|")) {
@@ -140,7 +151,8 @@ function pageHtml(markdown: string): string {
   table { width: 100%; border-collapse: collapse; margin: 0 0 1pt; }
   th, td { border: 0.4pt solid #d5d5d5; padding: 1px 3px; vertical-align: top; text-align: left; }
   th { background: #f3f3f3; font-weight: 600; }
-  code { font-family: "Liberation Mono", "Nimbus Mono PS", ui-monospace, monospace; font-size: 7.4pt; }
+  code, pre { font-family: "Liberation Mono", "Nimbus Mono PS", ui-monospace, monospace; font-size: 7.4pt; }
+  pre { margin: 0 0 3pt; white-space: pre-wrap; }
   a { color: inherit; text-decoration: none; }
 </style>
 </head>

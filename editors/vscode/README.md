@@ -32,7 +32,20 @@ api -> db: reads
 | Nested key, no comma | The parent is the shape it is written inside. |
 | Label | Display text. Change it freely. The id stays. |
 
-Quote a whole key when the id needs spaces: `"my api,my app": API`.
+Quote the whole key when an id needs a space. The comma still separates the id and the parent, inside the quotes. A root id has an empty parent, so the comma sits before the closing quote.
+
+<!-- example: quoted-root contains="my api": API -->
+```d2t
+"my api,": API
+```
+
+A child names its parent after that comma. Declare the parent first.
+
+<!-- example: quoted-child contains="my app"."my api" -->
+```d2t
+"my app,": Application
+"my api,my app": API
+```
 
 ## Preview
 

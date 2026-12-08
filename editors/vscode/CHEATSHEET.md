@@ -11,7 +11,23 @@ Stable names for [D2](https://d2lang.com) diagrams. Edit a `.d2t` file, preview 
 | `id,: Label` | Root shape. `id` is the stable name. |
 | `child,parent: Label` | `child` lives inside `parent`. |
 | `parent: { child: Label }` | Nested key. The parent is the block it sits in. |
-| `"my api,my app": API` | Quote a key that needs spaces or punctuation. |
+| `"my api,": API` | Root id with a space. The comma still separates the id and the parent. A root parent is empty, so the comma sits before the closing quote. |
+| `"my api,my app": API` | Child of `my app`. Declare `"my app,": Application` first. The comma inside the quotes is still that split. |
+
+A root id:
+
+<!-- example: quoted-root contains="my api": API -->
+```d2t
+"my api,": API
+```
+
+A child, after its parent is declared:
+
+<!-- example: quoted-child contains="my app"."my api" -->
+```d2t
+"my app,": Application
+"my api,my app": API
+```
 
 Connections use the stable name: `api -> db`. Change a parent to move a shape. The connection stays. Rename (`F2`) updates ids, parents, and connections, and leaves labels alone.
 

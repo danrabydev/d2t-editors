@@ -23,8 +23,16 @@ interface Sample {
 function samples(markdown: string): Sample[] {
   const out: Sample[] = [];
   let current: Sample | null = null;
+  let cursor = 0;
   const re = /<!--\s*([\s\S]*?)\s*-->|```([^\n]*)\n([\s\S]*?)```/g;
   for (let match = re.exec(markdown); match; match = re.exec(markdown)) {
+    const gap = markdown.slice(cursor, match.index);
+    cursor = match.index + match[0].length;
+    // Prose between a marked example and a later fence ends that example.
+    const broke = gap.split("\n").some((line) => {
+      const text = line.trim();
+      return text.length > 0 && !text.startsWith("<!--");
+    });
     if (match[1] != null) {
       const text = match[1].trim();
       if (text.startsWith("example:")) {
@@ -36,6 +44,8 @@ function samples(markdown: string): Sample[] {
         if (at >= 0) pushChecks(rest.slice(at + "contains=".length), contains, absent);
         current = { name, files: [], contains, absent, fences: [] };
         out.push(current);
+      } else if (broke) {
+        current = null;
       } else if (text.startsWith("files:")) {
         if (!current) throw new Error(`files comment before an example: ${text}`);
         current.files = text.slice("files:".length).trim().split(/\s+/);
@@ -48,13 +58,10 @@ function samples(markdown: string): Sample[] {
       }
       continue;
     }
+    if (broke) current = null;
+    if (!current) continue;
     const lang = (match[2] ?? "").trim().split(/\s+/)[0] ?? "";
-    const fence = { lang, body: match[3] ?? "" };
-    if (!current) {
-      out.push({ name: lang || "sample", files: [], contains: [], absent: [], fences: [fence] });
-      continue;
-    }
-    current.fences.push(fence);
+    current.fences.push({ lang, body: match[3] ?? "" });
   }
   return out;
 }
@@ -123,10 +130,22 @@ function runSample(sample: Sample): void {
   for (const part of sample.absent) assert.equal(styledText.includes(part), false, `${sample.name} unexpected ${JSON.stringify(part)}\n${styledText}`);
 }
 
+/** Marked examples compile. A bare fence in the repository README is an illustration, not a file. */
+function guided(markdown: string): Sample[] {
+  return samples(markdown).filter((sample) => !["d2", "d2t", "d2css", "sample"].includes(sample.name));
+}
+
 test("extension guide examples compile", () => {
-  const found = samples(readFileSync(join(root, "editors/vscode/README.md"), "utf8"));
-  assert.ok(found.length >= 8, `expected the guide examples, found ${found.map((sample) => sample.name).join(", ")}`);
-  for (const sample of found) runSample(sample);
+  const guide = guided(readFileSync(join(root, "editors/vscode/README.md"), "utf8"));
+  const sheet = guided(readFileSync(join(root, "editors/vscode/CHEATSHEET.md"), "utf8"));
+  const repo = guided(readFileSync(join(root, "README.md"), "utf8"));
+  assert.ok(guide.length >= 8, `expected the guide examples, found ${guide.map((sample) => sample.name).join(", ")}`);
+  for (const sample of [...guide, ...sheet, ...repo]) runSample(sample);
+  for (const name of ["quoted-root", "quoted-child"]) {
+    assert.ok(guide.some((sample) => sample.name === name), `extension guide missing ${name}`);
+    assert.ok(sheet.some((sample) => sample.name === name), `cheatsheet missing ${name}`);
+    assert.ok(repo.some((sample) => sample.name === name), `repository README missing ${name}`);
+  }
 });
 
 test("cheatsheet and guide link the PDF, and the PDF is a one or two page file", () => {
@@ -137,7 +156,7 @@ test("cheatsheet and guide link the PDF, and the PDF is a one or two page file",
   assert.ok(sheet.includes("](README.md)"), "the cheatsheet should link the guide relatively");
   assert.ok(repo.includes("](editors/vscode/CHEATSHEET.md)"), "the repository guide should link the cheatsheet");
   for (const text of [guide, sheet, repo]) assert.ok(text.includes(PDF_URL), "missing PDF download link");
-  assert.deepEqual(samples(sheet), [], "the cheatsheet is a reference, not a second set of uncompiled samples");
+  assert.ok(guided(sheet).some((sample) => sample.name === "quoted-child"), "cheatsheet quote example is not compiled");
 
   const pdfPath = join(root, "docs/d2t-cheatsheet.pdf");
   const pdf = readFileSync(pdfPath);
