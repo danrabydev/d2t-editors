@@ -380,12 +380,12 @@ function readValue(text: string, index: number): { text: string; end: number } |
     return { text: quoted.text, end: quoted.end };
   }
   // One scan to the line end. Each later `${...}` searches only forward of itself, up to that end.
+  // CR is not a boundary: the compiler keeps the CR of a CRLF line ending inside an unquoted value.
   const limit = scanLineEnd(text, index);
   let i = index;
   while (i < text.length) {
     const c = text[i] ?? "";
-    // CR is not a value boundary. Before LF it is part of the value, same as the compiler.
-    if (c === "\n" || c === "\r" || c === ";" || c === "}" || c === "#" || c === "{") break;
+    if (c === "\n" || c === ";" || c === "}" || c === "#" || c === "{") break;
     if (c === "$" && text[i + 1] === "{") {
       const close = findChar(text, "}", i + 2, limit);
       if (close >= 0) {
@@ -402,10 +402,7 @@ function readValue(text: string, index: number): { text: string; end: number } |
 }
 
 function scanLineEnd(text: string, index: number): number {
-  for (let i = index; i < text.length; i++) {
-    const c = text[i];
-    if (c === "\n" || c === "\r") return i;
-  }
+  for (let i = index; i < text.length; i++) if (text[i] === "\n") return i;
   return text.length;
 }
 

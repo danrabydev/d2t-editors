@@ -173,6 +173,13 @@ sql_table, * { style.fill: orange }
   assert.match(out, /sql_table, \* \{/);
 });
 
+test("a CRLF end-of-line number keeps the compiled value", () => {
+  const source = "hexagon {\r\n  style.stroke-width: 2\r\n}\r\n";
+  const out = idempotent(source);
+  assert.match(out, /style\.stroke-width: 2\r\n/);
+  assert.equal(out.includes("2;"), false);
+});
+
 test("CRLF input is formatted with CRLF and the same rules", () => {
   const source = "circle {\r\nstyle.fill: \"#ffcc00\"\r\n}\r\n\r\nsquare { style.stroke: blue }\r\n";
   const out = idempotent(source, { newline: "\r\n" });
