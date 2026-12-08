@@ -1,5 +1,5 @@
 import { MAX_SOURCE_BYTES } from "../../../src/compiler.ts";
-import { parseSelector, readStylesheets, type StyleRule } from "../../../src/style-rules.ts";
+import { MAX_DECL_DEPTH, parseSelector, readStylesheets, type StyleRule } from "../../../src/style-rules.ts";
 
 /**
  * Pretty-printer for `.d2css`. It does not run d2. A file larger than
@@ -137,16 +137,16 @@ function parseDocument(text: string): Node[] | null {
     if (ch === "}" || ch === ";" || ch === "@" || ch === "{") return null;
     const selector = readSelectorRaw(text, i);
     if (!selector) return null;
+    const canon = canonSelector(selector.text);
+    if (!canon) return null;
     i = selector.end;
     const between = readTrivia(text, i, "top");
     if (between.bad) return null;
     i = between.end;
     if (text[i] !== "{") return null;
-    const block = parseBlock(text, i + 1);
+    const block = parseBlock(text, i + 1, 0);
     if (!block) return null;
     i = block.end;
-    const canon = canonSelector(selector.text);
-    if (!canon) return null;
     const items: Item[] = between.comments.map((comment) => ({ kind: "comment", text: comment.text }));
     items.push(...block.items);
     nodes.push({
@@ -159,7 +159,7 @@ function parseDocument(text: string): Node[] | null {
   return nodes;
 }
 
-function parseBlock(text: string, index: number): { items: Item[]; end: number } | null {
+function parseBlock(text: string, index: number, depth: number): { items: Item[]; end: number } | null {
   const items: Item[] = [];
   let i = index;
   while (i < text.length) {
@@ -181,7 +181,8 @@ function parseBlock(text: string, index: number): { items: Item[]; end: number }
     const name = canonKey(key.text);
     if (!name) return null;
     if (text[i] === "{") {
-      const nested = parseBlock(text, i + 1);
+      if (depth >= MAX_DECL_DEPTH) return null;
+      const nested = parseBlock(text, i + 1, depth + 1);
       if (!nested) return null;
       i = nested.end;
       if (text[i] === ";") i++;
@@ -378,15 +379,16 @@ function readValue(text: string, index: number): { text: string; end: number } |
     if (!quoted?.closed) return null;
     return { text: quoted.text, end: quoted.end };
   }
+  // One scan to the line end. Each later `${...}` searches only forward of itself, up to that end.
+  const limit = scanLineEnd(text, index);
   let i = index;
   while (i < text.length) {
     const c = text[i] ?? "";
     // CR is not a value boundary. Before LF it is part of the value, same as the compiler.
-    if (c === "\n" || c === ";" || c === "}" || c === "#" || c === "{") break;
+    if (c === "\n" || c === "\r" || c === ";" || c === "}" || c === "#" || c === "{") break;
     if (c === "$" && text[i + 1] === "{") {
-      const close = text.indexOf("}", i + 2);
-      const lineEndAt = nextBreak(text, i);
-      if (close >= 0 && close < lineEndAt) {
+      const close = findChar(text, "}", i + 2, limit);
+      if (close >= 0) {
         i = close + 1;
         continue;
       }
@@ -399,11 +401,18 @@ function readValue(text: string, index: number): { text: string; end: number } |
   return { text: text.slice(index, end), end };
 }
 
-function nextBreak(text: string, index: number): number {
+function scanLineEnd(text: string, index: number): number {
   for (let i = index; i < text.length; i++) {
-    if (text[i] === "\n" || text[i] === "\r") return i;
+    const c = text[i];
+    if (c === "\n" || c === "\r") return i;
   }
   return text.length;
+}
+
+function findChar(text: string, ch: string, from: number, limit: number): number {
+  const end = limit < text.length ? limit : text.length;
+  for (let i = from; i < end; i++) if (text[i] === ch) return i;
+  return -1;
 }
 
 function readString(text: string, index: number): { text: string; end: number; closed: boolean } | null {

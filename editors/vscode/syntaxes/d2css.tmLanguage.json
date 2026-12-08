@@ -137,17 +137,32 @@
       "patterns": [
         { "include": "#string" },
         { "include": "#comment-decl" },
+        { "include": "#declaration" },
         { "include": "#block" },
-        { "include": "#property" },
         { "include": "#value" }
       ]
     },
-    "property": {
-      "match": "\\b([A-Za-z_][A-Za-z0-9_-]*(?:\\.[A-Za-z_][A-Za-z0-9_-]*)*)\\s*(:)",
-      "captures": {
+    "declaration": {
+      "name": "meta.declaration.d2css",
+      "begin": "\\b([A-Za-z_][A-Za-z0-9_-]*(?:\\.[A-Za-z_][A-Za-z0-9_-]*)*)\\s*(:)",
+      "beginCaptures": {
         "1": { "name": "support.type.property-name.d2css" },
         "2": { "name": "punctuation.separator.key-value.d2css" }
-      }
+      },
+      "end": "$|(?=;)|(?=\\})|(?=#)|(?<!\\$)(?=\\{)",
+      "applyEndPatternLast": 1,
+      "patterns": [
+        { "include": "#string" },
+        { "include": "#interpolation" },
+        { "include": "#boolean" },
+        { "include": "#named-color" },
+        { "include": "#number" },
+        { "include": "#unquoted-value" }
+      ]
+    },
+    "unquoted-value": {
+      "name": "string.unquoted.d2css",
+      "match": "[^\\s\\n\\r;#{}]+"
     },
     "value": {
       "patterns": [

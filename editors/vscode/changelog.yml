@@ -4,6 +4,7 @@
 releases:
   - version: "Unreleased"
     changes:
+      - "fix: `.d2css` format stays fast on long lines, and unquoted values keep `//` and words"
       - "feat: highlight `.d2css` selectors, properties, strings, colors, numbers, and comments"
       - "feat: format `.d2css` in the editor without running d2, including in Restricted Mode"
       - "feat: file icons for `.d2t` and `.d2css`"

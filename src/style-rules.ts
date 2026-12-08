@@ -239,7 +239,7 @@ export function rulesFromInline(
       rules.push(...parsed);
       continue;
     }
-    rules.push(...compileRule(dollarSelector(item.selector), flattenDecls(item.body), "file", file, at));
+    rules.push(...rulesForBody(item.body, dollarSelector(item.selector), "file", file, at));
   }
   return rules;
 }
@@ -273,9 +273,7 @@ function parseD2css(text: string, origin: RuleOrigin, file: string): StyleRule[]
     }
     const block = readBrace(text, i);
     i = stepped(text, lap, block.end);
-    const decls = flattenDecls(block.body);
-    const parts = splitTop(sel.text, ",");
-    for (const part of parts.length ? parts : [sel.text]) rules.push(...compileRule(part, decls, origin, file, at));
+    rules.push(...rulesForBody(block.body, sel.text, origin, file, at, true));
   }
   return rules;
 }
@@ -331,7 +329,7 @@ function extractD2tRules(source: string, filename: string | undefined): StyleRul
       continue;
     }
     if (name.startsWith("$") && block != null && value == null) {
-      rules.push(...compileRule(dollarSelector(name), flattenDecls(block), "file", filename, at));
+      rules.push(...rulesForBody(block, dollarSelector(name), "file", filename, at));
     }
     if (i === lap) i = Math.min(source.length, lap + 1);
   }
@@ -366,8 +364,7 @@ function parseStylesheetBlock(source: string, start: number, block: string, file
     }
     const body = readBrace(block, i);
     i = body.end;
-    const decls = flattenDecls(body.body);
-    rules.push(...compileRule(key.text, decls, "file", file, at));
+    rules.push(...rulesForBody(body.body, key.text, "file", file, at));
     if (i === lap) i = Math.min(block.length, lap + 1);
   }
   return rules;
@@ -419,13 +416,33 @@ function dollarSelector(raw: string): string {
   return unquote(body).trim();
 }
 
-function flattenDecls(body: string): StyleDeclaration[] {
-  const out: StyleDeclaration[] = [];
-  walkDecls(body, "", out);
-  return out.filter((decl) => decl.property && decl.value);
+/** Nested `key: { }` blocks. Deeper than this is an error instead of a stack overflow. */
+export const MAX_DECL_DEPTH = 64;
+
+function rulesForBody(
+  body: string,
+  selector: string,
+  origin: RuleOrigin,
+  file: string | undefined,
+  at: { line: number; column: number },
+  splitCommas = false,
+): StyleRule[] {
+  const flat = flattenDecls(body);
+  if (flat.overflow) {
+    return [rule(clipSelector(selector), [], origin, file, at, `block nesting exceeds ${MAX_DECL_DEPTH}`)];
+  }
+  if (!splitCommas) return compileRule(selector, flat.declarations, origin, file, at);
+  const parts = splitTop(selector, ",");
+  return (parts.length ? parts : [selector]).flatMap((part) => compileRule(part, flat.declarations, origin, file, at));
 }
 
-function walkDecls(body: string, prefix: string, out: StyleDeclaration[]): void {
+function flattenDecls(body: string): { declarations: StyleDeclaration[]; overflow: boolean } {
+  const out: StyleDeclaration[] = [];
+  const overflow = walkDecls(body, "", out, 0);
+  return { declarations: overflow ? [] : out.filter((decl) => decl.property && decl.value), overflow };
+}
+
+function walkDecls(body: string, prefix: string, out: StyleDeclaration[], depth: number): boolean {
   let i = 0;
   while (i < body.length) {
     const lap = i;
@@ -441,8 +458,9 @@ function walkDecls(body: string, prefix: string, out: StyleDeclaration[]): void 
     i = skipH(body, i + 1);
     const prop = prefix ? `${prefix}.${key.text}` : key.text;
     if (body[i] === "{") {
+      if (depth >= MAX_DECL_DEPTH) return true;
       const nested = readBrace(body, i);
-      walkDecls(nested.body, prop, out);
+      if (walkDecls(nested.body, prop, out, depth + 1)) return true;
       i = skipDeclPad(body, nested.end);
       if (body[i] === ";") i++;
       continue;
@@ -453,6 +471,7 @@ function walkDecls(body: string, prefix: string, out: StyleDeclaration[]): void 
     if (body[i] === ";") i++;
     if (i <= lap) i = Math.min(body.length, lap + 1);
   }
+  return false;
 }
 
 const MAX_SELECTOR_DEPTH = 64;
@@ -669,15 +688,16 @@ function readDeclValue(text: string, index: number): { text: string; end: number
     const end = endQuote(text, index);
     return { text: text.slice(index, end), end };
   }
+  // One scan to the line end. Each later `${...}` searches only forward of itself, up to that end.
+  const limit = scanLineEnd(text, index, false);
   let i = index;
   while (i < text.length) {
     const c = text[i] ?? "";
     if (c === "\n" || c === ";" || c === "}" || c === "#") break;
     // `${name}` is one value. A bare `{` still ends the value.
     if (c === "$" && text[i + 1] === "{") {
-      const close = text.indexOf("}", i + 2);
-      const lineEnd = text.indexOf("\n", i);
-      if (close >= 0 && (lineEnd < 0 || close < lineEnd)) {
+      const close = findChar(text, "}", i + 2, limit);
+      if (close >= 0) {
         i = close + 1;
         continue;
       }
@@ -688,6 +708,20 @@ function readDeclValue(text: string, index: number): { text: string; end: number
   let end = i;
   while (end > index && (text[end - 1] === " " || text[end - 1] === "\t")) end--;
   return { text: text.slice(index, end), end: i };
+}
+
+function scanLineEnd(text: string, index: number, crBreaks: boolean): number {
+  for (let i = index; i < text.length; i++) {
+    const c = text[i];
+    if (c === "\n" || (crBreaks && c === "\r")) return i;
+  }
+  return text.length;
+}
+
+function findChar(text: string, ch: string, from: number, limit: number): number {
+  const end = limit < text.length ? limit : text.length;
+  for (let i = from; i < end; i++) if (text[i] === ch) return i;
+  return -1;
 }
 
 function readD2Key(text: string, index: number, rootDollar = false): { text: string; end: number } | null {

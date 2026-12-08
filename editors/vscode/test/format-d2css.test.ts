@@ -3,7 +3,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { applyStylePass } from "../../../src/styles.ts";
-import { readStylesheets, type StyleRule } from "../../../src/style-rules.ts";
+import { MAX_DECL_DEPTH, readStylesheets, type StyleRule } from "../../../src/style-rules.ts";
 import { formatD2css, type D2cssFormatOptions } from "../src/format-d2css.ts";
 
 const root = join(import.meta.dirname, "..", "..", "..");
@@ -206,6 +206,48 @@ test("a file over 1000000 bytes is not edited", () => {
   assert.equal(Buffer.byteLength(boundary), 1_000_000);
   // A trailing newline would cross the cap, and the compiler would then refuse the file.
   assert.equal(formatD2css(boundary, opts()), null);
+});
+
+test("tens of thousands of interpolations on one line stay linear", () => {
+  const n = 20_000;
+  const value = "${a}".repeat(n);
+  const source = `circle {\n  link: ${value}\n}\n`;
+  const start = performance.now();
+  const out = formatted(source);
+  const elapsed = performance.now() - start;
+  assert.ok(elapsed < 1000, `${elapsed.toFixed(0)}ms`);
+  assert.equal(formatted(out), out);
+  sameStyle(source, out);
+  assert.ok(out.includes(value));
+});
+
+test("an unquoted value keeps slashes and colons", () => {
+  const source = "circle {\n  link: https://example.com/a:b\n}\n";
+  const out = idempotent(source);
+  assert.match(out, /link: https:\/\/example\.com\/a:b/);
+  const before = signature(source) as { declarations: { value: string }[] }[];
+  const after = signature(out) as { declarations: { value: string }[] }[];
+  assert.equal(before[0]?.declarations[0]?.value, "https://example.com/a:b");
+  assert.deepEqual(after, before);
+});
+
+test("a few thousand nested blocks are left unedited", () => {
+  const nest = (levels: number) => {
+    let body = "style.fill: red\n";
+    for (let i = 0; i < levels; i++) body = `a: {\n${body}}`;
+    return `circle {\n${body}}\n`;
+  };
+  const deep = nest(4_000);
+  assert.doesNotThrow(() => {
+    assert.equal(formatD2css(deep, opts()), null);
+  });
+  const badSelector = `??? {\n${"a: {\n".repeat(4_000)}style.fill: red\n${"}".repeat(4_000)}\n`;
+  assert.doesNotThrow(() => {
+    assert.equal(formatD2css(badSelector, opts()), null);
+  });
+  const within = nest(MAX_DECL_DEPTH);
+  const out = idempotent(within);
+  assert.match(out, /style\.fill: red/);
 });
 
 test("example stylesheets keep their compiled style output", () => {

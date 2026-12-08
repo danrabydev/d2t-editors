@@ -84,7 +84,18 @@ test("the d2css grammar only includes its own repository", () => {
     assert.ok(include.startsWith("#"), `external include ${include}`);
     assert.ok(include.slice(1) in g.repository, `missing repository entry ${include}`);
   }
-  for (const key of ["comment", "string", "property", "number", "block", "at-import"]) assert.ok(key in g.repository, key);
+  for (const key of ["comment", "string", "declaration", "unquoted-value", "number", "block", "at-import"]) assert.ok(key in g.repository, key);
+  const block = g.repository.block.patterns.map((item: { include: string }) => item.include);
+  assert.deepEqual(block, ["#string", "#comment-decl", "#declaration", "#block", "#value"]);
+  const declaration = g.repository.declaration;
+  const inner = declaration.patterns.map((item: { include: string }) => item.include);
+  assert.deepEqual(inner, ["#string", "#interpolation", "#boolean", "#named-color", "#number", "#unquoted-value"]);
+  assert.equal(inner.includes("#comment"), false);
+  assert.equal(inner.includes("#comment-decl"), false);
+  assert.match(declaration.end, /#/);
+  assert.match(declaration.end, /\{/);
+  assert.equal(g.repository["unquoted-value"].match.includes("/"), false);
+  assert.match(g.repository["unquoted-value"].match, /\[/);
 });
 
 test("activation events are not ones VS Code generates itself", () => {
