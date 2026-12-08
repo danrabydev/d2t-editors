@@ -16,6 +16,8 @@ import { fsHostPath, toFs } from "./fs-resource.ts";
 import type { Host, HostPath, HostRoot, LogLevel, ReadResult, SettingInspect } from "./host.ts";
 import { sharedRootsFromInspect } from "./host.ts";
 import type { BinaryRendererOptions } from "./render-binary.ts";
+import { rendererFactories } from "./render-chain.ts";
+import type { WasmLoader } from "./render-wasm.ts";
 import { absoluteSpec, escapesRoot, isUri, normalizeUri, relativeUri, resolveUri, uncSpec, uriBasename, uriDirname } from "./resource-path.ts";
 import { pathToFileURL } from "node:url";
 
@@ -37,6 +39,13 @@ export interface VsCodeHostOptions {
   openText?(resource: string): string | undefined;
   log(level: LogLevel, message: string): void;
   resolveBinary(): Promise<BinaryRendererOptions>;
+  /**
+   * Loads `@d2lang/d2` the first time SVG is rendered without a binary.
+   * Omitted by a host that has not bundled the package.
+   */
+  loadWasm?: WasmLoader;
+  /** VS Code for the Web. The binary factory is omitted and `resolveBinary` is not called. */
+  web?: boolean;
 }
 
 function folderUri(uri: string): string {
@@ -99,26 +108,32 @@ export function createVsCodeHost(options: VsCodeHostOptions): Host {
     }));
     return [...folders, ...shared];
   };
+  const read = (resource: string): ReadResult => {
+    if (!options.canRead()) return { ok: false, reason: "unavailable" };
+    const file = toFs(resource);
+    if (file && (options.fileAccess() || options.openText?.(file) !== undefined)) {
+      return readFileResource(file, roots().map((root) => toFs(root.uri) ?? root.uri), options.openText);
+    }
+    if (file) return { ok: false, reason: "unavailable" };
+    return readUriResource(resource, roots(), options.openText);
+  };
   return {
     roots,
     canRead: () => options.canRead(),
     path: vscodePath,
-    read(resource) {
-      if (!options.canRead()) return { ok: false, reason: "unavailable" };
-      const file = toFs(resource);
-      if (file && (options.fileAccess() || options.openText?.(file) !== undefined)) {
-        return readFileResource(file, roots().map((root) => toFs(root.uri) ?? root.uri), options.openText);
-      }
-      if (file) return { ok: false, reason: "unavailable" };
-      return readUriResource(resource, roots(), options.openText);
-    },
+    read,
     renderers() {
-      return [
-        async () => {
-          const { createBinaryRenderer } = await import("./render-binary.ts");
-          return createBinaryRenderer(options.resolveBinary);
-        },
-      ];
+      return rendererFactories({
+        web: options.web,
+        allowWasm: options.trusted(),
+        resolveBinary: options.resolveBinary,
+        loadWasm: options.loadWasm,
+        log: options.log,
+        read,
+        path: vscodePath,
+        roots,
+        canRead: () => options.canRead(),
+      });
     },
     log: options.log,
   };

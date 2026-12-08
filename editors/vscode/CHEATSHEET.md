@@ -112,4 +112,4 @@ In the preview, Ctrl/Cmd with the wheel zooms at the pointer. Ctrl/Cmd `+`, `-`,
 | `d2t.snippetsForD2Files` | `true` | Color, icon, and class snippets in `.d2` files. |
 | `d2t.enableForD2Files` | `false` | Also rename, completion, and format on `.d2` files. |
 
-The preview needs `d2` and a trusted workspace. Compiling a `.d2t` does not. In Restricted Mode, d2t still compiles and never runs `d2`. [Install d2](https://d2lang.com/tour/install).
+The SVG preview uses the installed `d2` when it can be started, and the bundled renderer otherwise. It needs a trusted workspace. Compiling a `.d2t` does not need `d2`. Validate, format, and PNG or PDF export do. In Restricted Mode, d2t still compiles, never runs `d2`, and does not load the bundled renderer. [Install d2](https://d2lang.com/tour/install).

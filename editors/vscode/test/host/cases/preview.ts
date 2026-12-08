@@ -192,7 +192,17 @@ test("in Restricted Mode the preview is refused and d2 is never spawned", async 
   assert.equal(await vscode.commands.executeCommand("d2t.saveSvg"), "nothing-to-save");
   await sleep(500);
   assert.ok(!spyLog || !fs.existsSync(spyLog) || fs.readFileSync(spyLog, "utf8").trim() === "", "none of the preview commands spawns d2");
-}, { only: ["untrusted", "nod2"] });
+}, { only: ["untrusted"] });
+
+test("without d2 the preview renders SVG, including a .d2 import, and writes no file", async () => {
+  await setting("compileOn", "off");
+  write("wasmfb/shared.d2", "shared: FromFile\n");
+  await previewOf("wasmfb/draw.d2t", "...@shared\nlocal: Local\n");
+  const shown = await waitFor("the bundled renderer", () => snap("wasmfb/draw.d2t"), (s) => !!s.svg && s.svg.includes("FromFile") && s.svg.includes("Local"), 60_000);
+  assert.match(shown.svg ?? "", /<svg/);
+  assert.ok(!exists("wasmfb/draw.d2"));
+  remove("wasmfb");
+}, { only: ["nod2"] });
 
 const ready = (rel: string) => waitFor(`${rel} page to be ready`, () => snap(rel), (s) => s.ready, 15_000);
 const viewBox = (svg: string | undefined) => (/viewBox="[^"]*"/.exec(svg ?? "")?.[0] ?? "").replace(/viewBox="|"/g, "");

@@ -244,7 +244,7 @@ test("the binary renderer reports availability, version, and svg, and is not con
   assert.equal(info.id, "binary");
   assert.equal(info.available, true);
   assert.equal(info.version, "0.10.1");
-  assert.deepEqual([...info.formats], ["svg"]);
+  assert.deepEqual([...info.formats], ["svg", "png", "pdf"]);
   const drawn = await renderer.render({ format: "svg", source: "a -> b\n", cwd: dir, target: "" });
   assert.equal(drawn.ok, true);
   assert.equal(readFileSync(`${spy}.args`, "utf8"), "--target\n\n-\n-\n");
@@ -258,9 +258,13 @@ test("the binary renderer reports availability, version, and svg, and is not con
   assert.equal(none.detail, "d2 was not found");
 });
 
-test("the published packages do not depend on the WASM renderer", () => {
-  const root = readFileSync(new URL("../package.json", import.meta.url), "utf8");
-  const extension = readFileSync(new URL("../editors/vscode/package.json", import.meta.url), "utf8");
-  assert.equal(root.includes("@d2lang/d2"), false);
-  assert.equal(extension.includes("@d2lang/d2"), false);
+test("the extension pins @d2lang/d2 and the CLI does not depend on it", () => {
+  const root = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { dependencies?: Record<string, string> };
+  const extension = JSON.parse(readFileSync(new URL("../editors/vscode/package.json", import.meta.url), "utf8")) as {
+    dependencies?: Record<string, string>;
+    devDependencies?: Record<string, string>;
+  };
+  assert.equal(root.dependencies, undefined);
+  assert.equal(extension.dependencies?.["@d2lang/d2"], "0.3.0");
+  assert.equal(extension.devDependencies?.["@d2lang/d2"], undefined);
 });

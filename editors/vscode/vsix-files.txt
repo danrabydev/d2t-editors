@@ -3,6 +3,13 @@ CHEATSHEET.md
 LICENSE
 README.md
 THIRD_PARTY_NOTICES.md
+dist/d2/LICENSE.txt
+dist/d2/THIRD_PARTY_NOTICES.txt
+dist/d2/node-esm/index.js
+dist/d2/node-esm/worker.js
+dist/d2/package.json
+dist/d2/wasm/d2.wasm
+dist/d2/wasm/wasm_exec.js
 dist/extension.js
 examples/calc.d2t
 examples/classes.d2t

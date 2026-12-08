@@ -7,6 +7,8 @@
  */
 
 import type { BinaryRendererOptions } from "./render-binary.ts";
+import { rendererFactories } from "./render-chain.ts";
+import type { WasmLoader } from "./render-wasm.ts";
 import { readConfinedFile } from "./confine.ts";
 import { fsHostPath, toFs } from "./fs-resource.ts";
 import type { Host, HostRoot, LogLevel } from "./host.ts";
@@ -23,6 +25,15 @@ export interface NodeHostOptions {
    * The factory does not import the renderer module until then.
    */
   resolveBinary?: () => Promise<BinaryRendererOptions>;
+  /**
+   * SVG fallback. The CLI does not set this. The loader runs on the first
+   * render that the binary cannot start, not when the host is created.
+   */
+  loadWasm?: WasmLoader;
+  /** WASM only. The binary is not resolved. */
+  web?: boolean;
+  /** When false, `loadWasm` is ignored. Restricted Mode sets this. */
+  allowWasm?: boolean;
 }
 
 function rootPaths(roots: readonly HostRoot[]): string[] {
@@ -37,21 +48,27 @@ export function createNodeHost(options: NodeHostOptions): Host {
   const canRead = options.canRead !== false;
   const log = options.log ?? (() => undefined);
   const resolveBinary = options.resolveBinary ?? (async () => ({ bin: null, detail: "d2 was not found" }));
+  const read = (resource: string): ReadResult => {
+    if (!canRead) return { ok: false, reason: "unavailable" };
+    return readFs(toFs(resource) ?? resource, rootPaths(options.roots));
+  };
   return {
     roots: () => options.roots,
     canRead: () => canRead,
     path: fsHostPath,
-    read(resource) {
-      if (!canRead) return { ok: false, reason: "unavailable" };
-      return readFs(toFs(resource) ?? resource, rootPaths(options.roots));
-    },
+    read,
     renderers() {
-      return [
-        async () => {
-          const { createBinaryRenderer } = await import("./render-binary.ts");
-          return createBinaryRenderer(resolveBinary);
-        },
-      ];
+      return rendererFactories({
+        web: options.web,
+        allowWasm: options.allowWasm,
+        resolveBinary,
+        loadWasm: options.loadWasm,
+        log,
+        read,
+        path: fsHostPath,
+        roots: () => options.roots,
+        canRead: () => canRead,
+      });
     },
     log,
   };

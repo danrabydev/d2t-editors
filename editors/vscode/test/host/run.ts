@@ -4,6 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { downloadAndUnzipVSCode } from "@vscode/test-electron";
+import { stageD2 } from "../../scripts/stage-d2.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const extensionRoot = resolve(here, "..", "..");
@@ -16,7 +17,7 @@ function build() {
   const esbuild = join(extensionRoot, "node_modules", ".bin", process.platform === "win32" ? "esbuild.cmd" : "esbuild");
   const common = ["--bundle", "--platform=node", "--format=cjs", "--external:vscode", "--log-level=warning"];
   for (const args of [
-    ["src/extension.ts", `--outfile=dist/extension.js`],
+    ["src/extension.ts", `--outfile=dist/extension.js`, "--external:@d2lang/d2"],
     ["test/host/suite.ts", `--outfile=dist-test/suite.js`],
   ]) {
     const result = spawnSync(esbuild, [...args, ...common], { cwd: extensionRoot, stdio: "inherit", shell: process.platform === "win32" });
@@ -58,7 +59,7 @@ async function runScenario(name: string, vscodeExecutablePath: string): Promise<
   writeFileSync(
     join(userData, "User", "settings.json"),
     JSON.stringify({
-      "security.workspace.trust.enabled": name !== "trusted",
+      "security.workspace.trust.enabled": name === "untrusted",
       "security.workspace.trust.startupPrompt": "never",
       "security.workspace.trust.banner": "never",
       "d2t.compileOn": "change",
@@ -119,7 +120,7 @@ async function runScenario(name: string, vscodeExecutablePath: string): Promise<
     `--extensionDevelopmentPath=${extensionRoot}`,
     `--extensionTestsPath=${join(extensionRoot, "dist-test", "suite.js")}`,
   ];
-  if (name === "trusted") args.push("--disable-workspace-trust");
+  if (name !== "untrusted") args.push("--disable-workspace-trust");
   const code = await new Promise<number | null>((done) => {
     const child = spawn(vscodeExecutablePath, args, {
       env: { ...process.env, ...env },
@@ -146,6 +147,7 @@ async function runScenario(name: string, vscodeExecutablePath: string): Promise<
 }
 
 build();
+stageD2();
 cpSync(join(extensionRoot, "..", "..", "LICENSE"), join(extensionRoot, "LICENSE"));
 const executable = await downloadAndUnzipVSCode({ version, cachePath });
 let failed = 0;
