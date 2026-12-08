@@ -1,5 +1,7 @@
 # d2t
 
+![A template and one style rule become a column of shapes. Styles, a calculation, and a stylesheet diff follow.](https://raw.githubusercontent.com/danrabydev/d2t-editors/v0.3.6/docs/d2t-demo.gif)
+
 d2t gives each shape in a [D2](https://d2lang.com) diagram a stable name. You can change a label, or move a shape under a new parent, without breaking the connections that use that name. The `.d2t` file stays valid D2.
 
 The extension previews the diagram as you edit, and writes an ordinary `.d2` file when you ask it to.

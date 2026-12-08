@@ -11,6 +11,7 @@ Node.js 22.18 or newer. The root CLI has no install step.
 ```bash
 npm test
 node bin/d2t.mjs compile examples --no-banner
+npm run demo:gif
 ```
 
 The extension guide (`editors/vscode/README.md`) is the user-facing page. Keep contributor notes here. The cheatsheet is `editors/vscode/CHEATSHEET.md`. When it changes, regenerate the PDF and commit it:
@@ -20,6 +21,8 @@ npm run cheatsheet:pdf
 ```
 
 That writes `docs/d2t-cheatsheet.pdf`. It needs Chrome (`D2T_CHROME`, or `google-chrome` on `PATH`), the same browser the preview page tests use. `npm test` fails if that PDF is missing or is not one or two pages. CLI flags, including `--layout` (`dagre` or `elk` only), are in the repository README.
+
+`npm run demo:gif` rebuilds `docs/d2t-demo.gif` from `scripts/demo/scenes/`. It needs `d2` 0.10.x (`D2_BIN`, or `.tools/d2`, the same binary the tests use), Chrome, and `ffmpeg`. Those are optional local tools. The script does not install npm packages. The extension README image URL has to stay under `https://raw.githubusercontent.com/danrabydev/d2t-editors/v<version>/` or `editors/vscode/pack.mjs` rejects it. Update that URL when the package version changes.
 
 The tests find `d2` in this order: `D2_BIN` (an absolute path to an executable named `d2`), `.tools/d2` in the repo (gitignored; 0.10.1 is what we test on), then `d2` on `PATH`. With none, the validate tests skip. CI sets `D2T_REQUIRE_D2=1`, which turns a missing `d2` into a failure.
 

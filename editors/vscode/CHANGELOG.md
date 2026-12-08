@@ -10,6 +10,7 @@
 - feat: saving a sibling `.d2css` recompiles the diagram and refreshes open previews
 - feat: highlight `.d2css` files and root `stylesheet` / `$selector` blocks
 - docs: styles and calculations guides
+- docs: demo GIF of templates, styles, and calculations
 
 ## 0.3.6
 

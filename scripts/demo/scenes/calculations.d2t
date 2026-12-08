@@ -1,0 +1,17 @@
+direction: down
+vars: {
+  ink: "#c4552a"
+  fill: |calc darken(${ink}, 18)|
+  text: |calc contrast(${fill}, white)|
+  tall: |calc 36 + 40|
+}
+api: API {
+  style.fill: ${fill}
+  style.font-color: ${text}
+  height: ${tall}
+}
+db: DB {
+  shape: cylinder
+  style.stroke: ${ink}
+}
+api -> db
