@@ -916,6 +916,65 @@ test("d2 is available when the run requires it", () => {
   if (REQUIRE_D2) assert.ok(TEST_D2, "D2T_REQUIRE_D2=1 but no runnable d2 was found (set D2_BIN or put d2 on PATH)");
 });
 
+test("a sequence branch keeps its own message", () => {
+  const src = "shape: sequence-diagram\nf: {shape: edge-group {branched: true}; yes: {a -> b: Yes}; no: {a -> b: No}}\n";
+  const out = compile(src);
+  assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
+  assert.match(out.d2, /yes \{\n\s+a -> b: Yes\n\s+\}/);
+  assert.match(out.d2, /no \{\n\s+a -> b: No\n\s+\}/);
+  const yesAt = out.d2.indexOf("a -> b: Yes");
+  const noAt = out.d2.indexOf("a -> b: No");
+  assert.ok(yesAt >= 0 && noAt > yesAt);
+  assert.ok(out.d2.indexOf("no {") < noAt);
+  assert.ok(out.d2.indexOf("no {") > yesAt);
+  assert.equal(out.d2.includes("yes.a"), false);
+  assert.equal(out.d2.includes("f.yes"), false);
+  assert.equal(out.objects.find((o) => o.id === "a")?.parent, "");
+  assert.equal(out.objects.find((o) => o.id === "b")?.parent, "");
+  assert.ok(out.links.some((l) => l.label === "No" && l.from === "a" && l.to === "b"));
+  validD2(out.d2, "seq-branch");
+});
+
+test("a sequence edge-group does not prefix a later message", () => {
+  const src = "shape: sequence-diagram\ng: {shape: edge-group; a.s -> b: Gone; a.n: Hi {shape: page}}\nb -> c: Kept\n";
+  const out = compile(src);
+  assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
+  assert.match(out.d2, /a\.s -> b: Gone/);
+  assert.match(out.d2, /b -> c: Kept/);
+  assert.equal(out.d2.includes("g.b"), false);
+  assert.equal(out.objects.find((o) => o.id === "b")?.parent, "");
+  assert.equal(out.objects.find((o) => o.id === "c")?.parent, "");
+  validD2(out.d2, "seq-group-edge");
+});
+
+test("nested sequence edge-groups share the diagram's actors", () => {
+  const src = `shape: sequence-diagram
+outer: {
+  shape: edge-group
+  inner: {
+    shape: edge-group
+    a -> b: nested
+  }
+  a -> b: mid
+}
+a -> b: top
+`;
+  const out = compile(src);
+  assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
+  assert.match(out.d2, /a -> b: nested/);
+  assert.match(out.d2, /a -> b: mid/);
+  assert.match(out.d2, /a -> b: top/);
+  assert.equal(out.d2.includes("outer.a"), false);
+  assert.equal(out.d2.includes("inner.a"), false);
+  assert.equal(out.objects.filter((o) => o.id === "a" || o.id === "b").every((o) => o.parent === ""), true);
+  assert.equal(out.links.filter((l) => l.from === "a" && l.to === "b").length, 3);
+  const legacy = compile(src.replaceAll("sequence-diagram", "sequence_diagram").replaceAll("edge-group", "edge_group"));
+  assert.equal(legacy.ok, true, JSON.stringify(legacy.diagnostics));
+  assert.match(legacy.d2, /a -> b: nested/);
+  assert.equal(legacy.d2.includes("outer.a"), false);
+  validD2(out.d2, "seq-nested-group");
+});
+
 test("a nested child with its parent's leaf is a distinct shape", () => {
   const src = `red: {
   red: {
