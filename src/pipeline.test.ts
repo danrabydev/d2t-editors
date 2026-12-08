@@ -107,7 +107,7 @@ test("stylesheet paths stay beside the diagram and calc is untouched", () => {
   assert.equal(applyRules(board, []).length, 0);
   assert.equal(emitStyleBlock(compiled.d2, []), compiled.d2);
   const finished = applyStylePass(compiled.d2, { filename, source, readFile });
-  assert.match(finished, /app\.style\.fill: red/);
+  assert.match(finished, /app: \{\n  style: \{\n    fill: red\n/);
   assert.equal(applyStylePass(compiled.d2, { filename: join(dir, "index.d2"), source: compiled.d2, readFile }), finished);
   assert.equal(evaluate("1 + 1", { get: () => undefined }), 2);
 });
@@ -140,7 +140,7 @@ a: { style.stroke-width: \${w} }
   assert.equal(messages.some((message) => /unterminated/.test(message)), false);
   assert.match(styled.d2, /accent: "#[0-9a-f]{6}"/);
   assert.match(styled.d2, /w: 16/);
-  assert.match(styled.d2, /^a\.style\.fill: \$\{accent\}$/m);
+  assert.match(styled.d2, /^a: \{\n  style: \{\n    fill: \$\{accent\}\n/m);
   assert.match(styled.d2, /style\.stroke-width: \$\{w}/);
   assert.equal(styled.d2.includes("$#"), false);
 });

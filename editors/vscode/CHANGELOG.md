@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- feat: a class selector also styles connections that have that class
+- feat: stylesheet output is one block per shape or connection, with style nested
+- docs: the extension guide is written for users, with a cheatsheet and a PDF
 - fix: the style pass no longer hangs on a stray root `}` or a half-typed `$#id` block
 - fix: `#id` after a combinator matches that element's own key, and `$#id` is the short form of an id selector
 - feat: saving a sibling `.d2css` recompiles the diagram and refreshes open previews

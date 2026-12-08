@@ -1,0 +1,113 @@
+# d2t cheatsheet
+
+Stable names for [D2](https://d2lang.com) diagrams. Edit a `.d2t` file, preview it in VS Code, and compile to ordinary `.d2` when you want a file.
+
+[Open the guide](README.md) · [Download this page as a PDF](https://github.com/danrabydev/d2t-editors/raw/main/docs/d2t-cheatsheet.pdf)
+
+## Keys
+
+| Write | Meaning |
+| --- | --- |
+| `id,: Label` | Root shape. `id` is the stable name. |
+| `child,parent: Label` | `child` lives inside `parent`. |
+| `parent: { child: Label }` | Nested key. The parent is the block it sits in. |
+| `"my api,": API` | Root id with a space. The comma still separates the id and the parent. A root parent is empty, so the comma sits before the closing quote. |
+| `"my api,my app": API` | Child of `my app`. Declare `"my app,": Application` first. The comma inside the quotes is still that split. |
+
+A root id:
+
+<!-- example: quoted-root contains="my api": API -->
+```d2t
+"my api,": API
+```
+
+A child, after its parent is declared:
+
+<!-- example: quoted-child contains="my app"."my api" -->
+```d2t
+"my app,": Application
+"my api,my app": API
+```
+
+Connections use the stable name: `api -> db`. Change a parent to move a shape. The connection stays. Rename (`F2`) updates ids, parents, and connections, and leaves labels alone.
+
+## Templates and imports
+
+| Write | Meaning |
+| --- | --- |
+| `[[name]]` | Insert the body of `vars.templates.name`. |
+| `[[name,a,b]]` | Arguments. The body reads them as `[[1]]`, `[[2]]`. |
+| `"[[3]]"` | A hole already inside quotes, for an edge label. |
+| `...@file.d2t` | Spread that file. Its templates become available here. |
+| `...@file.d2` | Left for `d2`. So is `box: @box.d2`. |
+
+A template in this file wins over an imported one. A file that is only templates writes no `.d2`. Placeholders are not expanded in comments or block strings.
+
+## Variables and calc
+
+In `vars`, `|calc ...|` becomes a literal when the file compiles. Use `||calc ...||` when the expression contains `|`. `${name}` reads a var inside `calc`. Elsewhere `${name}` is left for D2. A missing name is empty.
+
+| Write | Result |
+| --- | --- |
+| `+ - * /` and `( )` | Numbers. `4 / 2` is `2`. |
+| `== != < > <= >=` | Strict. `1 == "1"` is false. |
+| `!` `&` `\|` `? :` | Not, and, or, if. |
+| `darken(c, n)` `lighten(c, n)` | Move lightness by `n` points. |
+| `rgb(r, g, b)` `hsl(h, s, l)` | A color, written `"#rrggbb"`. |
+| `rgba(r, g, b, 1)` | Alpha must be 1. Use `style.opacity`. |
+| `contrast(bg, fg)` | A color that passes WCAG. A third argument `true` is for large text. |
+| `200ms` `1s` `2/s` | Duration and rate. `1s + 200ms` is `1.2s`. |
+
+Quote a hex color (`"#336699"`). A `#` with a space after it is a comment. An expression is at most 1000 characters and 32 levels deep.
+
+## Styles
+
+Put rules in a root `stylesheet:` block, a root `$selector` block (`$circle`, `$#app.api`), or a sibling `.d2css` (`index.d2t` and `index.d2` both use `index.d2css`). The last matching rule wins. There is no specificity. A value you wrote on the shape or connection wins. A glob you wrote wins. A rule cannot set `shape` or `class`.
+
+| Selector | Matches |
+| --- | --- |
+| `circle`, `sql_table` | That shape. `sql_table` and `sql-table` are the same. |
+| `.flow` | Shapes and connections with class `flow`. |
+| `.flow.hot` | Every listed class, on a shape or a connection. |
+| `#app.api` | That path from the root. |
+| `#app > .muted` | A child. |
+| `#app circle` | A descendant. A space is a descendant. `>` is a child. |
+| `#a -> #b` | That connection. `<-`, `<->`, and `--` work the same way. |
+| `#a -> #b[0]` | One connection. No index means every match. |
+| `*` | Every shape. Not connections. |
+
+`.flow` matches connections only when the selector is classes and nothing else. A combinator, a `#path`, a shape word, or `*` does not match connections. `#a -> #b` still means the connection between those shapes.
+
+On a connection, a class rule writes `style`, `label`, `tooltip`, `link`, and `icon`. It does not write `width`, `height`, `grid-*`, `top`, `left`, `near`, `direction`, or `constraint`.
+
+Compiled output is one block per shape or connection, appended at the bottom. `style` is nested. Other fields sit on the target. The full path is one key, so `app.api` is not nested as `app` around `api`.
+
+## Commands
+
+| Command | Does |
+| --- | --- |
+| **d2t: Open Preview to the Side** | Preview the open `.d2t`. Same as the editor title button. |
+| **d2t: Refresh Preview** | Render again, and look for `d2` again. |
+| **d2t: Save Preview as SVG...** | Write the SVG next to the file. |
+| **d2t: Preview: Zoom In** | Zoom in. Also **Zoom Out**, **Actual Size (100%)**, **Fit to Window**. |
+| **d2t: Compile File** | Write this file's sibling `.d2`. |
+| **d2t: Compile All .d2t Files in Workspace** | Write every `.d2t` in the workspace. |
+| **d2t: Check d2 Installation** | Show which `d2` was found. |
+| **d2t: Show Output** | Open the d2t log. |
+
+In the preview, Ctrl/Cmd with the wheel zooms at the pointer. Ctrl/Cmd `+`, `-`, and `0` zoom. `F` fits. Drag, the scrollbars, or the arrow keys pan.
+
+## Settings
+
+| Setting | Default | Does |
+| --- | --- | --- |
+| `d2t.compileOn` | `off` | `off` writes no `.d2` until you compile. `save` writes on save. `change` writes as you type. |
+| `d2t.watch` | `true` | With `save` or `change`, compile the workspace at startup and when a file changes. |
+| `d2t.banner` | `true` | Header comment on the generated `.d2`. |
+| `d2t.validate` | `true` | Run `d2 validate` before writing. Keep the last good `.d2` on error. |
+| `d2t.format.enable` | `true` | Format Document. It runs `d2 fmt` and leaves `[[...]]` unchanged. |
+| `d2t.d2Path` | `d2` | Absolute path to a file named `d2` or `d2.exe`, or `d2` on `PATH`. |
+| `d2t.snippetsForD2Files` | `true` | Color, icon, and class snippets in `.d2` files. |
+| `d2t.enableForD2Files` | `false` | Also rename, completion, and format on `.d2` files. |
+
+The preview needs `d2` and a trusted workspace. Compiling a `.d2t` does not. In Restricted Mode, d2t still compiles and never runs `d2`. [Install d2](https://d2lang.com/tour/install).
