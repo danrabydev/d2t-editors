@@ -160,14 +160,14 @@ async function ensureSource(src: string): Promise<void> {
 async function ensureBinary(bin: string): Promise<void> {
   if (existsSync(bin)) {
     const version = await runProc(bin, ["--version"], repoRoot, 15_000);
-    if (version.code === 0 && version.stdout.includes(TAG)) return;
+    if (version.code === 0 && version.stdout.trim().split(/\s+/).pop() === TAG) return;
   }
   const asset = binaryAsset();
   const work = path.join(cacheRoot, "download");
   await fs.rm(work, { recursive: true, force: true });
   await fs.mkdir(work, { recursive: true });
-  const base = `https://github.com/terrastruct/d2/releases/download/v${TAG}`;
-  const tarball = `d2-v${TAG}-${asset}.tar.gz`;
+  const base = `https://github.com/terrastruct/d2/releases/download/${TAG}`;
+  const tarball = `d2-${TAG}-${asset}.tar.gz`;
   await download(`${base}/${tarball}`, path.join(work, tarball));
   await download(`${base}/SHA256SUMS`, path.join(work, "SHA256SUMS"));
   const sums = await fs.readFile(path.join(work, "SHA256SUMS"), "utf8");
@@ -188,7 +188,7 @@ async function ensureBinary(bin: string): Promise<void> {
   await fs.copyFile(found, bin);
   await fs.chmod(bin, 0o755);
   const version = await runProc(bin, ["--version"], repoRoot, 15_000);
-  if (version.code !== 0 || !version.stdout.includes(TAG)) throw new Error(`d2 --version was ${oneLine(version.stdout || version.stderr)}`);
+  if (version.code !== 0 || version.stdout.trim().split(/\s+/).pop() !== TAG) throw new Error(`d2 --version was ${oneLine(version.stdout || version.stderr)}`);
 }
 
 function binaryAsset(): string {
