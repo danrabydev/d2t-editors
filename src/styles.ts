@@ -1,6 +1,7 @@
 import path from "node:path";
 import type { CompileResult, Diagnostic } from "./compiler.ts";
 import { loadImports, parseD2, type Board, type BoardModel } from "./d2-board.ts";
+import type { ReadFile } from "./imports.ts";
 import { applyRules, type StyleWrite } from "./style-apply.ts";
 import { formatStyleChunk, stripStyleSpans } from "./style-block.ts";
 import {
@@ -90,7 +91,7 @@ function runStylePass(d2: string, input: StylePassInput): PassResult {
   const model = parseD2(d2, { omitStyleSyntax: omit });
   if (input.readFile && input.filename) loadImports(model, input.readFile, input.filename);
   const diagnostics: Diagnostic[] = [...model.diagnostics];
-  const importScopes = assignImports(input.source ?? "", input.filename, input.imports ?? []);
+  const importScopes = assignImports(input.source ?? "", input.filename, input.readFile);
   const stylesheets: string[] = [];
 
   const rootRules = scopeFor(model.boards[0], null, input, importScopes, diagnostics, stylesheets);
@@ -231,17 +232,23 @@ function scopeFor(
     files.push({ file: siblingD2css(input.filename), origin: "sibling", optional: true });
   }
   const chosen: { file: string; origin: RuleOrigin; optional: boolean }[] = [];
-  const local = new Set<string>();
+  const indexOfFile = new Map<string, number>();
   for (const item of files) {
-    if (inheritedFiles.has(item.file) || local.has(item.file)) continue;
-    local.add(item.file);
-    chosen.push(item);
+    if (inheritedFiles.has(item.file)) continue;
+    const at = indexOfFile.get(item.file);
+    if (at == null) {
+      indexOfFile.set(item.file, chosen.length);
+      chosen.push(item);
+      continue;
+    }
+    // An explicit import of a file already queued as a sibling still has to warn.
+    if (chosen[at]?.optional && !item.optional) chosen[at] = { ...chosen[at], optional: false };
   }
   const loaded = readStylesheets(chosen, input.readFile);
   for (const warning of loaded.warnings) {
     diagnostics.push(issue("warning", `stylesheet: ${warning.message}`, 1, 1));
   }
-  for (const item of chosen) stylesheets.push(item.file);
+  for (const file of loaded.watch) stylesheets.push(file);
   let inline: StyleRule[] = [];
   if (board.kind === "base") {
     inline = collectRules({ boards: [board], imports: board.imports, diagnostics: [], strips: [], firstBoardAt: null }, input).filter(
@@ -541,130 +548,50 @@ function deletionShift(original: string, strips: readonly { start: number; end: 
 }
 
 /**
- * `.d2t` spreads in source, keyed by the board scope they were written in.
- * An empty key is the root. Transitive spreads follow the file that pulled them in.
+ * `.d2t` spreads in source, keyed by the board they were written in.
+ * An empty key is the root. The board parser owns the location, so numeric
+ * and quoted board keys count. A spread inside an imported file stays in the
+ * scope that imported it, including spreads that file reaches in turn.
  */
-export function assignImports(source: string, filename: string | undefined, imports: readonly string[]): Map<string, string[]> {
-  const found = filename ? scanSpreads(source, filename) : [];
+export function assignImports(source: string, filename: string | undefined, readFile?: ReadFile): Map<string, string[]> {
   const byScope = new Map<string, string[]>();
-  const claimed = new Set<string>();
-  for (const hit of found) {
-    const list = byScope.get(hit.scope) ?? [];
-    for (const file of [hit.file, ...hit.nested]) {
-      if (claimed.has(file)) continue;
-      claimed.add(file);
-      list.push(file);
-    }
-    byScope.set(hit.scope, list);
-  }
-  const root = byScope.get("") ?? [];
-  for (const file of imports) {
-    if (claimed.has(file)) continue;
-    root.push(file);
-  }
-  byScope.set("", root);
+  if (!filename) return byScope;
+  walkSpreads(source, filename, "", readFile, byScope, new Set());
   return byScope;
 }
 
-function scanSpreads(source: string, filename: string): { scope: string; file: string; nested: string[] }[] {
-  const out: { scope: string; file: string; nested: string[] }[] = [];
-  const stack: { keyword: string; name: string }[] = [];
-  let i = 0;
-  let depth = 0;
-  const scopeOf = () => stack.map((item) => `${item.keyword}.${item.name}`).join(".");
-  while (i < source.length) {
-    if (source[i] === '"' || source[i] === "'") {
-      i = endQuote(source, i);
-      continue;
+function walkSpreads(
+  text: string,
+  filename: string,
+  mount: string,
+  readFile: ReadFile | undefined,
+  byScope: Map<string, string[]>,
+  stack: Set<string>,
+): void {
+  if (stack.has(filename)) return;
+  const next = new Set(stack);
+  next.add(filename);
+  const model = parseD2(text);
+  for (const board of model.boards) {
+    const scope = joinScope(mount, board.name ?? "");
+    for (const item of board.imports) {
+      if (item.kind !== "spread" || !item.spec.endsWith(".d2t")) continue;
+      const abs = path.resolve(path.dirname(filename), item.spec);
+      const list = byScope.get(scope) ?? [];
+      if (!list.includes(abs)) list.push(abs);
+      byScope.set(scope, list);
+      if (!readFile || next.has(abs)) continue;
+      const got = readFile(abs);
+      if (!got.ok || got.text.length > 1_000_000) continue;
+      walkSpreads(got.text, abs, scope, readFile, byScope, next);
     }
-    if (source.startsWith('"""', i)) {
-      const close = source.indexOf('"""', i + 3);
-      i = close < 0 ? source.length : close + 3;
-      continue;
-    }
-    if (source[i] === "#") {
-      while (i < source.length && source[i] !== "\n") i++;
-      continue;
-    }
-    if (source[i] === "{") {
-      depth++;
-      i++;
-      continue;
-    }
-    if (source[i] === "}") {
-      depth = Math.max(0, depth - 1);
-      if (stack.length && stack[stack.length - 1] && depth < stack.length) stack.pop();
-      i++;
-      continue;
-    }
-    if (source.startsWith("...@", i)) {
-      const spec = readSpec(source, i + 4);
-      if (spec.endsWith(".d2t")) {
-        const file = path.resolve(path.dirname(filename), spec);
-        out.push({ scope: scopeOf(), file, nested: [] });
-      }
-      i += 4 + spec.length;
-      continue;
-    }
-    const word = readWord(source, i);
-    if (word && (word === "layers" || word === "scenarios" || word === "steps") && depth === stack.length) {
-      const name = peekBoardName(source, i + word.length);
-      if (name) stack.push({ keyword: word, name });
-    }
-    i += word ? word.length : 1;
   }
-  return out;
 }
 
-function readSpec(text: string, index: number): string {
-  if (text[index] === '"' || text[index] === "'") {
-    const end = endQuote(text, index);
-    return unquote(text.slice(index, end));
-  }
-  let i = index;
-  while (i < text.length && /[A-Za-z0-9_./\\-]/.test(text[i] ?? "")) i++;
-  return text.slice(index, i);
-}
-
-function readWord(text: string, index: number): string {
-  if (!/[A-Za-z_]/.test(text[index] ?? "")) return "";
-  let i = index + 1;
-  while (i < text.length && /[A-Za-z0-9_-]/.test(text[i] ?? "")) i++;
-  return text.slice(index, i);
-}
-
-function peekBoardName(text: string, index: number): string | null {
-  let i = index;
-  while (i < text.length && (text[i] === " " || text[i] === "\t" || text[i] === "\n" || text[i] === ":")) i++;
-  if (text[i] !== "{") return null;
-  i++;
-  while (i < text.length && (text[i] === " " || text[i] === "\t" || text[i] === "\n")) i++;
-  if (text[i] === "#") return null;
-  const word = readWord(text, i);
-  return word || null;
-}
-
-function endQuote(text: string, index: number): number {
-  const q = text[index];
-  let i = index + 1;
-  while (i < text.length) {
-    if (text[i] === "\\") {
-      i += 2;
-      continue;
-    }
-    if (text[i] === q) return i + 1;
-    if (text[i] === "\n") return i;
-    i++;
-  }
-  return i;
-}
-
-function unquote(value: string): string {
-  const text = value.trim();
-  if (text.length >= 2 && ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'")))) {
-    return text.slice(1, -1);
-  }
-  return text;
+function joinScope(mount: string, name: string): string {
+  if (!mount) return name;
+  if (!name) return mount;
+  return `${mount}.${name}`;
 }
 
 function unique(items: string[]): string[] {

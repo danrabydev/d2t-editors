@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -394,6 +394,125 @@ scenarios: {
     assert.equal(paints(step2, "#aa0000"), true);
     assert.equal(step2.includes(">E<"), true);
   }
+});
+
+test("a later field on an inherited shape keeps the rules that still apply", () => {
+  const dir = dirOf("merge");
+  writeFileSync(join(dir, "theme.d2css"), `circle { style.fill: "#336699" }\n`);
+  const source = `stylesheet: @theme.d2css
+api: API { shape: circle }
+scenarios: {
+  quiet: {
+    api.style.opacity: 0.4
+  }
+}
+`;
+  const filename = join(dir, "boards.d2t");
+  const styled = style(source, filename);
+  assert.equal(styled.ok, true, JSON.stringify(styled.diagnostics));
+  assert.equal(hasBlock(styled.d2, "api", "style.fill", "null"), false, styled.d2);
+  assert.equal(hasBlock(styled.d2, "api", "style.fill", '"#336699"'), true, styled.d2);
+  const quiet = styled.d2.slice(styled.d2.indexOf("quiet:"));
+  assert.equal(quiet.includes("fill: null"), false, quiet);
+  assert.equal(quiet.includes("opacity: 0.4"), true, quiet);
+  if (TEST_D2) {
+    assert.equal(paints(boardSvg(styled.d2, ""), "#336699"), true);
+    assert.equal(paints(boardSvg(styled.d2, "scenarios.quiet"), "#336699"), true);
+  }
+});
+
+test("a .d2t spread's stylesheet stays on that board, including quoted keys, numeric steps, and transitive files", () => {
+  const dir = dirOf("spread");
+  writeFileSync(join(dir, "b.d2t"), `inner: Inner { shape: circle }\n`);
+  writeFileSync(join(dir, "b.d2css"), `circle { style.fill: "#112233" }\n`);
+  writeFileSync(join(dir, "deep.d2css"), `circle { style.fill: "#abcdef" }\n`);
+  writeFileSync(join(dir, "mid.d2t"), `...@deep.d2t\nbox: Box { shape: circle }\n`);
+  writeFileSync(join(dir, "deep.d2t"), `nested: Nested { shape: circle }\n`);
+  const source = `root: Root { shape: circle }
+layers: {
+  one: { a: A { shape: circle } }
+  "two words": { ...@b.d2t }
+  L: { ...@mid.d2t }
+}
+steps: {
+  10: { ...@b.d2t }
+  2: { c: C { shape: square } }
+}
+`;
+  const filename = join(dir, "app.d2t");
+  const styled = style(source, filename);
+  assert.equal(styled.ok, true, JSON.stringify(styled.diagnostics));
+  const rootOut = styled.d2.slice(0, styled.d2.indexOf("layers:"));
+  const one = styled.d2.slice(styled.d2.indexOf("one:"), styled.d2.indexOf('"two words"'));
+  assert.equal(rootOut.includes("#112233"), false, rootOut);
+  assert.equal(rootOut.includes("#abcdef"), false, rootOut);
+  assert.equal(one.includes("#112233"), false, one);
+  assert.equal(one.includes("#abcdef"), false, one);
+  assert.equal(hasBlock(styled.d2, "inner", "style.fill", '"#112233"'), true, styled.d2);
+  assert.equal(hasBlock(styled.d2, "box", "style.fill", '"#abcdef"'), true, styled.d2);
+  assert.equal(hasBlock(styled.d2, "nested", "style.fill", '"#abcdef"'), true, styled.d2);
+  if (TEST_D2) {
+    assert.equal(paints(boardSvg(styled.d2, ""), "#112233"), false);
+    assert.equal(paints(boardSvg(styled.d2, ""), "#abcdef"), false);
+    assert.equal(paints(boardSvg(styled.d2, "layers.one"), "#112233"), false);
+    assert.equal(paints(boardSvg(styled.d2, "layers.one"), "#abcdef"), false);
+    const quoted = boardSvg(styled.d2, 'layers."two words"');
+    assert.equal(paints(quoted, "#112233"), true, quoted.slice(0, 200));
+    assert.equal(paints(boardSvg(styled.d2, "layers.L"), "#abcdef"), true);
+    assert.equal(paints(boardSvg(styled.d2, "steps.10"), "#112233"), true);
+  }
+});
+
+test("an explicit import still warns when the same path was already an optional sibling", () => {
+  const dir = dirOf("upgrade");
+  writeFileSync(join(dir, "lib.d2t"), `x: X { shape: circle }\n`);
+  const source = `...@lib.d2t
+stylesheet: @lib.d2css
+`;
+  const filename = join(dir, "app.d2t");
+  const styled = style(source, filename);
+  assert.match(warnings(styled).join("\n"), /no such file/);
+  assert.match(warnings(styled).join("\n"), /lib\.d2css/);
+});
+
+test("a .d2css over 1000000 bytes is not applied, and a broken selector is clipped", () => {
+  const dir = dirOf("cap");
+  writeFileSync(join(dir, "huge.d2css"), `${"circle ".repeat(200_000)}{ style.fill: "#aa0000" }\n`);
+  const selector = "x".repeat(500);
+  writeFileSync(join(dir, "open.d2css"), `${selector}\n`);
+  const huge = style(`stylesheet: @huge.d2css\na: A { shape: circle }\n`, join(dir, "huge.d2t"));
+  assert.equal(huge.ok, false, JSON.stringify(huge.diagnostics));
+  assert.match(huge.diagnostics.map((item) => item.message).join("\n"), /exceeds 1000000 bytes/);
+  assert.equal(hasBlock(huge.d2, "a", "style.fill", '"#aa0000"'), false, huge.d2);
+  const open = style(`stylesheet: @open.d2css\na: A\n`, join(dir, "open.d2t"));
+  const message = open.diagnostics.map((item) => item.message).join("\n");
+  assert.match(message, /expected "\{"/);
+  assert.equal(message.includes(selector), false, message);
+  assert.ok(message.length < 400, message);
+});
+
+test("a refused stylesheet is not a dependency, and only a missing sibling stays silent", () => {
+  const dir = dirOf("watch");
+  const outside = dirOf("out");
+  writeFileSync(join(outside, "secret.d2css"), `circle { style.fill: "#aa0000" }\n`);
+  const outsideStyled = style(`stylesheet: @${join(outside, "secret.d2css")}\na: A { shape: circle }\n`, join(dir, "out.d2t"), confineReader(dir, readFile));
+  assert.match(warnings(outsideStyled).join("\n"), /outside the project folder/);
+  assert.equal(outsideStyled.dependencies.some((file) => file.includes("secret.d2css")), false, outsideStyled.dependencies.join("\n"));
+  const missing = style(`a: A { shape: circle }\n`, join(dir, "plain.d2t"));
+  assert.equal(warnings(missing).some((item) => item.includes(".d2css")), false, warnings(missing).join("\n"));
+  writeFileSync(join(dir, "real.d2css"), `circle { style.fill: "#00aa00" }\n`);
+  symlinkSync(join(dir, "real.d2css"), join(dir, "link.d2css"));
+  const linked = style(`a: A { shape: circle }\n`, join(dir, "link.d2t"), (file) => {
+    try {
+      const st = lstatSync(file);
+      if (st.isSymbolicLink()) return { ok: false, reason: "symlink" };
+      if (!st.isFile()) return { ok: false, reason: "missing" };
+      return { ok: true, text: readFileSync(file, "utf8") };
+    } catch {
+      return { ok: false, reason: "missing" };
+    }
+  });
+  assert.match(warnings(linked).join("\n"), /symbolic links are not read/);
 });
 
 test("root content after the first board warns, and the anchor sits above that board", () => {

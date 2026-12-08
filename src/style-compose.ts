@@ -108,14 +108,19 @@ export function classesAt(board: Board, before: number, base: ReadonlyMap<string
 
 function projectShape(node: BoardNode, before: number): LiveShape {
   const history = node.history.length ? node.history : node.fields;
-  const fields = fieldsBefore(history, before).filter((field) => !isNullLiteral(field.value) || field.path === "label");
+  const fields = fieldsBefore(history, before);
   let label = node.offset < before ? node.label : null;
   let shape: string | null = null;
   let classes: string[] = [];
   const kept: Field[] = [];
   for (const field of fields) {
-    if (isNullLiteral(field.value)) continue;
     kept.push(field);
+    if (isNullLiteral(field.value)) {
+      if (field.path === "shape") shape = null;
+      if (field.path === "label") label = null;
+      if (field.path === "class" || field.path === "classes") classes = [];
+      continue;
+    }
     if (field.path === "shape") shape = unquote(field.value);
     if (field.path === "label") label = unquote(field.value);
     if (field.path === "class" || field.path === "classes") classes = parseClassList(field.value);
@@ -125,6 +130,28 @@ function projectShape(node: BoardNode, before: number): LiveShape {
     classes = [...node.classes];
   }
   return { path: node.path, parent: node.parent, label, classes, shape, fields: kept, offset: node.offset };
+}
+
+/** A later field updates that field. Shape, class, label, and every other field stay. */
+function mergeShape(base: LiveShape, over: LiveShape): LiveShape {
+  const fields = new Map(base.fields.map((field) => [field.path, { ...field }]));
+  let label = base.label;
+  let shape = base.shape;
+  let classes = [...base.classes];
+  for (const field of over.fields) {
+    if (isNullLiteral(field.value)) {
+      fields.delete(field.path);
+      if (field.path === "shape") shape = null;
+      if (field.path === "label") label = null;
+      if (field.path === "class" || field.path === "classes") classes = [];
+      continue;
+    }
+    fields.set(field.path, { ...field });
+    if (field.path === "shape") shape = unquote(field.value);
+    if (field.path === "label") label = unquote(field.value);
+    if (field.path === "class" || field.path === "classes") classes = parseClassList(field.value);
+  }
+  return { path: base.path, parent: base.parent, label, classes, shape, fields: [...fields.values()], offset: base.offset };
 }
 
 function removeTree(shapes: Map<string, LiveShape>, path: string): void {
@@ -172,7 +199,9 @@ export function compose(board: Board, entry: LiveView, before: number, layer: bo
     if (event.kind === "del" && event.path) removeTree(shapes, event.path);
     else if (event.node) {
       const shape = projectShape(event.node, before);
-      shapes.set(shapeKey(shape.path), shape);
+      const key = shapeKey(shape.path);
+      const prev = shapes.get(key);
+      shapes.set(key, prev ? mergeShape(prev, shape) : shape);
     }
   }
   const conns = layer ? [] : entry.conns.filter((conn) => conn.offset < before).map(cloneConn);

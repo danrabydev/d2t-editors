@@ -144,11 +144,16 @@ export interface StylesheetRead {
   rules: StyleRule[];
   /** Warnings for files that could not be read. The text does not include the `stylesheet:` prefix. */
   warnings: { file: string; message: string }[];
+  /** Paths safe to watch. A file outside the project root is omitted. */
+  watch: string[];
 }
 
 /**
- * Read stylesheet files in order. An explicit import that is missing, refused,
- * or a symlink is a warning. A sibling sheet that is not there is skipped.
+ * Read stylesheet files in order. An explicit import that cannot be read is a
+ * warning. A sibling sheet that is simply missing is skipped. A sibling that
+ * exists but is refused (symlink, or outside the project) warns too.
+ * A file outside the project is not returned in `watch`.
+ * A `.d2css` file larger than 1000000 bytes is not applied.
  * A `.d2css` file that imports another file is an error rule.
  * The same path twice is the caller's concern.
  */
@@ -157,13 +162,14 @@ export function readStylesheets(
   readFile: ReadFile | undefined,
 ): StylesheetRead {
   const warnings: StylesheetRead["warnings"] = [];
-  if (!readFile) return { rules: [], warnings };
+  const watch: string[] = [];
+  if (!readFile) return { rules: [], warnings, watch };
   const rules: StyleRule[] = [];
   for (const item of files) {
     const got = readFile(item.file);
     if (!got.ok) {
-      // A sibling sheet is optional. An explicit `stylesheet: @` import is not.
-      if (!item.optional) {
+      // Only a sibling that is not on disk stays quiet. A refusal still warns.
+      if (!(item.optional && got.reason === "missing")) {
         const why =
           got.reason === "missing"
             ? "no such file"
@@ -174,6 +180,12 @@ export function readStylesheets(
                 : "not a file";
         warnings.push({ file: item.file, message: `${why}: ${item.file}` });
       }
+      if (got.reason !== "outside") watch.push(item.file);
+      continue;
+    }
+    watch.push(item.file);
+    if (got.text.length > 1_000_000) {
+      rules.push(rule("", [], item.origin, item.file, { line: 1, column: 1 }, "file exceeds 1000000 bytes"));
       continue;
     }
     if (d2cssImports(got.text)) {
@@ -182,7 +194,7 @@ export function readStylesheets(
     }
     rules.push(...parseD2css(got.text, item.origin, item.file));
   }
-  return { rules, warnings };
+  return { rules, warnings, watch };
 }
 
 /** True when a `.d2css` file tries to pull in another file. */
@@ -231,6 +243,12 @@ function rulesFromSource(source: string | undefined, filename: string | undefine
   return extractD2tRules(source, filename);
 }
 
+/** Keep a broken selector out of a diagnostic. A missing `{` must not echo the whole file. */
+function clipSelector(text: string): string {
+  const flat = text.replace(/[\r\n\t]+/g, " ").trim();
+  return flat.length <= 80 ? flat : `${flat.slice(0, 80)}...`;
+}
+
 function parseD2css(text: string, origin: RuleOrigin, file: string): StyleRule[] {
   const rules: StyleRule[] = [];
   let i = 0;
@@ -242,7 +260,8 @@ function parseD2css(text: string, origin: RuleOrigin, file: string): StyleRule[]
     const sel = readSelector(text, i);
     i = skipCss(text, sel.end);
     if (text[i] !== "{") {
-      rules.push(rule(sel.text || text.slice(at.column), [], origin, file, at, `expected "{" after selector "${sel.text}"`));
+      const shown = clipSelector(sel.text || text.slice(i, i + 12));
+      rules.push(rule(shown, [], origin, file, at, `expected "{" after selector "${shown}"`));
       break;
     }
     const block = readBrace(text, i);

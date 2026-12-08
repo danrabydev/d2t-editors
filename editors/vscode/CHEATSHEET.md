@@ -64,7 +64,7 @@ Quote a hex color (`"#336699"`). A `#` with a space after it is a comment. An ex
 
 Put rules in a `stylesheet:` block, a `$selector` block (`$circle`, `$#app.api`), a sibling `.d2css` (`index.d2t` and `index.d2` both use `index.d2css`), or `stylesheet: @file.d2css`. The last matching rule wins. There is no specificity. A value you wrote on the shape or connection wins. A glob you wrote wins. A rule cannot set `shape` or `class`.
 
-Stylesheets follow D2 inheritance: they flow wherever D2 classes and vars flow. A layer starts empty and applies those rules to its own shapes. A scenario inherits its parent. A step continues the previous step. The generated block is marked `# d2t:styles` and is placed before the first board, or at the bottom when there is none.
+Stylesheets follow D2 inheritance: they flow wherever D2 classes and vars flow. A layer starts empty and applies those rules to its own shapes. A scenario inherits its parent. A step continues the previous step. `# d2t:styles` marks each generated block. Shapes declared before the first board are written just above it. A shape declared after a board gets another block later, before the next board that should see it, or at the bottom. With no boards, the one block is at the bottom. If two live connections share an index, that write is skipped and a warning is reported.
 
 | Selector | Matches |
 | --- | --- |
