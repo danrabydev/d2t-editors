@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const dir = dirname(fileURLToPath(import.meta.url));
@@ -39,7 +39,37 @@ const packageArgs = ["--no-install", "vsce", "package", "--no-dependencies", "--
 if (process.argv.includes("--pre-release")) {
   packageArgs.push("--pre-release");
 }
-run("npx", packageArgs);
+
+// vsce --baseImagesUrl joins the path as written. ../../docs/d2t-demo.gif
+// would climb out of v<version>/. Rewrite relative images to a repo-root raw
+// URL first. Other relative links stay as written, because the rewriter stays off.
+const readmePath = join(dir, "README.md");
+const readmeSource = readFileSync(readmePath, "utf8");
+const rawBase = `https://raw.githubusercontent.com/danrabydev/d2t-editors/v${version}/`;
+function packagedImageUrl(urlPath) {
+  const pathOnly = urlPath.split(/[?#]/)[0];
+  const suffix = urlPath.slice(pathOnly.length);
+  if (/^[a-z][a-z0-9+.-]*:/i.test(pathOnly) || pathOnly.startsWith("#")) return null;
+  const rel = relative(join(dir, "..", ".."), join(dir, pathOnly)).split(sep).join("/");
+  if (!rel || rel.startsWith("..")) throw new Error(`readme image is outside the repository: ${urlPath}`);
+  return `${rawBase}${rel}${suffix}`;
+}
+function rewriteReadmeImages(text) {
+  const markdown = text.replace(/!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?\s*\)/g, (all, alt, url) => {
+    const next = packagedImageUrl(url);
+    return next ? `![${alt}](${next})` : all;
+  });
+  return markdown.replace(/(<img\b[^>]*\bsrc\s*=\s*["'])([^"']+)(["'])/gi, (all, pre, url, post) => {
+    const next = packagedImageUrl(url);
+    return next ? `${pre}${next}${post}` : all;
+  });
+}
+writeFileSync(readmePath, rewriteReadmeImages(readmeSource));
+try {
+  run("npx", packageArgs);
+} finally {
+  writeFileSync(readmePath, readmeSource);
+}
 
 const readme = spawnSync("unzip", ["-p", vsix, "extension/readme.md"], { encoding: "utf8" });
 if (readme.status !== 0) {

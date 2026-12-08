@@ -22,7 +22,7 @@ npm run cheatsheet:pdf
 
 That writes `docs/d2t-cheatsheet.pdf`. It needs Chrome (`D2T_CHROME`, or `google-chrome` on `PATH`), the same browser the preview page tests use. `npm test` fails if that PDF is missing or is not one or two pages. CLI flags, including `--layout` (`dagre` or `elk` only), are in the repository README.
 
-`npm run demo:gif` rebuilds `docs/d2t-demo.gif` from `scripts/demo/scenes/`. It needs `d2` 0.10.x (`D2_BIN`, or `.tools/d2`, the same binary the tests use), Chrome, and `ffmpeg`. Those are optional local tools. The script does not install npm packages. The repository README links the GIF on `main`. The extension README links `v0.3.7`, because `editors/vscode/pack.mjs` only accepts `https://raw.githubusercontent.com/danrabydev/d2t-editors/v<package version>/` and the published tag `v0.3.6` does not contain this file. That check fails until `package.json` is `0.3.7`.
+`npm run demo:gif` rebuilds `docs/d2t-demo.gif` from `scripts/demo/scenes/`. It needs `d2` 0.10.x (`D2_BIN`, or `.tools/d2`, the same binary the tests use), Chrome, and `ffmpeg`. Those are optional local tools. The script does not install npm packages. The extension README points at that file with a relative path, so it does not name a version. `pack.mjs` rewrites the image to `https://raw.githubusercontent.com/danrabydev/d2t-editors/v<version>/docs/d2t-demo.gif` from the version in `package.json`. The repository README uses the `main` raw URL.
 
 The tests find `d2` in this order: `D2_BIN` (an absolute path to an executable named `d2`), `.tools/d2` in the repo (gitignored; 0.10.1 is what we test on), then `d2` on `PATH`. With none, the validate tests skip. CI sets `D2T_REQUIRE_D2=1`, which turns a missing `d2` into a failure.
 
@@ -59,8 +59,8 @@ Bump `version` in `package.json` and `editors/vscode/package.json` to the same n
 node editors/vscode/pack.mjs
 ```
 
-That copies the root `LICENSE` and `THIRD_PARTY_NOTICES.md` next to the extension (the copies are gitignored), bundles `editors/vscode/src/extension.ts` into `editors/vscode/dist/extension.js` (gitignored), compares `vsce ls` with `editors/vscode/vsix-files.txt`, runs `vsce package --no-dependencies --no-rewrite-relative-links`, and checks the packaged readme. If the file list changed on purpose, run `node editors/vscode/pack.mjs --update-list` and commit `vsix-files.txt`. The tools come from `npm ci` in `editors/vscode`; `pack.mjs` never fetches anything else. The VSIX and `SHA256SUMS` are gitignored. Releases attach them; do not commit them.
+That copies the root `LICENSE` and `THIRD_PARTY_NOTICES.md` next to the extension (the copies are gitignored), bundles `editors/vscode/src/extension.ts` into `editors/vscode/dist/extension.js` (gitignored), compares `vsce ls` with `editors/vscode/vsix-files.txt`, rewrites relative readme images to `https://raw.githubusercontent.com/danrabydev/d2t-editors/v<version>/...`, runs `vsce package --no-dependencies --no-rewrite-relative-links`, and checks the packaged readme. If the file list changed on purpose, run `node editors/vscode/pack.mjs --update-list` and commit `vsix-files.txt`. The tools come from `npm ci` in `editors/vscode`; `pack.mjs` never fetches anything else. The VSIX and `SHA256SUMS` are gitignored. Releases attach them; do not commit them.
 
-The readme guard fails on any image that is not an `https://raw.githubusercontent.com/danrabydev/d2t-editors/v<version>/...` URL, and on any SVG, `data:` or relative image. The Extensions page uses `icon` in `package.json` for the header mark.
+The source readme may use a relative image, which is what GitHub renders. The guard reads the packaged readme and fails on any image that is not an `https://raw.githubusercontent.com/danrabydev/d2t-editors/v<version>/...` URL, and on any SVG. The Extensions page uses `icon` in `package.json` for the header mark.
 
 Publishing is described in [RELEASING.md](RELEASING.md).
