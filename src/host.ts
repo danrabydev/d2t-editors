@@ -205,6 +205,54 @@ export interface SharedRootSources {
 }
 
 /**
+ * What `vscode.workspace.getConfiguration().inspect()` returns.
+ * On VS Code 1.85 and later, a policy value is not a separate field: `inspect`
+ * sets `defaultValue` to `policy ?? registered default` and `globalValue` to
+ * the user or machine value. `policyValue` and `machineValue` stay unset.
+ * Workspace fields are present so callers can prove they are ignored.
+ */
+export interface SettingInspect {
+  defaultValue?: unknown;
+  globalValue?: unknown;
+  workspaceValue?: unknown;
+  workspaceFolderValue?: unknown;
+}
+
+/** `C:foo` is drive-relative, not absolute and not a URI. */
+function driveRelative(value: string): boolean {
+  return /^[A-Za-z]:[^\\/]/.test(value);
+}
+
+function normalizeRootList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    const value = item.trim();
+    if (!value || driveRelative(value)) continue;
+    if (!absoluteSpec(value) && !uncSpec(value) && !/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(value)) continue;
+    out.push(value);
+  }
+  return out;
+}
+
+/**
+ * Absolute, UNC, and URI entries from user, machine, or policy.
+ * An untrusted workspace yields nothing, including when the user value is set.
+ * Relative entries, including `C:foo`, are dropped. Workspace and folder values are dropped.
+ *
+ * `d2t.sharedRoots` has no contributed default, so an array in `defaultValue`
+ * is a policy list. An explicit empty policy list replaces the user list.
+ * Otherwise the user or machine list is `globalValue`. This never reads
+ * `workspaceValue`, `workspaceFolderValue`, or the merged `get()` result.
+ */
+export function sharedRootsFromInspect(inspected: SettingInspect | undefined, trusted: boolean): string[] {
+  if (!trusted || !inspected) return [];
+  if (Array.isArray(inspected.defaultValue)) return normalizeRootList(inspected.defaultValue);
+  return normalizeRootList(inspected.globalValue);
+}
+
+/**
  * Absolute, UNC, and URI entries from user, machine, or policy.
  * An untrusted workspace yields nothing, including when the user value is set.
  * Relative entries are dropped. Workspace and folder values are dropped.
@@ -212,16 +260,7 @@ export interface SharedRootSources {
 export function sharedRootPaths(sources: SharedRootSources, trusted: boolean): string[] {
   if (!trusted) return [];
   const chosen = sources.policy !== undefined ? sources.policy : sources.machine !== undefined ? sources.machine : sources.user;
-  if (!Array.isArray(chosen)) return [];
-  const out: string[] = [];
-  for (const item of chosen) {
-    if (typeof item !== "string") continue;
-    const value = item.trim();
-    if (!value) continue;
-    if (!absoluteSpec(value) && !uncSpec(value) && !/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(value)) continue;
-    out.push(value);
-  }
-  return out;
+  return normalizeRootList(chosen);
 }
 
 export function readReasonText(reason: ReadReason): string {

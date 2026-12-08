@@ -119,6 +119,45 @@ export function runHostConformance(name: string, create: (layout: HostLayout) =>
   });
 }
 
+/**
+ * Extra checks for a host that can use a non-file root, such as a VS Code
+ * virtual workspace. `..` in any position, percent-encoded dots, and encoded
+ * separators must not stay inside the root.
+ */
+export function runNonFileRootConformance(name: string, create: (root: string, open: Map<string, string>) => Host): void {
+  const root = "vscode-vfs://github/owner/repo";
+  const app = `${root}/dir/app.d2t`;
+  const open = new Map<string, string>([[`${root}/dir/lib.d2t`, "inside-uri\n"]]);
+
+  test(`${name}: a dot segment in a non-file URI stays inside the root`, () => {
+    const host = create(root, open);
+    const got = readResource(host, app, "./lib.d2t");
+    assert.equal(got.result.ok && got.result.text, "inside-uri\n");
+  });
+
+  test(`${name}: a later .. segment in a non-file URI leaves the root`, () => {
+    const host = create(root, open);
+    const got = readResource(host, app, "../../secret.d2t");
+    assert.equal(got.result.ok, false);
+    assert.equal(!got.result.ok && got.result.reason, "outside");
+    const linked = linkImports("...@../../secret.d2t\n", app, undefined, host);
+    assert.match(linked.diagnostics[0]?.message ?? "", /outside the project folder/);
+  });
+
+  test(`${name}: percent-encoded dots and separators in a non-file URI are refused`, () => {
+    const host = create(root, open);
+    const encodedDots = readResource(host, app, "%2e%2e/%2e%2e/secret.d2t");
+    assert.equal(encodedDots.result.ok, false);
+    assert.equal(!encodedDots.result.ok && encodedDots.result.reason, "outside");
+    const encodedSlash = readResource(host, app, "lib%2fsecret.d2t");
+    assert.equal(encodedSlash.result.ok, false);
+    assert.equal(!encodedSlash.result.ok && encodedSlash.result.reason, "outside");
+    const encodedBackslash = readResource(host, `${root}/app.d2t`, "lib%5Csecret.d2t");
+    assert.equal(encodedBackslash.result.ok, false);
+    assert.equal(!encodedBackslash.result.ok && encodedBackslash.result.reason, "outside");
+  });
+}
+
 function makeLayout(options: { shared?: boolean; second?: boolean; disk?: boolean } = {}): HostLayout & { outside: string } {
   const root = mkdtempSync(path.join(tmpdir(), "d2t-host-"));
   const outsideDir = mkdtempSync(path.join(tmpdir(), "d2t-host-out-"));

@@ -82,7 +82,8 @@ test("every setting the extension reads is declared, with the planned defaults",
   for (const key of ["watch", "banner", "validate", "format.enable"]) assert.equal(props[`d2t.${key}`].default, true, key);
   assert.equal(props["d2t.d2Path"].scope, "machine");
   assert.equal(props["d2t.sharedRoots"].scope, "machine");
-  assert.deepEqual(props["d2t.sharedRoots"].default, []);
+  assert.equal(props["d2t.sharedRoots"].default, undefined);
+  assert.equal(props["d2t.sharedRoots"].policy.name, "D2tSharedRoots");
   assert.deepEqual(manifest.capabilities.untrustedWorkspaces.restrictedConfigurations, ["d2t.d2Path", "d2t.sharedRoots"]);
 });
 

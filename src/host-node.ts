@@ -6,9 +6,8 @@
  * those roots after symlink resolution.
  */
 
-import fs from "node:fs";
 import type { BinaryRendererOptions } from "./render-binary.ts";
-import { insideRoot } from "./confine.ts";
+import { readConfinedFile } from "./confine.ts";
 import { fsHostPath, toFs } from "./fs-resource.ts";
 import type { Host, HostRoot, LogLevel } from "./host.ts";
 import type { ReadResult } from "./host.ts";
@@ -30,21 +29,8 @@ function rootPaths(roots: readonly HostRoot[]): string[] {
   return roots.map((root) => toFs(root.uri) ?? root.uri);
 }
 
-function insideAny(file: string, roots: readonly string[]): boolean {
-  return roots.some((root) => insideRoot(file, root));
-}
-
 function readFs(file: string, roots: readonly string[]): ReadResult {
-  if (!insideAny(file, roots)) return { ok: false, reason: "outside" };
-  try {
-    const st = fs.lstatSync(file);
-    if (st.isSymbolicLink()) return { ok: false, reason: "symlink" };
-    if (st.isDirectory()) return { ok: false, reason: "directory" };
-    if (!st.isFile()) return { ok: false, reason: "missing" };
-    return { ok: true, text: fs.readFileSync(file, "utf8") };
-  } catch {
-    return { ok: false, reason: "missing" };
-  }
+  return readConfinedFile(file, roots);
 }
 
 export function createNodeHost(options: NodeHostOptions): Host {

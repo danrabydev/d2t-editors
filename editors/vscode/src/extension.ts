@@ -7,7 +7,7 @@ import { styledResult } from "../../../src/styles.ts";
 import { suggest } from "../../../src/complete.ts";
 import { linkImports } from "../../../src/imports.ts";
 import { escapesRoot } from "../../../src/confine.ts";
-import type { Host, SharedRootSources } from "../../../src/host.ts";
+import type { Host } from "../../../src/host.ts";
 import { formatWithD2Async, lintGeneratedAsync } from "../../../src/lint.ts";
 import { templateCallSpans, templateSites, type ForeignTemplate } from "../../../src/templates.ts";
 import { d2tForStylesheet, isD2cssFile, isD2tFile, parseCompileOn, shouldCompile, siblingName, type Trigger } from "./policy.ts";
@@ -293,18 +293,9 @@ export function activate(context: vscode.ExtensionContext) {
   );
 }
 
-/** User, machine, and policy values only. Workspace and folder values are passed through and ignored. */
-function sharedSources(): SharedRootSources {
-  const inspected = vscode.workspace.getConfiguration("d2t").inspect<unknown>("sharedRoots");
-  if (!inspected) return {};
-  const extra = inspected as typeof inspected & { policyValue?: unknown; machineValue?: unknown };
-  return {
-    policy: extra.policyValue,
-    machine: extra.machineValue,
-    user: inspected.globalValue,
-    workspace: inspected.workspaceValue,
-    folder: inspected.workspaceFolderValue,
-  };
+/** Policy is folded into `defaultValue`. User and machine values are `globalValue`. */
+function inspectSharedRoots() {
+  return vscode.workspace.getConfiguration("d2t").inspect<string[]>("sharedRoots");
 }
 
 function resourceId(uri: vscode.Uri): string {
@@ -318,7 +309,7 @@ function extensionHost(overlay?: { path: string; text: string }): Host {
         uri: folder.uri.scheme === "file" ? pathToFileURL(folder.uri.fsPath).href : folder.uri.toString(),
       })),
     trusted: () => vscode.workspace.isTrusted,
-    sharedSources,
+    inspectSharedRoots,
     canRead: () => true,
     fileAccess: () => vscode.env.uiKind !== vscode.UIKind.Web,
     openText: (resource) => {

@@ -3,19 +3,18 @@
  *
  * Roots are the URIs of every open workspace folder, so an import may cross
  * folders in a multi-root workspace, including when the scheme is not `file`.
- * Shared roots come from `sharedSources`, which the extension fills from
- * user, machine, and policy settings only.
+ * Shared roots come from `inspect("sharedRoots")`. Policy is the array in
+ * `defaultValue`. The user or machine list is `globalValue`.
  *
  * File resources are read from disk, with the same symlink and `..` refusal
  * as the Node host. Any other scheme is read from an open editor, and
  * otherwise reports that this host cannot read the file.
  */
 
-import fs from "node:fs";
-import { insideRoot } from "./confine.ts";
+import { insideRoot, readConfinedFile } from "./confine.ts";
 import { fsHostPath, toFs } from "./fs-resource.ts";
-import type { Host, HostPath, HostRoot, LogLevel, ReadResult, SharedRootSources } from "./host.ts";
-import { sharedRootPaths } from "./host.ts";
+import type { Host, HostPath, HostRoot, LogLevel, ReadResult, SettingInspect } from "./host.ts";
+import { sharedRootsFromInspect } from "./host.ts";
 import type { BinaryRendererOptions } from "./render-binary.ts";
 import { absoluteSpec, escapesRoot, isUri, normalizeUri, relativeUri, resolveUri, uncSpec, uriBasename, uriDirname } from "./resource-path.ts";
 import { pathToFileURL } from "node:url";
@@ -28,7 +27,8 @@ export interface VsCodeFolder {
 export interface VsCodeHostOptions {
   folders(): readonly VsCodeFolder[];
   trusted(): boolean;
-  sharedSources(): SharedRootSources;
+  /** The `inspect("sharedRoots")` object. Workspace fields are ignored. */
+  inspectSharedRoots(): SettingInspect | undefined;
   /** When false, every read reports that this host cannot read files. */
   canRead(): boolean;
   /** True when `file://` resources can be read with the Node filesystem. */
@@ -73,24 +73,13 @@ const vscodePath: HostPath = {
 };
 
 function readFileResource(file: string, roots: readonly string[], openText?: (resource: string) => string | undefined): ReadResult {
-  if (!roots.some((root) => insideRoot(file, root))) return { ok: false, reason: "outside" };
-  let stat: fs.Stats | undefined;
-  try {
-    stat = fs.lstatSync(file);
-  } catch {
-    const text = openText?.(file);
-    return text !== undefined ? { ok: true, text } : { ok: false, reason: "missing" };
-  }
-  if (stat.isSymbolicLink()) return { ok: false, reason: "symlink" };
-  if (stat.isDirectory()) return { ok: false, reason: "directory" };
-  if (!stat.isFile()) return { ok: false, reason: "missing" };
   const text = openText?.(file);
-  if (text !== undefined) return { ok: true, text };
-  try {
-    return { ok: true, text: fs.readFileSync(file, "utf8") };
-  } catch {
-    return { ok: false, reason: "missing" };
+  if (text !== undefined) {
+    const got = readConfinedFile(file, roots);
+    if (got.ok || (got.reason === "missing" && roots.some((root) => insideRoot(file, root)))) return { ok: true, text };
+    return got.reason === "missing" ? { ok: false, reason: "outside" } : got;
   }
+  return readConfinedFile(file, roots);
 }
 
 function readUriResource(resource: string, roots: readonly HostRoot[], openText?: (resource: string) => string | undefined): ReadResult {
@@ -104,7 +93,7 @@ function readUriResource(resource: string, roots: readonly HostRoot[], openText?
 export function createVsCodeHost(options: VsCodeHostOptions): Host {
   const roots = (): HostRoot[] => {
     const folders = options.folders().map((folder) => ({ uri: folderUri(folder.uri), shared: false }));
-    const shared = sharedRootPaths(options.sharedSources(), options.trusted()).map((value) => ({
+    const shared = sharedRootsFromInspect(options.inspectSharedRoots(), options.trusted()).map((value) => ({
       uri: isUri(value) ? value : pathToFileURL(value).href,
       shared: true,
     }));
@@ -117,9 +106,8 @@ export function createVsCodeHost(options: VsCodeHostOptions): Host {
     read(resource) {
       if (!options.canRead()) return { ok: false, reason: "unavailable" };
       const file = toFs(resource);
-      if (file && options.fileAccess()) return readFileResource(file, roots().map((root) => toFs(root.uri) ?? root.uri), options.openText);
-      if (file && options.openText?.(file) !== undefined && roots().some((root) => insideRoot(file, toFs(root.uri) ?? root.uri))) {
-        return { ok: true, text: options.openText(file) as string };
+      if (file && (options.fileAccess() || options.openText?.(file) !== undefined)) {
+        return readFileResource(file, roots().map((root) => toFs(root.uri) ?? root.uri), options.openText);
       }
       if (file) return { ok: false, reason: "unavailable" };
       return readUriResource(resource, roots(), options.openText);

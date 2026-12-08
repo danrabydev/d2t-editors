@@ -6,10 +6,10 @@ import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 import { createVsCodeHost } from "./host-vscode.ts";
 import { fsHostPath, toFs } from "./fs-resource.ts";
-import { readResource, renderWith, sharedRootPaths, type Host, type Renderer } from "./host.ts";
+import { readResource, renderWith, sharedRootPaths, sharedRootsFromInspect, type Host, type Renderer } from "./host.ts";
 import { isUri } from "./resource-path.ts";
 import { createNodeHost } from "./host-node.ts";
-import { runHostConformance, type HostLayout } from "./host-conformance.ts";
+import { runHostConformance, runNonFileRootConformance, type HostLayout } from "./host-conformance.ts";
 
 function nodeHost(layout: HostLayout): Host {
   return createNodeHost({
@@ -28,10 +28,10 @@ function vscodeHost(layout: HostLayout): Host {
       return folders;
     },
     trusted: () => true,
-    sharedSources: () => ({
-      user: layout.shared ? [layout.shared] : [],
-      workspace: [path.join(tmpdir(), "d2t-workspace-should-not-apply")],
-    }),
+    inspectSharedRoots: () =>
+      layout.shared
+        ? { globalValue: [layout.shared], workspaceValue: [path.join(tmpdir(), "d2t-workspace-should-not-apply")] }
+        : { workspaceValue: [path.join(tmpdir(), "d2t-workspace-should-not-apply")] },
     canRead: () => layout.disk,
     fileAccess: () => true,
     log: () => undefined,
@@ -48,6 +48,18 @@ function rootsOf(layout: HostLayout) {
 
 runHostConformance("node", nodeHost);
 runHostConformance("vscode", vscodeHost);
+runNonFileRootConformance("vscode", (root, open) =>
+  createVsCodeHost({
+    folders: () => [{ uri: root }],
+    trusted: () => true,
+    inspectSharedRoots: () => ({}),
+    canRead: () => true,
+    fileAccess: () => false,
+    openText: (resource) => open.get(resource),
+    log: () => undefined,
+    resolveBinary: async () => ({ bin: null }),
+  }),
+);
 
 test("a Windows drive path is a filesystem path, not a URI", () => {
   assert.equal(toFs("C:\\Users\\me\\app.d2t"), "C:\\Users\\me\\app.d2t");
@@ -60,7 +72,7 @@ test("a Windows drive path is a filesystem path, not a URI", () => {
   const host = createVsCodeHost({
     folders: () => [{ uri: root }],
     trusted: () => true,
-    sharedSources: () => ({}),
+    inspectSharedRoots: () => ({}),
     canRead: () => true,
     fileAccess: () => false,
     openText: (resource) => (resource === file ? "drive\n" : undefined),
@@ -78,7 +90,26 @@ test("shared roots come from policy, then machine, then user, and never from a w
   assert.deepEqual(sharedRootPaths({ user: ["/user"], workspace: ["/workspace"], folder: ["/folder"] }, true), ["/user"]);
   assert.deepEqual(sharedRootPaths({ policy: [], user: ["/user"] }, true), []);
   assert.deepEqual(sharedRootPaths({ user: ["../secret", "  ", 4, "/opt/lib", "\\\\server\\share"] }, true), ["/opt/lib", "\\\\server\\share"]);
+  assert.deepEqual(sharedRootPaths({ user: ["C:foo", "C:foo/bar", "/opt/lib"] }, true), ["/opt/lib"]);
   assert.deepEqual(sharedRootPaths({ user: ["/opt/lib"], policy: ["/opt/lib"] }, false), []);
+});
+
+test("inspect() policy in defaultValue replaces the user list, including an empty policy", () => {
+  const policySet = {
+    defaultValue: ["/opt/policy"],
+    globalValue: ["/home/user"],
+    workspaceValue: ["/ws"],
+    workspaceFolderValue: ["/folder"],
+  };
+  assert.deepEqual(sharedRootsFromInspect(policySet, true), ["/opt/policy"]);
+  const policyEmpty = { defaultValue: [], globalValue: ["/home/user"], workspaceValue: ["/ws"] };
+  assert.deepEqual(sharedRootsFromInspect(policyEmpty, true), []);
+  const userOnly = { globalValue: ["/home/user", "C:foo", "../secret"], workspaceValue: ["/ws"] };
+  assert.deepEqual(sharedRootsFromInspect(userOnly, true), ["/home/user"]);
+  const workspaceOnly = { workspaceValue: ["/ws"], workspaceFolderValue: ["/folder"] };
+  assert.deepEqual(sharedRootsFromInspect(workspaceOnly, true), []);
+  assert.deepEqual(sharedRootsFromInspect(policySet, false), []);
+  assert.deepEqual(sharedRootsFromInspect(userOnly, false), []);
 });
 
 test("the core rejects an escape even when the host would return the bytes", () => {
@@ -108,7 +139,7 @@ test("vscode roots include every workspace folder URI, and a non-file document i
   const host = createVsCodeHost({
     folders: () => [{ uri: root }, { uri: "vscode-vfs://github/owner/other" }],
     trusted: () => true,
-    sharedSources: () => ({ workspace: ["/etc/passwd"], user: ["/opt/shared"] }),
+    inspectSharedRoots: () => ({ globalValue: ["/opt/shared"], workspaceValue: ["/etc/passwd"], workspaceFolderValue: ["/folder"] }),
     canRead: () => true,
     fileAccess: () => false,
     openText: (resource) => (resource === `${root}/dir/lib.d2t` ? "from-editor\n" : undefined),
@@ -133,7 +164,7 @@ test("vscode roots include every workspace folder URI, and a non-file document i
   const untrusted = createVsCodeHost({
     folders: () => [{ uri: root }],
     trusted: () => false,
-    sharedSources: () => ({ user: ["/opt/shared"], policy: ["/opt/shared"] }),
+    inspectSharedRoots: () => ({ defaultValue: ["/opt/shared"], globalValue: ["/home/user"], workspaceValue: ["/ws"] }),
     canRead: () => true,
     fileAccess: () => false,
     log: () => undefined,

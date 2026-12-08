@@ -31,3 +31,56 @@ export function insideRoot(file: string, root: string): boolean {
 export function confineReader(root: string | undefined, read: ReadFile): ReadFile {
   return (file) => (root && insideRoot(file, root) ? read(file) : { ok: false, reason: "outside" });
 }
+
+/**
+ * Read a regular file that stays inside one of `roots`.
+ *
+ * The file is opened once, without following a final symlink (`O_NOFOLLOW`
+ * on Linux and macOS). The bytes come from that descriptor, and the
+ * descriptor's real path is checked against the roots, so a symlink swapped
+ * in after a path check cannot retarget the read.
+ *
+ * Windows has no `O_NOFOLLOW`. There the fallback is `lstat` (a final symlink
+ * is refused) and then a normal open. A symlink that replaces the file
+ * between those two calls can still be followed. The descriptor path is not
+ * available, so the confinement check uses `realpath` of the requested path.
+ */
+export function readConfinedFile(file: string, roots: readonly string[]): { ok: true; text: string } | { ok: false; reason: "missing" | "symlink" | "directory" | "outside" } {
+  let st: fs.Stats;
+  try {
+    st = fs.lstatSync(file);
+  } catch {
+    return { ok: false, reason: "missing" };
+  }
+  if (st.isSymbolicLink()) return { ok: false, reason: "symlink" };
+  if (st.isDirectory()) return { ok: false, reason: "directory" };
+  if (!st.isFile()) return { ok: false, reason: "missing" };
+  const noFollow = fs.constants.O_NOFOLLOW;
+  const flags = fs.constants.O_RDONLY | (typeof noFollow === "number" ? noFollow : 0);
+  let fd: number;
+  try {
+    fd = fs.openSync(file, flags);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "ELOOP") return { ok: false, reason: "symlink" };
+    if (code === "EISDIR") return { ok: false, reason: "directory" };
+    return { ok: false, reason: "missing" };
+  }
+  try {
+    const real = descriptorPath(fd, file);
+    if (!roots.some((root) => insideRoot(real, root))) return { ok: false, reason: "outside" };
+    return { ok: true, text: fs.readFileSync(fd, "utf8") };
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function descriptorPath(fd: number, fallback: string): string {
+  try {
+    if (process.platform === "linux") return fs.readlinkSync(`/proc/self/fd/${fd}`);
+    if (process.platform === "darwin") return fs.realpathSync(`/dev/fd/${fd}`);
+  } catch {
+    /* use the path checked before the open */
+  }
+  return fallback;
+}

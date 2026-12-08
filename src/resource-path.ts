@@ -19,16 +19,41 @@ export function absoluteSpec(spec: string): boolean {
   return /^[A-Za-z]:[\\/]/.test(spec);
 }
 
+/** `%2f` and `%5c` are encoded separators. They are refused, not turned into slashes. */
+const ENCODED_SEPARATOR = /%(?:2f|5c)/i;
+
+function decodeSegment(segment: string): string | null {
+  if (ENCODED_SEPARATOR.test(segment)) return null;
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(segment);
+  } catch {
+    return null;
+  }
+  if (decoded.includes("/") || decoded.includes("\\") || decoded.includes("\0")) return null;
+  if (ENCODED_SEPARATOR.test(decoded)) return null;
+  return decoded;
+}
+
 /**
  * True when a path from `relative(root, file)` leaves `root`.
  * A name that only starts with two dots, such as `..lib`, stays inside.
+ * A `..` or `.` segment in any position is an escape, as is a percent-encoded
+ * separator or a segment that decodes to `..`.
  */
 export function escapesRoot(rel: string): boolean {
-  if (rel === ".." || rel.startsWith("../") || rel.startsWith("..\\")) return true;
   if (uncSpec(rel) || rel.startsWith("/") || rel.startsWith("\\")) return true;
   if (/^[A-Za-z]:[\\/]/.test(rel)) return true;
   // A different URI (the relative helper returns the resource unchanged) is not inside this root.
-  return /^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(rel);
+  if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(rel)) return true;
+  if (ENCODED_SEPARATOR.test(rel)) return true;
+  for (const segment of rel.split(/[/\\]/)) {
+    if (segment === "" ) continue;
+    if (segment === ".." || segment === ".") return true;
+    const decoded = decodeSegment(segment);
+    if (decoded === null || decoded === ".." || decoded === ".") return true;
+  }
+  return false;
 }
 
 export interface UriParts {
@@ -54,16 +79,21 @@ function parentPath(path: string): string {
   return path.slice(0, cut);
 }
 
-function normalizePosix(path: string): string {
+/** Percent-decode each segment, drop `.`, and collapse `..`. Null when a segment hides a separator. */
+function normalizeDecodedPath(path: string): string | null {
   const absolute = path.startsWith("/");
   const out: string[] = [];
   for (const part of path.split("/")) {
     if (part === "" || part === ".") continue;
-    if (part === "..") {
+    const decoded = part === ".." ? ".." : decodeSegment(part);
+    if (decoded === null) return null;
+    if (decoded === "." ) continue;
+    if (decoded === "..") {
       if (out.length) out.pop();
+      else if (!absolute) out.push("..");
       continue;
     }
-    out.push(part);
+    out.push(decoded);
   }
   const body = out.join("/");
   return absolute ? `/${body}` : body;
@@ -77,11 +107,18 @@ function formatUri(parts: UriParts, path: string): string {
 /** Resolve `spec` against the directory of a URI. Absolute filesystem specs are returned unchanged. */
 export function resolveUri(from: string, spec: string): string {
   if (absoluteSpec(spec) || uncSpec(spec)) return spec;
-  if (isUri(spec) && parseUri(spec)) return spec;
+  if (isUri(spec)) {
+    const parsed = parseUri(spec);
+    if (!parsed) return spec;
+    const path = normalizeDecodedPath(parsed.path);
+    return path === null ? spec : formatUri(parsed, path);
+  }
   const base = parseUri(from);
   if (!base) return spec;
-  const joined = `${parentPath(base.path)}/${spec}`;
-  return formatUri(base, normalizePosix(joined.replace(/\\/g, "/")));
+  const basePath = normalizeDecodedPath(base.path) ?? base.path;
+  const joined = `${parentPath(basePath)}/${spec.replace(/\\/g, "/")}`;
+  const path = normalizeDecodedPath(joined);
+  return path === null ? spec : formatUri(base, path);
 }
 
 /** Path of `resource` relative to the directory URI `root`. A different scheme or authority does not stay inside. */
@@ -89,8 +126,11 @@ export function relativeUri(root: string, resource: string): string {
   const from = parseUri(root);
   const to = parseUri(resource);
   if (!from || !to || from.scheme !== to.scheme || from.authority !== to.authority) return resource;
-  const left = from.path.split("/").filter(Boolean);
-  const right = to.path.split("/").filter(Boolean);
+  const leftPath = normalizeDecodedPath(from.path);
+  const rightPath = normalizeDecodedPath(to.path);
+  if (leftPath === null || rightPath === null) return resource;
+  const left = leftPath.split("/").filter(Boolean);
+  const right = rightPath.split("/").filter(Boolean);
   let i = 0;
   while (i < left.length && i < right.length && left[i] === right[i]) i++;
   const parts = [...Array(left.length - i).fill(".."), ...right.slice(i)];
@@ -107,7 +147,8 @@ export function uriDirname(resource: string): string {
 export function normalizeUri(resource: string): string {
   const uri = parseUri(resource);
   if (!uri) return resource;
-  return formatUri(uri, normalizePosix(uri.path));
+  const path = normalizeDecodedPath(uri.path);
+  return path === null ? resource : formatUri(uri, path);
 }
 
 export function uriBasename(resource: string): string {

@@ -174,8 +174,11 @@
         "d2t.sharedRoots": {
           "type": "array",
           "items": { "type": "string" },
-          "default": [],
           "scope": "machine",
+          "policy": {
+            "name": "D2tSharedRoots",
+            "minimumVersion": "1.85"
+          },
           "markdownDescription": "Extra folders a `.d2t` import may read, such as a shared template library. Each entry is an absolute path, a UNC path, or a URI. An import written as an absolute or UNC path is allowed only inside one of these folders. Relative imports stay inside the open workspace folders. d2t reads this from user, machine, and policy settings, and ignores it in a workspace settings file and in an untrusted workspace."
         },
         "d2t.validate": {
