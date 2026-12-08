@@ -1,0 +1,17 @@
+direction: down
+
+vars: {
+  templates: {
+    service: {
+      shape: hexagon
+      style.fill: "#c4552a"
+      style.font-color: "#ffffff"
+    }
+  }
+}
+
+web,: Web { [[service]] }
+api,: API { [[service]] }
+db,: Database { [[service]] }
+web -> api: calls
+api -> db: reads

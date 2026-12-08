@@ -1,0 +1,9 @@
+direction: right
+
+app,: Application {
+  api,app: API
+  db,api: Database {
+    shape: cylinder
+  }
+}
+api -> db: reads

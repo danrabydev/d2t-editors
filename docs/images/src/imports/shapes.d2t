@@ -1,0 +1,14 @@
+vars: {
+  templates: {
+    service: {
+      shape: hexagon
+      style.fill: "#17324d"
+      style.font-color: "#ffffff"
+    }
+    store: {
+      shape: cylinder
+      style.multiple: true
+      style.fill: "#f6d7b0"
+    }
+  }
+}

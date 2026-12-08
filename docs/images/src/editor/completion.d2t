@@ -1,0 +1,16 @@
+vars: {
+  templates: {
+    service: {
+      shape: hexagon
+    }
+    store: {
+      shape: cylinder
+    }
+  }
+}
+
+db,: Database { shape: cylinder }
+api -> db: reads
+api,: API {
+  [[
+}

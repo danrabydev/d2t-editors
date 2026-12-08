@@ -1,0 +1,27 @@
+direction: down
+
+vars: {
+  ink: "#17324d"
+  paper: "#f7f5f2"
+  fill: |calc darken(${ink}, 8)|
+  text: |calc contrast(${fill}, ${paper})|
+  hot: |calc lighten(#c4552a, 12)|
+  wide: ||calc ${unset} | 200||
+}
+
+api,: API {
+  style.fill: ${fill}
+  style.font-color: ${text}
+  width: ${wide}
+}
+cache,: Cache {
+  style.fill: ${paper}
+  style.stroke: ${hot}
+  style.stroke-width: 2
+}
+db,: Database {
+  shape: cylinder
+  style.fill: ${hot}
+}
+api -> cache: hits
+api -> db: queries

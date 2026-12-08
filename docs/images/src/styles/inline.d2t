@@ -1,0 +1,20 @@
+direction: down
+
+api,: API { shape: hexagon }
+db,: Database { shape: cylinder }
+api -> db: queries
+
+$cylinder {
+  style.fill: "#f6d7b0"
+}
+
+stylesheet: {
+  hexagon: {
+    style.fill: "#ffcc00"
+    style.font-color: "#17324d"
+  }
+  "#api -> #db": {
+    style.stroke: "#2266aa"
+    style.stroke-width: 2
+  }
+}
