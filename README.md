@@ -132,10 +132,12 @@ Files that never use a comma key are copied through unchanged.
 
 | Condition | Result |
 | --- | --- |
-| Same id declared again | Merged. A later label replaces the earlier one. A different explicit parent is an error. |
+| Same id declared again | Merged when it is the same shape: a second block in that container, or a root key whose id already exists. A later label replaces the earlier one. A different explicit parent is an error. |
+| Same leaf in another container | A new shape. The first leaf keeps the short id. A later one is addressed by its path (`inner.red`, or `red.red` when the child repeats its parent). A path that is already an id is an error. |
 | Missing parent | Error. |
 | Parent cycle | Error. |
-| Connection to an unknown id, when another endpoint did resolve | Error. |
+| Connection endpoint that is not an id yet | Created where the connection is written. |
+| Root connection matching several shapes | Uses the first shape and warns. |
 | Extra comma components | Warning. |
 | `vars`, `classes`, `layers`, `scenarios`, `steps` | Copied through and not scanned. |
 
