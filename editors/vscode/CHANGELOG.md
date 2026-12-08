@@ -13,6 +13,12 @@
 - docs: styles and calculations guides
 - docs: demo GIF of templates, styles, and calculations
 
+## 0.3.7
+
+- Release 0.3.6 (#20)
+- feat: style layers, scenarios, and steps from stylesheet imports (#21)
+- docs: add a looping demo GIF for the README (#22)
+
 ## 0.3.6
 
 - Release 0.3.5 (#18)
