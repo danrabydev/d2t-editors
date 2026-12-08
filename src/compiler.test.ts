@@ -1157,6 +1157,43 @@ f.shape.branched: true
   validD2(dotted.d2, "seq-dotted-branched");
 });
 
+test("shape.branched written above the parent still branches", () => {
+  const seq = `seq: {
+  shape: sequence-diagram
+  f: {
+    shape: edge-group
+    yes: {a -> b: Yes}
+    no: {a -> b: No}
+  }
+}
+seq.f.shape.branched: true
+`;
+  const out = compile(seq);
+  assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
+  assert.match(out.d2, /no \{\n\s+a -> b: No\n\s+\}/);
+  assert.equal(out.d2.includes("f.yes"), false);
+  validD2(out.d2, "seq-ancestor-branched");
+
+  const board = `board: {
+  seq: {
+    shape: sequence-diagram
+    f: {
+      shape: edge-group
+      yes: {a -> b: Yes}
+      no: {a -> b: No}
+    }
+  }
+}
+board.seq.f.shape.branched: true
+`;
+  const nested = compile(board);
+  assert.equal(nested.ok, true, JSON.stringify(nested.diagnostics));
+  assert.match(nested.d2, /no \{\n\s+a -> b: No\n\s+\}/);
+  assert.equal(nested.d2.includes("board.seq.f.yes"), false);
+  assert.equal(nested.d2.includes("f.yes"), false);
+  validD2(nested.d2, "board-ancestor-branched");
+});
+
 test("a nested sequence diagram honors shape.branched", () => {
   const src = `board: {
   shape: sequence-diagram

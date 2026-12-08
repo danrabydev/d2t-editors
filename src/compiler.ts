@@ -1715,12 +1715,31 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
   const rootSeq = shapeFromItems(rootItems)?.name === "sequence-diagram";
 
   function shapeOf(obj: Obj): { name: string; branched: boolean } | null {
+    const chain: Obj[] = [];
+    const seen = new Set<string>();
+    let cur: Obj | undefined = obj;
+    while (cur && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      chain.push(cur);
+      cur = cur.parentId ? build.index.get(cur.parentId) : undefined;
+    }
+    chain.reverse();
+    let name = "";
+    let branched = false;
+    const take = (found: { name: string; branched: boolean }) => {
+      if (found.name) name = found.name;
+      if (found.branched) branched = true;
+    };
+    // `a.b.shape.branched` may be written in any ancestor, not only the parent.
+    take(externalShape(rootItems, chain.map((item) => item.leaf).join(".")));
+    for (let i = 0; i < chain.length - 1; i++) {
+      take(externalShape(chain[i].items, chain.slice(i + 1).map((item) => item.leaf).join(".")));
+    }
     const inside = shapeFromItems(obj.items);
-    const parentItems = obj.parentId ? (build.index.get(obj.parentId)?.items ?? []) : rootItems;
-    const outside = externalShape(parentItems, obj.leaf);
-    const name = inside?.name || outside.name;
+    if (inside?.name) name = inside.name;
+    if (inside?.branched) branched = true;
     if (!name) return null;
-    return { name, branched: !!inside?.branched || outside.branched };
+    return { name, branched };
   }
 
   function isEdgeGroup(obj: Obj): boolean {
