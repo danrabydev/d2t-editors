@@ -6,6 +6,7 @@ editors/vscode/examples/*.d2
 editors/vscode/LICENSE
 editors/vscode/THIRD_PARTY_NOTICES.md
 .tools/
+.cache/
 dist-test/
 .vscode-test/
 editors/vscode/dist/

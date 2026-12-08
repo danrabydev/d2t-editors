@@ -1,0 +1,37 @@
+name: d2 corpus
+
+# Compares d2t with the test inputs of the d2 version this repo pins.
+# The D2 sources are checked out on the runner and are not committed.
+# This job is not a required status check.
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: d2-corpus-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  corpus:
+    name: d2 v0.10.1 corpus
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .cache/d2-corpus
+          key: d2-v0.10.1-${{ runner.os }}-${{ runner.arch }}
+      - name: Extractor
+        run: node --experimental-strip-types --test scripts/d2-corpus/extract.test.ts
+      - name: Corpus
+        run: node --experimental-strip-types scripts/d2-corpus/run.ts
