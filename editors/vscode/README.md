@@ -55,7 +55,7 @@ The preview compiles the open `.d2t` in memory and renders it. Nothing is writte
 
 An error leaves the last diagram on screen, dimmed, and adds a Problems entry. A file that is still being typed reports the error and returns. The preview does not freeze.
 
-The preview needs a trusted workspace. In Restricted Mode, d2t still compiles, never runs `d2`, and does not load the bundled renderer, so the preview, validate, and format are off. **d2t: Check d2 Installation** shows which `d2` was found. **d2t: Refresh Preview** renders again and looks for `d2` again, which helps right after you install it. PNG and PDF export need the `d2` binary.
+The preview needs a trusted workspace. In Restricted Mode, d2t still compiles, never runs `d2`, and does not load the bundled renderer, so the preview, validate, and `.d2t` format are off. Formatting a `.d2css` file does not run `d2`, so it stays available. **d2t: Check d2 Installation** shows which `d2` was found. **d2t: Refresh Preview** renders again and looks for `d2` again, which helps right after you install it. PNG and PDF export need the `d2` binary.
 
 Zoom from the toolbar, with Ctrl/Cmd and the wheel (at the pointer), or with Ctrl/Cmd `+`, `-`, and `0`. `F` fits the diagram. **Fit** and **100%** are on the toolbar and in the command palette. Drag to pan, or use the scrollbars or the arrow keys. Clicking the diagram toggles Fit and 100%. Zoom and pan stay put when the preview refreshes.
 
@@ -359,7 +359,9 @@ circle {
 
 Completion offers D2 keywords and the stable ids already declared, including after `->` and `near:`. Inside `[[` it offers template names.
 
-Format Document runs `d2 fmt` and puts `[[...]]` back unchanged, so `"#c4552a"` inside a call stays a color. Turn this off with `d2t.format.enable` if another formatter should handle `.d2t`.
+Format Document on a `.d2t` file runs `d2 fmt` and puts `[[...]]` back unchanged, so `"#c4552a"` inside a call stays a color. Turn this off with `d2t.format.enable` if another formatter should handle `.d2t`.
+
+Format Document on a `.d2css` file is built in. It does not run `d2`, so it works in Restricted Mode and in a virtual workspace. It indents rules and nested blocks, keeps comments, and leaves the compiled styles unchanged. A file it cannot parse, or one over 1,000,000 bytes, is left as it is. `.d2t` and `.d2css` files show their own icons in the explorer and on the tab. A `.d2css` file highlights selectors, properties, strings, quoted colors such as `"#336699"`, numbers, and comments.
 
 Rename (`F2`) follows the parsed id. Renaming `api` updates `api,app`, `auth,api`, `api -> users`, and `near: api`. It does not change `api2` or the word `api` inside a label.
 
@@ -386,7 +388,7 @@ d2t does not claim the `d2` language. Install a D2 extension such as `d2lang.d2l
 | `d2t.watch` | `true` | Compile the workspace when `compileOn` is `save` or `change`. |
 | `d2t.banner` | `true` | Header comment on the generated `.d2`. |
 | `d2t.validate` | `true` | Run `d2 validate` before writing. |
-| `d2t.format.enable` | `true` | Offer Format Document. |
+| `d2t.format.enable` | `true` | Offer Format Document on `.d2t`. It runs `d2 fmt`. `.d2css` format does not use it. |
 | `d2t.d2Path` | `d2` | Absolute path to `d2`, or `d2` on `PATH`. The preview uses it first. Validate, format, and PNG or PDF need it. Set per machine. |
 | `d2t.sharedRoots` | none | Extra absolute, UNC, or URI folders imports may read. User, machine, or policy settings only. Ignored in an untrusted workspace. |
 | `d2t.snippetsForD2Files` | `true` | Color, icon, and class snippets in `.d2` files. |

@@ -107,9 +107,9 @@ In the preview, Ctrl/Cmd with the wheel zooms at the pointer. Ctrl/Cmd `+`, `-`,
 | `d2t.watch` | `true` | With `save` or `change`, compile the workspace at startup and when a file changes. |
 | `d2t.banner` | `true` | Header comment on the generated `.d2`. |
 | `d2t.validate` | `true` | Run `d2 validate` before writing. Keep the last good `.d2` on error. |
-| `d2t.format.enable` | `true` | Format Document. It runs `d2 fmt` and leaves `[[...]]` unchanged. |
+| `d2t.format.enable` | `true` | Format Document on `.d2t`. It runs `d2 fmt` and leaves `[[...]]` unchanged. |
 | `d2t.d2Path` | `d2` | Absolute path to a file named `d2` or `d2.exe`, or `d2` on `PATH`. |
 | `d2t.snippetsForD2Files` | `true` | Color, icon, and class snippets in `.d2` files. |
 | `d2t.enableForD2Files` | `false` | Also rename, completion, and format on `.d2` files. |
 
-The SVG preview uses the installed `d2` when it can be started, and the bundled renderer otherwise. It needs a trusted workspace. Compiling a `.d2t` does not need `d2`. Validate, format, and PNG or PDF export do. In Restricted Mode, d2t still compiles, never runs `d2`, and does not load the bundled renderer. [Install d2](https://d2lang.com/tour/install).
+The SVG preview uses the installed `d2` when it can be started, and the bundled renderer otherwise. It needs a trusted workspace. Compiling a `.d2t` does not need `d2`. Validate, `.d2t` format, and PNG or PDF export do. Formatting a `.d2css` file does not run `d2`, including in Restricted Mode. In Restricted Mode, d2t still compiles, never runs `d2`, and does not load the bundled renderer. [Install d2](https://d2lang.com/tour/install).

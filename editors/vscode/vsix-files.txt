@@ -27,6 +27,11 @@ examples/styles.d2t
 examples/template.d2t
 examples/templates.d2t
 icon.png
+icons/d2css-dark.svg
+icons/d2css-light.svg
+icons/d2t-dark.svg
+icons/d2t-light.svg
+language-configuration.d2css.json
 language-configuration.json
 package.json
 snippets/classes.json

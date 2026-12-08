@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- feat: highlight `.d2css` selectors, properties, strings, colors, numbers, and comments
+- feat: format `.d2css` in the editor without running d2, including in Restricted Mode
+- feat: file icons for `.d2t` and `.d2css`
 - feat: the preview renders SVG with the bundled D2 library when the d2 binary is missing or fails to start
 - feat: imports may cross workspace folders, and `d2t.sharedRoots` allows absolute and UNC paths from user, machine, or policy settings
 - feat: the preview shows a board tree and renders the root board of a multi-board file
