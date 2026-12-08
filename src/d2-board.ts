@@ -525,6 +525,8 @@ interface Seg {
   text: string;
   /** True when this segment was quoted or written as a block string. */
   quoted?: boolean;
+  /** Unescaped `*` in an unquoted segment. A glob is not a board name. */
+  glob?: boolean;
 }
 
 interface GlobBuild {
@@ -536,6 +538,27 @@ interface GlobBuild {
 }
 
 type Mode = "map" | "fields" | "glob" | "classes";
+
+/** A `<` with a source already read, when the next non-space rune is not a statement end. */
+function bareLeftArrow(s: string, i: number): boolean {
+  let j = i + 1;
+  while (s[j] === " " || s[j] === "\t" || s[j] === "\r") j++;
+  const c = s[j] ?? "";
+  if (!c || "\n;#{}:.(@".includes(c)) return false;
+  return true;
+}
+
+/** True when `raw` contains a `*` that is not escaped. `\*` is a literal asterisk, not a glob. */
+function unescapedStar(raw: string): boolean {
+  for (let i = 0; i < raw.length; i++) {
+    if (raw[i] === "\\") {
+      i++;
+      continue;
+    }
+    if (raw[i] === "*") return true;
+  }
+  return false;
+}
 
 class Scan {
   private readonly s: string;
@@ -592,14 +615,23 @@ class Scan {
       if (this.parseEdgeChain(board, node, key, start)) continue;
       const head = key.length === 1 ? key[0].text : "";
       const headKey = head.toLowerCase();
-      if (mode === "map" && KEYWORDS.has(headKey) && key.length === 1) {
+      const headBoard = headKey === "layers" || headKey === "scenarios" || headKey === "steps";
+      // `layers` inside a shape is a nested shape. Only a board root opens boards.
+      if (mode === "map" && KEYWORDS.has(headKey) && key.length === 1 && !(node && headBoard)) {
         this.parseKeyword(board, headKey, start);
         continue;
       }
       // `layers.night:` and `scenarios.quiet:` are boards. A keyword inside a shape stays a shape.
+      // `scenarios.*` is a glob, not a board named `*`.
       const dotted = key[0];
       const dottedKey = dotted && !dotted.quoted ? dotted.text.toLowerCase() : "";
-      if (mode === "map" && !node && key.length > 1 && (dottedKey === "layers" || dottedKey === "scenarios" || dottedKey === "steps")) {
+      if (
+        mode === "map" &&
+        !node &&
+        key.length > 1 &&
+        (dottedKey === "layers" || dottedKey === "scenarios" || dottedKey === "steps") &&
+        !key.some((seg) => seg.glob)
+      ) {
         this.parseDottedBoard(board, dottedKey, key.slice(1), start);
         continue;
       }
@@ -841,6 +873,23 @@ class Scan {
         this.skipStatement();
         continue;
       }
+      const afterKey = this.i;
+      this.hspace();
+      // `a -> *` is a connection in this board group, not a board named `a`.
+      if (this.matchArrow(true)) {
+        this.i = keyStart;
+        this.skipStatement();
+        this.finishTail();
+        continue;
+      }
+      this.i = afterKey;
+      // `*` and `a*` spread across boards. They are not boards.
+      if (key.some((seg) => seg.glob)) {
+        const globTail = this.readTail();
+        this.consumeOpened(globTail);
+        this.finishTail();
+        continue;
+      }
       const nameParts = key.map((seg) => ({ text: seg.text, quoted: seg.quoted === true }));
       const name = nameParts.map((seg) => seg.text).join(".");
       const childTail = this.readTail();
@@ -851,6 +900,7 @@ class Scan {
       sub.keywordAt = headerStart;
       sub.order = order;
       order++;
+      noteBoardImport(sub, childTail.label, keyStart);
       this.model.boards.push(sub);
       if (childTail.block) {
         const open = this.i;
@@ -876,6 +926,7 @@ class Scan {
     sub.parent = this.model.boards.indexOf(board);
     sub.keywordAt = headerStart;
     sub.order = this.model.boards.filter((item) => item.parent === sub.parent).length;
+    noteBoardImport(sub, tail.label, headerStart);
     this.model.boards.push(sub);
     if (tail.block) {
       const open = this.i;
@@ -927,7 +978,7 @@ class Scan {
     this.hspace();
     const first = this.readKeyPath();
     this.hspace();
-    const arrow = this.matchArrow();
+    const arrow = this.matchArrow(true);
     if (!first || !arrow) {
       this.i = save;
       return false;
@@ -942,7 +993,7 @@ class Scan {
       endpoints.push(next);
       this.hspace();
       if (this.ch() === ")") break;
-      const op = this.matchArrow();
+      const op = this.matchArrow(true);
       if (!op) break;
       arrows.push(op);
       this.i += op.length;
@@ -1034,7 +1085,7 @@ class Scan {
   private parseEdgeChain(board: Board, node: BoardNode | null, first: Seg[], offset: number): boolean {
     const save = this.i;
     this.hspace();
-    const arrow = this.matchArrow();
+    const arrow = this.matchArrow(true);
     if (!arrow) {
       this.i = save;
       return false;
@@ -1049,7 +1100,7 @@ class Scan {
       endpoints.push(next);
       const mark = this.i;
       this.hspace();
-      const op = this.matchArrow();
+      const op = this.matchArrow(true);
       if (!op) {
         this.i = mark;
         break;
@@ -1324,9 +1375,13 @@ class Scan {
     if (this.ch() === "#") while (this.i < this.n && this.ch() !== "\n") this.i++;
   }
 
-  private matchArrow(): string | null {
+  private matchArrow(allowBareLeft = false): string | null {
     const s = this.s;
-    let j = this.i;
+    const i = this.i;
+    if (allowBareLeft && s[i] === "<" && s[i + 1] !== "-" && s[i + 1] !== ">" && s[i + 1] !== "*") {
+      return bareLeftArrow(s, i) ? "<" : null;
+    }
+    let j = i;
     const startHead = s[j] === "<" || s[j] === "*";
     if (startHead) j++;
     if (s[j] !== "-") return null;
@@ -1337,16 +1392,16 @@ class Scan {
     if (endHead) j++;
     if (hyphens < 1) return null;
     if (!startHead && !endHead && hyphens < 2) return null;
-    if (s[j - (endHead ? 1 : 0)] === "-" && s[this.i] === "*" && !endHead && hyphens < 2) return null;
-    return s.slice(this.i, j);
+    if (s[j - (endHead ? 1 : 0)] === "-" && s[i] === "*" && !endHead && hyphens < 2) return null;
+    return s.slice(i, j);
   }
 
-  private isKeyStop(): boolean {
+  private isKeyStop(allowBareLeft = false): boolean {
     const c = this.ch();
     if (!c) return true;
     if ("{:};#()[]\n\r".includes(c)) return true;
     if (c === ".") return true;
-    return this.matchArrow() !== null;
+    return this.matchArrow(allowBareLeft) !== null;
   }
 
   private readQuoted(q: '"' | "'"): string {
@@ -1386,9 +1441,19 @@ class Scan {
     }
     this.i = k;
     while (this.ch() === " " || this.ch() === "\t") this.i++;
-    if (this.ch() === "\r") this.i++;
-    if (this.ch() === "\n") this.i++;
     const closer = `${fences}|`;
+    const broke = this.ch() === "\n" || this.ch() === "\r";
+    // `|md ... |` closes on the opening line. A multiline block closes on its own line.
+    if (!broke) {
+      const at = this.inlineCloser(closer);
+      if (at >= 0) {
+        this.i = at + closer.length;
+        return this.s.slice(start, this.i);
+      }
+    } else {
+      if (this.ch() === "\r") this.i++;
+      if (this.ch() === "\n") this.i++;
+    }
     while (this.i < this.n) {
       let p = this.i;
       while (this.s[p] === " " || this.s[p] === "\t") p++;
@@ -1407,6 +1472,23 @@ class Scan {
     return this.s.slice(start, this.i);
   }
 
+  /** A closer on the opening line, when only a statement ending follows it. */
+  private inlineCloser(closer: string): number {
+    let lineEnd = this.i;
+    while (lineEnd < this.n && this.s[lineEnd] !== "\n" && this.s[lineEnd] !== "\r") lineEnd++;
+    let p = this.i;
+    while (p < lineEnd) {
+      const at = this.s.indexOf(closer, p);
+      if (at < 0 || at >= lineEnd) return -1;
+      let q = at + closer.length;
+      while (this.s[q] === " " || this.s[q] === "\t") q++;
+      const after = this.s[q] ?? "";
+      if (!after || after === "\n" || after === "\r" || after === "#" || after === "{" || after === "}" || after === ";") return at;
+      p = at + 1;
+    }
+    return -1;
+  }
+
   private readUnquoted(): Seg | null {
     if (this.i >= this.n || this.isKeyStop()) return null;
     const start = this.i;
@@ -1417,22 +1499,23 @@ class Scan {
         end = this.i;
         continue;
       }
+      const begun = end > start;
       if (this.ch() === " " || this.ch() === "\t") {
         let j = this.i;
         while (this.s[j] === " " || this.s[j] === "\t") j++;
         const save = this.i;
         this.i = j;
-        const stop = this.isKeyStop() || this.ch() === "";
+        const stop = this.isKeyStop(begun) || this.ch() === "";
         this.i = save;
         if (stop) break;
       }
-      if (this.isKeyStop()) break;
+      if (this.isKeyStop(begun)) break;
       this.i++;
       end = this.i;
     }
     if (end === start) return null;
     const raw = this.s.slice(start, end);
-    return { text: raw.replace(/\\(.)/g, "$1") };
+    return { text: raw.replace(/\\(.)/g, "$1"), glob: unescapedStar(raw) };
   }
 
   private readKeySegment(): Seg | null {
@@ -1444,7 +1527,7 @@ class Scan {
     }
     const plain = this.readUnquoted();
     if (!plain) return null;
-    return { text: plain.text, quoted: false };
+    return { text: plain.text, quoted: false, glob: plain.glob };
   }
 
   private readKeyPath(): Seg[] | null {
@@ -1762,6 +1845,22 @@ function splitSpec(spec: string, quoted: boolean): { file: string; partial: stri
     file: `${spec.slice(0, slash + 1)}${base.slice(0, dot)}.d2`,
     partial: base.slice(dot + 1).split(".").filter(Boolean),
   };
+}
+
+/** `ok: @file` fills that board from the file. A partial path selects one object, not the file's boards. */
+function noteBoardImport(board: Board, label: string | null, offset: number): void {
+  if (!label) return;
+  const spec = readImportSpec(label);
+  if (!spec || spec.partial.length) return;
+  board.imports.push({
+    kind: "regular",
+    prefix: "",
+    spec: spec.spec,
+    file: spec.file,
+    partial: [],
+    quoted: spec.quoted,
+    offset,
+  });
 }
 
 function readImportSpec(label: string): { spec: string; file: string; partial: string[]; quoted: boolean } | null {

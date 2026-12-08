@@ -1235,6 +1235,75 @@ g: {
   validD2(out.d2, "seq-actor-group");
 });
 
+test("an unquoted hex color is a value", () => {
+  const src = "x: {\n  style: {\n    fill: #ffffff\n  }\n}\n";
+  const out = compile(src);
+  assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
+  assert.match(out.d2, /#ffffff/);
+  validD2(out.d2, "unquoted-hex");
+  const comment = compile("x: # comment\n");
+  assert.equal(comment.ok, false);
+  assert.ok(comment.diagnostics.some((d) => d.message === "missing value after colon"));
+});
+
+test("a bare colon and a bare @file stay illegal", () => {
+  const colon = compile("x:\n");
+  assert.equal(colon.ok, false);
+  assert.ok(colon.diagnostics.some((d) => d.message === "missing value after colon"));
+
+  const file = compile("@file\n");
+  assert.equal(file.ok, false);
+  assert.ok(file.diagnostics.some((d) => d.message === "@file is not a valid import, did you mean ...@file?"));
+
+  const imported = compile("x: @file\n");
+  assert.equal(imported.ok, true, JSON.stringify(imported.diagnostics));
+  assert.equal(imported.diagnostics.some((d) => d.message.includes("not a valid import")), false);
+  assert.match(imported.d2, /x: @file/);
+});
+
+test("an escaped id keeps the D2 escape", () => {
+  const newline = compile("b\\nb\n");
+  assert.equal(newline.ok, true, JSON.stringify(newline.diagnostics));
+  assert.equal(newline.objects[0]?.id, "b\nb");
+  assert.match(newline.d2, /"b\\nb"/);
+  assert.equal(newline.d2.includes("bnb"), false);
+  validD2(newline.d2, "escaped-newline");
+
+  const cr = compile("b\\rb\n");
+  assert.equal(cr.ok, true, JSON.stringify(cr.diagnostics));
+  assert.equal(cr.objects[0]?.id, "b\rb");
+  assert.match(cr.d2, /"b\\rb"/);
+  assert.equal(cr.d2.includes("brb"), false);
+  validD2(cr.d2, "escaped-cr");
+});
+
+test("x <= y stays a connection", () => {
+  const src = "x <= y\n";
+  const out = compile(src);
+  assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
+  assert.equal(out.passthrough, true);
+  assert.equal(out.d2, src);
+  assert.equal(out.d2.includes('"x <= y"'), false);
+  validD2(out.d2, "less-than-edge");
+});
+
+test("quoteId escapes line separators and NUL", () => {
+  const line = compile('"a\u2028b"\n');
+  assert.equal(line.ok, true, JSON.stringify(line.diagnostics));
+  assert.match(line.d2, /\\u2028/);
+  assert.equal(line.d2.includes("\u2028"), false);
+
+  const paragraph = compile('"a\u2029b"\n');
+  assert.equal(paragraph.ok, true, JSON.stringify(paragraph.diagnostics));
+  assert.match(paragraph.d2, /\\u2029/);
+  assert.equal(paragraph.d2.includes("\u2029"), false);
+
+  const nul = compile('"a\u0000b"\n');
+  assert.equal(nul.ok, true, JSON.stringify(nul.diagnostics));
+  assert.match(nul.d2, /\\u0000/);
+  assert.equal(nul.d2.includes("\u0000"), false);
+});
+
 test("sequence parent walks stop on a parent cycle", { timeout: 2000 }, () => {
   const src = `seq,loop: {
   shape: sequence-diagram
