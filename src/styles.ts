@@ -1,6 +1,6 @@
-import path from "node:path";
 import type { CompileResult, Diagnostic } from "./compiler.ts";
-import { loadImports, parseD2, type Board, type BoardModel } from "./d2-board.ts";
+import { loadImports, parseD2, resolveImportPath, type Board, type BoardModel } from "./d2-board.ts";
+import { readReasonText, readResolved, withinRoots, type Host } from "./host.ts";
 import type { ReadFile } from "./imports.ts";
 import { applyRules, type StyleWrite } from "./style-apply.ts";
 import { formatStyleChunk, stripStyleSpans } from "./style-block.ts";
@@ -89,9 +89,13 @@ export function styledResult(result: CompileResult, input: StylePassInput = {}):
 function runStylePass(d2: string, input: StylePassInput): PassResult {
   const omit = !!input.filename?.endsWith(".d2t");
   const model = parseD2(d2, { omitStyleSyntax: omit });
-  if (input.readFile && input.filename) loadImports(model, input.readFile, input.filename);
+  if (input.filename && (input.host || input.readFile)) {
+    const reader = input.host ? (file: string) => readResolved(input.host as Host, file) : (input.readFile as ReadFile);
+    const resolve = (from: string, spec: string) => locateSpec(input.host, from, spec);
+    loadImports(model, reader, input.filename, resolve);
+  }
   const diagnostics: Diagnostic[] = [...model.diagnostics];
-  const importScopes = assignImports(input.source ?? "", input.filename, input.readFile);
+  const importScopes = assignImports(input.source ?? "", input.filename, input.readFile, input.host);
   const stylesheets: string[] = [];
 
   const rootRules = scopeFor(model.boards[0], null, input, importScopes, diagnostics, stylesheets);
@@ -224,7 +228,11 @@ function scopeFor(
   }
   if (input.filename) {
     for (const ref of board.stylesheets) {
-      const abs = path.resolve(path.dirname(input.filename), ref.spec);
+      const abs = locateSpec(input.host, input.filename, ref.spec);
+      if (!abs) {
+        diagnostics.push(issue("warning", `stylesheet: Cannot read "${ref.spec}": ${readReasonText("outside")}`, 1, 1));
+        continue;
+      }
       files.push({ file: abs, origin: "import", optional: false });
     }
   }
@@ -244,7 +252,7 @@ function scopeFor(
     // An explicit import of a file already queued as a sibling still has to warn.
     if (chosen[at]?.optional && !item.optional) chosen[at] = { ...chosen[at], optional: false };
   }
-  const loaded = readStylesheets(chosen, input.readFile);
+  const loaded = readStylesheets(chosen, input.host ? (file) => readResolved(input.host as Host, file) : input.readFile);
   for (const warning of loaded.warnings) {
     diagnostics.push(issue("warning", `stylesheet: ${warning.message}`, 1, 1));
   }
@@ -553,11 +561,18 @@ function deletionShift(original: string, strips: readonly { start: number; end: 
  * and quoted board keys count. A spread inside an imported file stays in the
  * scope that imported it, including spreads that file reaches in turn.
  */
-export function assignImports(source: string, filename: string | undefined, readFile?: ReadFile): Map<string, string[]> {
+export function assignImports(source: string, filename: string | undefined, readFile?: ReadFile, host?: Host): Map<string, string[]> {
   const byScope = new Map<string, string[]>();
   if (!filename) return byScope;
-  walkSpreads(source, filename, "", readFile, byScope, new Set());
+  walkSpreads(source, filename, "", readFile, host, byScope, new Set());
   return byScope;
+}
+
+function locateSpec(host: Host | undefined, from: string, spec: string): string | null {
+  if (!host) return resolveImportPath(from, spec);
+  const resolved = host.path.resolve(from, spec);
+  if (!host.canRead()) return resolved;
+  return withinRoots(host, resolved, spec) ? resolved : null;
 }
 
 function walkSpreads(
@@ -565,6 +580,7 @@ function walkSpreads(
   filename: string,
   mount: string,
   readFile: ReadFile | undefined,
+  host: Host | undefined,
   byScope: Map<string, string[]>,
   stack: Set<string>,
 ): void {
@@ -576,14 +592,15 @@ function walkSpreads(
     const scope = joinScope(mount, board.name ?? "");
     for (const item of board.imports) {
       if (item.kind !== "spread" || !item.spec.endsWith(".d2t")) continue;
-      const abs = path.resolve(path.dirname(filename), item.spec);
+      const abs = locateSpec(host, filename, item.spec);
+      if (!abs) continue;
       const list = byScope.get(scope) ?? [];
       if (!list.includes(abs)) list.push(abs);
       byScope.set(scope, list);
-      if (!readFile || next.has(abs)) continue;
-      const got = readFile(abs);
-      if (!got.ok || got.text.length > 1_000_000) continue;
-      walkSpreads(got.text, abs, scope, readFile, byScope, next);
+      if (next.has(abs)) continue;
+      const got = host ? readResolved(host, abs) : readFile?.(abs);
+      if (!got || !got.ok || got.text.length > 1_000_000) continue;
+      walkSpreads(got.text, abs, scope, readFile, host, byScope, next);
     }
   }
 }

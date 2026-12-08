@@ -280,10 +280,15 @@ export function parseD2(d2: string, options: ParseOptions = {}): BoardModel {
  * A partial import keeps that object's subtree. Missing files are skipped.
  * The diagram text is not rewritten.
  */
-export function loadImports(model: BoardModel, readFile: ReadFile, fromFile: string): void {
+export function loadImports(
+  model: BoardModel,
+  readFile: ReadFile,
+  fromFile: string,
+  resolve: (from: string, spec: string) => string | null = (from, spec) => resolveImportPath(from, spec),
+): void {
   const board = model.boards[0];
   if (!board) return;
-  absorbImports(board, readFile, fromFile, new Set(), 0, model.diagnostics);
+  absorbImports(board, readFile, fromFile, new Set(), 0, model.diagnostics, resolve);
   finalize(board);
 }
 
@@ -1850,12 +1855,13 @@ function absorbImports(
   stack: Set<string>,
   depth: number,
   diagnostics: Diagnostic[],
+  resolve: (from: string, spec: string) => string | null,
 ): void {
   const pending = [...board.imports].sort((a, b) => a.offset - b.offset);
   for (const spec of pending) {
     if (spec.file.endsWith(".d2t")) continue;
-    const abs = resolveImportPath(fromFile, spec.file);
-    if (stack.has(abs)) continue;
+    const abs = resolve(fromFile, spec.file);
+    if (!abs || stack.has(abs)) continue;
     const got = readFile(abs);
     if (!got.ok) continue;
     const parsed = parseD2(got.text);
@@ -1873,7 +1879,7 @@ function absorbImports(
         });
       }
     } else {
-      absorbImports(imported, readFile, abs, new Set([...stack, abs]), depth + 1, diagnostics);
+      absorbImports(imported, readFile, abs, new Set([...stack, abs]), depth + 1, diagnostics, resolve);
     }
     finalize(imported);
     mergeImport(board, imported, spec);

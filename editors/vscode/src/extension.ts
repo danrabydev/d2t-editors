@@ -1,15 +1,19 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { pathToFileURL } from "node:url";
 import * as vscode from "vscode";
 import { collectSymbols, compile, formatDiagnostic, MAX_SOURCE_BYTES, renameAt } from "../../../src/compiler.ts";
 import { styledResult } from "../../../src/styles.ts";
 import { suggest } from "../../../src/complete.ts";
-import { linkImports, type ReadFile } from "../../../src/imports.ts";
-import { confineReader, escapesRoot } from "../../../src/confine.ts";
+import { linkImports } from "../../../src/imports.ts";
+import { escapesRoot } from "../../../src/confine.ts";
+import type { Host } from "../../../src/host.ts";
 import { formatWithD2Async, lintGeneratedAsync } from "../../../src/lint.ts";
 import { templateCallSpans, templateSites, type ForeignTemplate } from "../../../src/templates.ts";
 import { d2tForStylesheet, isD2cssFile, isD2tFile, parseCompileOn, shouldCompile, siblingName, type Trigger } from "./policy.ts";
 import { PreviewManager } from "./preview.ts";
+import { renderPreview } from "./preview-core.ts";
+import { createVsCodeHost } from "../../../src/host-vscode.ts";
 import { loadSnippets, snippetBody, typedPrefix, type SnippetDef } from "./snippets.ts";
 import { D2Locator, INSTALL_ACTION, INSTALL_URL, MIN_TESTED, SET_PATH_ACTION, noticeFor, type D2Notice, type D2Resolution } from "./d2.ts";
 
@@ -183,7 +187,8 @@ export function activate(context: vscode.ExtensionContext) {
     output,
     locator,
     diagnostics,
-    readerFor: (file, text) => readD2t({ path: file, text }),
+    hostFor: (file, text) => extensionHost({ path: file, text }),
+    renderDiagram: (d2, cwd, signal) => renderPreview(extensionHost(), d2, cwd, signal),
     toDiagnostic,
     unavailable: reportPreviewUnavailable,
     compileIsOff: () => parseCompileOn(settings().get("compileOn")) === "off",
@@ -278,7 +283,7 @@ export function activate(context: vscode.ExtensionContext) {
         showStatus();
         recompileAll();
       }
-      if (event.affectsConfiguration("d2t.banner")) recompileAll();
+      if (event.affectsConfiguration("d2t.banner") || event.affectsConfiguration("d2t.sharedRoots")) recompileAll();
     }),
     vscode.workspace.onDidGrantWorkspaceTrust(() => {
       locator.invalidate();
@@ -288,32 +293,50 @@ export function activate(context: vscode.ExtensionContext) {
   );
 }
 
-/** Imports may only read files inside the workspace folder that holds the importing file. */
-function readD2t(self: { path: string; text: string }): ReadFile {
-  const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(self.path));
-  return confineReader(folder?.uri.scheme === "file" ? folder.uri.fsPath : undefined, readD2tUnconfined(self));
+/** Policy is folded into `defaultValue`. User and machine values are `globalValue`. */
+function inspectSharedRoots() {
+  return vscode.workspace.getConfiguration("d2t").inspect<string[]>("sharedRoots");
 }
 
-function readD2tUnconfined(self: { path: string; text: string }): ReadFile {
-  return (file) => {
-    const resolved = path.resolve(file);
-    if (resolved === path.resolve(self.path)) return { ok: true, text: self.text };
-    const open = vscode.workspace.textDocuments.find((doc) => doc.uri.fsPath === resolved);
-    if (open) return { ok: true, text: open.getText() };
-    try {
-      const st = fs.lstatSync(resolved);
-      if (st.isSymbolicLink()) return { ok: false, reason: "symlink" };
-      if (st.isDirectory()) return { ok: false, reason: "directory" };
-      if (!st.isFile()) return { ok: false, reason: "missing" };
-      return { ok: true, text: fs.readFileSync(resolved, "utf8") };
-    } catch {
-      return { ok: false, reason: "missing" };
-    }
-  };
+function resourceId(uri: vscode.Uri): string {
+  return uri.scheme === "file" ? uri.fsPath : uri.toString();
+}
+
+function extensionHost(overlay?: { path: string; text: string }): Host {
+  return createVsCodeHost({
+    folders: () =>
+      (vscode.workspace.workspaceFolders ?? []).map((folder) => ({
+        uri: folder.uri.scheme === "file" ? pathToFileURL(folder.uri.fsPath).href : folder.uri.toString(),
+      })),
+    trusted: () => vscode.workspace.isTrusted,
+    inspectSharedRoots,
+    canRead: () => true,
+    fileAccess: () => vscode.env.uiKind !== vscode.UIKind.Web,
+    openText: (resource) => {
+      if (overlay && !resource.includes("://") && path.resolve(resource) === path.resolve(overlay.path)) return overlay.text;
+      if (overlay && resource === overlay.path) return overlay.text;
+      const doc = vscode.workspace.textDocuments.find((item) => {
+        if (!resource.includes("://") && item.uri.scheme === "file") return path.resolve(item.uri.fsPath) === path.resolve(resource);
+        return item.uri.toString() === resource;
+      });
+      return doc?.getText();
+    },
+    log: (level, message) => {
+      if (level === "error") output.error(message);
+      else if (level === "warn") output.warn(message);
+      else output.info(message);
+    },
+    resolveBinary: async () => {
+      const found = await locator.get();
+      if (!found.ok) return { bin: null, detail: found.detail };
+      return { bin: found.bin, version: found.version };
+    },
+  });
 }
 
 function foreignOf(document: vscode.TextDocument): ForeignTemplate[] {
-  return linkImports(document.getText(), document.uri.fsPath, readD2t({ path: document.uri.fsPath, text: document.getText() })).foreign;
+  const id = resourceId(document.uri);
+  return linkImports(document.getText(), id, undefined, extensionHost({ path: id, text: document.getText() })).foreign;
 }
 
 async function writeDiagram(
@@ -322,28 +345,41 @@ async function writeDiagram(
   signal: AbortSignal,
   buffer?: string,
 ): Promise<string[] | undefined> {
-  const info = fs.lstatSync(uri.fsPath);
-  if (info.isSymbolicLink()) {
-    diagnostics.set(uri, [note(uri, "d2t skips symbolic links")]);
+  if (uri.scheme === "file") {
+    let info: fs.Stats;
+    try {
+      info = fs.lstatSync(uri.fsPath);
+    } catch {
+      diagnostics.set(uri, [note(uri, "This host cannot read files")]);
+      return [];
+    }
+    if (info.isSymbolicLink()) {
+      diagnostics.set(uri, [note(uri, "d2t skips symbolic links")]);
+      return [];
+    }
+  }
+  const source = buffer ?? (uri.scheme === "file" ? fs.readFileSync(uri.fsPath, "utf8") : undefined);
+  if (source === undefined) {
+    diagnostics.set(uri, [note(uri, "This host cannot read files")]);
     return [];
   }
-  const source = buffer ?? fs.readFileSync(uri.fsPath, "utf8");
   if (source.length > MAX_SOURCE_BYTES) {
     diagnostics.set(uri, [note(uri, `Source exceeds ${MAX_SOURCE_BYTES} bytes`)]);
     return [];
   }
-  const dest = siblingInsideWorkspace(uri.fsPath);
-  if (!dest) {
-    diagnostics.set(uri, [note(uri, "d2t only writes a sibling .d2 inside the open workspace")]);
-    return [];
-  }
-  const readFile = readD2t({ path: uri.fsPath, text: source });
-  const result = styledResult(compile(source, { banner: settings().get<boolean>("banner", true), filename: uri.fsPath, readFile }), {
-    filename: uri.fsPath,
+  const id = resourceId(uri);
+  const host = extensionHost({ path: id, text: source });
+  const result = styledResult(compile(source, { banner: settings().get<boolean>("banner", true), filename: id, host }), {
+    filename: id,
     source,
-    readFile,
+    host,
   });
+  const dest = uri.scheme === "file" ? siblingInsideWorkspace(uri.fsPath) : null;
   const diags = result.diagnostics.map((d) => toDiagnostic(d));
+  if (!dest) {
+    diagnostics.set(uri, [...diags, note(uri, "d2t only writes a sibling .d2 inside the open workspace")]);
+    return result.dependencies;
+  }
   const name = path.basename(uri.fsPath);
   if (result.templateOnly && result.ok) {
     diagnostics.set(uri, diags);
@@ -504,7 +540,8 @@ class TemplateLens implements vscode.CodeLensProvider {
   provideCodeLenses(document: vscode.TextDocument): vscode.CodeLens[] {
     if (document.languageId !== "d2t") return [];
     const lenses: vscode.CodeLens[] = [];
-    const linked = linkImports(document.getText(), document.uri.fsPath, readD2t({ path: document.uri.fsPath, text: document.getText() }));
+    const id = resourceId(document.uri);
+    const linked = linkImports(document.getText(), id, undefined, extensionHost({ path: id, text: document.getText() }));
     for (const site of templateSites(document.getText(), linked.foreign)) {
       const range = new vscode.Range(document.positionAt(site.start), document.positionAt(site.end));
       if (site.definition < 0) {
@@ -527,7 +564,8 @@ class TemplateLens implements vscode.CodeLensProvider {
 class TemplateHover implements vscode.HoverProvider {
   provideHover(document: vscode.TextDocument, position: vscode.Position): vscode.Hover | null {
     const offset = document.offsetAt(position);
-    const linked = linkImports(document.getText(), document.uri.fsPath, readD2t({ path: document.uri.fsPath, text: document.getText() }));
+    const id = resourceId(document.uri);
+    const linked = linkImports(document.getText(), id, undefined, extensionHost({ path: id, text: document.getText() }));
     const site = templateSites(document.getText(), linked.foreign).find((item) => offset >= item.start && offset < item.end);
     if (!site) return null;
     const body = site.expanded.trim() || "(empty)";
@@ -540,8 +578,10 @@ class TemplateHover implements vscode.HoverProvider {
 class D2Completion implements vscode.CompletionItemProvider {
   provideCompletionItems(document: vscode.TextDocument, position: vscode.Position): vscode.CompletionItem[] {
     const offset = document.offsetAt(position);
-    const linked = linkImports(document.getText(), document.uri.fsPath, readD2t({ path: document.uri.fsPath, text: document.getText() }));
-    return suggest(document.getText(), offset, { filename: document.uri.fsPath, readFile: readD2t({ path: document.uri.fsPath, text: document.getText() }) }, linked.foreign).map((item) => {
+    const id = resourceId(document.uri);
+    const host = extensionHost({ path: id, text: document.getText() });
+    const linked = linkImports(document.getText(), id, undefined, host);
+    return suggest(document.getText(), offset, { filename: id, host }, linked.foreign).map((item) => {
       const kind =
         item.kind === "id"
           ? vscode.CompletionItemKind.Variable

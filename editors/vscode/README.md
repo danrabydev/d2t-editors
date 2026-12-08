@@ -124,6 +124,8 @@ app,: Application {
 
 `...@templates.d2t` spreads another `.d2t`. Its templates are offered after `[[`, and editing that file recompiles this one. A template in this file hides an imported one of the same name. D2 imports (`...@colors.d2`, `box: @box.d2`) are left for `d2`. A file that is only templates writes no `.d2`.
 
+Imports may read any open workspace folder, so a multi-root workspace can share a template file across folders. An absolute or UNC path is allowed only inside `d2t.sharedRoots`. A host that cannot read files reports that on the import line.
+
 <!-- example: imports -->
 <!-- files: templates.d2t app.d2t -->
 <!-- contains: shape: hexagon -->
@@ -386,6 +388,7 @@ d2t does not claim the `d2` language. Install a D2 extension such as `d2lang.d2l
 | `d2t.validate` | `true` | Run `d2 validate` before writing. |
 | `d2t.format.enable` | `true` | Offer Format Document. |
 | `d2t.d2Path` | `d2` | Absolute path to `d2`, or `d2` on `PATH`. Set per machine. |
+| `d2t.sharedRoots` | none | Extra absolute, UNC, or URI folders imports may read. User, machine, or policy settings only. Ignored in an untrusted workspace. |
 | `d2t.snippetsForD2Files` | `true` | Color, icon, and class snippets in `.d2` files. |
 | `d2t.enableForD2Files` | `false` | Rename, completion, and format on `.d2` files. |
 

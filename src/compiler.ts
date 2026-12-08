@@ -17,6 +17,7 @@
  */
 
 import { CalcError, resolveCalc } from "./calc.ts";
+import type { Host } from "./host.ts";
 import { linkImports, type ReadFile } from "./imports.ts";
 import { expandTemplates, locate } from "./templates.ts";
 
@@ -83,8 +84,13 @@ export interface CompileOptions {
   banner?: boolean;
   /** Filename used in the banner, diagnostics, and .d2t import paths. */
   filename?: string;
-  /** Reads an absolute .d2t path while resolving `...@file.d2t`. */
+  /** Reads an absolute .d2t path while resolving `...@file.d2t`. Ignored when `host` is set. */
   readFile?: ReadFile;
+  /**
+   * File access, path operations, and import roots. When set, the core reads
+   * imports through this host and does not derive a root from `filename`.
+   */
+  host?: Host;
 }
 
 const OPAQUE_KEYS = new Set(["vars", "classes", "layers", "scenarios", "steps"]);
@@ -1516,7 +1522,7 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
     };
   }
   const normalized = source.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-  const linked = linkImports(normalized, options.filename, options.readFile);
+  const linked = linkImports(normalized, options.filename, options.host ? undefined : options.readFile, options.host);
   const expansion = expandTemplates(linked.text, linked.foreign);
   const parser = new Parser(expansion.text);
   const entries = parser.parseEntries(false);

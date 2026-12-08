@@ -24,7 +24,7 @@ Refused:
 
 - Symbolic links, so a link cannot retarget a write
 - A path that would resolve outside the input root or the `--out` directory
-- A `...@file.d2t` import that resolves outside the project folder, after following symbolic links in the path. In the extension the folder is the workspace folder that holds the importing file. In the CLI it is `--import-root`, else the current directory when the input is inside it, else the input's own folder
+- A `...@file.d2t` import that resolves outside the allowed roots, after following symbolic links in the path. In the extension the roots are every open workspace folder (any URI scheme, so a web workspace has roots too). An absolute or UNC import is allowed only inside `d2t.sharedRoots`, which is read from user, machine, and policy settings, never from a workspace settings file, and is ignored in an untrusted workspace. In the CLI the root is `--import-root`, else the current directory when the input is inside it, else the input's own folder
 - Input over 1,000,000 bytes
 - Block nesting deeper than 64
 
