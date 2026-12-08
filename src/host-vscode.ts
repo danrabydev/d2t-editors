@@ -58,6 +58,7 @@ const vscodePath: HostPath = {
   resolve(from, spec) {
     if (toFs(from)) return fsHostPath.resolve(from, spec);
     if (absoluteSpec(spec) || uncSpec(spec)) return spec;
+    if (!isUri(from)) return fsHostPath.resolve(from, spec);
     return resolveUri(from, spec);
   },
   relative(root, resource) {

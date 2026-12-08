@@ -45,7 +45,7 @@ export function parseUri(value: string): UriParts | null {
 }
 
 export function isUri(value: string): boolean {
-  return /^[A-Za-z][A-Za-z0-9+.-]*:/.test(value);
+  return /^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(value);
 }
 
 function parentPath(path: string): string {

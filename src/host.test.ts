@@ -5,8 +5,9 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 import { createVsCodeHost } from "./host-vscode.ts";
-import { fsHostPath } from "./fs-resource.ts";
+import { fsHostPath, toFs } from "./fs-resource.ts";
 import { readResource, renderWith, sharedRootPaths, type Host, type Renderer } from "./host.ts";
+import { isUri } from "./resource-path.ts";
 import { createNodeHost } from "./host-node.ts";
 import { runHostConformance, type HostLayout } from "./host-conformance.ts";
 
@@ -47,6 +48,29 @@ function rootsOf(layout: HostLayout) {
 
 runHostConformance("node", nodeHost);
 runHostConformance("vscode", vscodeHost);
+
+test("a Windows drive path is a filesystem path, not a URI", () => {
+  assert.equal(toFs("C:\\Users\\me\\app.d2t"), "C:\\Users\\me\\app.d2t");
+  assert.equal(isUri("C:\\Users\\me\\app.d2t"), false);
+  assert.equal(isUri("file:///C:/Users/me/app.d2t"), true);
+  assert.equal(isUri("vscode-vfs://github/owner/repo/a.d2t"), true);
+  if (process.platform !== "win32") return;
+  const root = "C:\\work\\proj";
+  const file = "C:\\work\\proj\\lib.d2t";
+  const host = createVsCodeHost({
+    folders: () => [{ uri: root }],
+    trusted: () => true,
+    sharedSources: () => ({}),
+    canRead: () => true,
+    fileAccess: () => false,
+    openText: (resource) => (resource === file ? "drive\n" : undefined),
+    log: () => undefined,
+    resolveBinary: async () => ({ bin: null }),
+  });
+  assert.equal(host.path.resolve(path.join(root, "app.d2t"), "lib.d2t"), file);
+  const rel = host.path.relative(host.roots()[0].uri, file);
+  assert.equal(rel === "lib.d2t" || rel.endsWith("\\lib.d2t"), true);
+});
 
 test("shared roots come from policy, then machine, then user, and never from a workspace", () => {
   assert.deepEqual(sharedRootPaths({ policy: ["/policy"], machine: ["/machine"], user: ["/user"], workspace: ["/workspace"], folder: ["/folder"] }, true), ["/policy"]);

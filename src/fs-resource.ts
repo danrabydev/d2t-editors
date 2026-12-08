@@ -17,7 +17,8 @@ export function toFs(resource: string): string | null {
       return null;
     }
   }
-  if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(resource)) return null;
+  // A Windows path is `C:\...`. Only a `scheme://` prefix is a non-file URI.
+  if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(resource)) return null;
   return resource;
 }
 

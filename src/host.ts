@@ -218,7 +218,7 @@ export function sharedRootPaths(sources: SharedRootSources, trusted: boolean): s
     if (typeof item !== "string") continue;
     const value = item.trim();
     if (!value) continue;
-    if (!absoluteSpec(value) && !uncSpec(value) && !/^[A-Za-z][A-Za-z0-9+.-]*:/.test(value)) continue;
+    if (!absoluteSpec(value) && !uncSpec(value) && !/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(value)) continue;
     out.push(value);
   }
   return out;
