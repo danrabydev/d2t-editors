@@ -164,9 +164,9 @@ function paintTree(
   const fullClasses = classesAt(board, -1, layer ? entryClasses : entry.classDefs);
   for (const step of steps) {
     const at = step.item.span?.start ?? 0;
-    const snap = carried ?? snapshotAt(board, layer ? emptyView() : entry, at, layer, useParserEdges);
+    const snap: LiveView = carried ?? snapshotAt(board, layer ? emptyView() : entry, at, layer, useParserEdges);
     if (!carried && layer) snap.classDefs = classesAt(board, at, entryClasses);
-    const parentRules = carriedRules ?? scope;
+    const parentRules: ScopeRules = carriedRules ?? scope;
     paintTree(model, step.item, snap, snap.classDefs, parentRules, input, importScopes, diagnostics, stylesheets, painted);
     const paintedStep = painted.get(step.index);
     carried = paintedStep ? cloneView(paintedStep.view) : snap;
@@ -209,28 +209,28 @@ function scopeFor(
   if (!board) return { rules: [], files: [] };
   if (board.kind === "base" && inherited) return inherited;
   const inheritedFiles = new Set(inherited?.files ?? []);
-  const files: { file: string; origin: RuleOrigin }[] = [];
+  const files: { file: string; origin: RuleOrigin; optional: boolean }[] = [];
   const scopeKey = board.name ?? "";
   if (board.kind === "base") {
     for (const file of input.imports ?? []) {
       if ((importScopes.get(scopeKey) ?? []).includes(file) || !placedImport(importScopes, file)) {
-        files.push({ file: siblingD2css(file), origin: "import" });
+        files.push({ file: siblingD2css(file), origin: "import", optional: true });
       }
     }
-    for (const file of importScopes.get(scopeKey) ?? []) files.push({ file: siblingD2css(file), origin: "import" });
+    for (const file of importScopes.get(scopeKey) ?? []) files.push({ file: siblingD2css(file), origin: "import", optional: true });
   } else {
-    for (const file of importScopes.get(scopeKey) ?? []) files.push({ file: siblingD2css(file), origin: "import" });
+    for (const file of importScopes.get(scopeKey) ?? []) files.push({ file: siblingD2css(file), origin: "import", optional: true });
   }
   if (input.filename) {
     for (const ref of board.stylesheets) {
       const abs = path.resolve(path.dirname(input.filename), ref.spec);
-      files.push({ file: abs, origin: "import" });
+      files.push({ file: abs, origin: "import", optional: false });
     }
   }
   if (board.kind === "base" && input.filename && !input.skipSiblingD2css) {
-    files.push({ file: siblingD2css(input.filename), origin: "sibling" });
+    files.push({ file: siblingD2css(input.filename), origin: "sibling", optional: true });
   }
-  const chosen: { file: string; origin: RuleOrigin }[] = [];
+  const chosen: { file: string; origin: RuleOrigin; optional: boolean }[] = [];
   const local = new Set<string>();
   for (const item of files) {
     if (inheritedFiles.has(item.file) || local.has(item.file)) continue;
@@ -243,7 +243,11 @@ function scopeFor(
   }
   for (const item of chosen) stylesheets.push(item.file);
   let inline: StyleRule[] = [];
-  if (board.kind === "base") inline = collectRules(board, input).filter((rule) => rule.origin === "file");
+  if (board.kind === "base") {
+    inline = collectRules({ boards: [board], imports: board.imports, diagnostics: [], strips: [], firstBoardAt: null }, input).filter(
+      (rule) => rule.origin === "file",
+    );
+  }
   else inline = rulesFromInline(board.inlineStyles, input.filename);
   const rules = [...(inherited?.rules ?? []), ...loaded.rules, ...inline];
   return { rules, files: [...inheritedFiles, ...chosen.map((item) => item.file)] };

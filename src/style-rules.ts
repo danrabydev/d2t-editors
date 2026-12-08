@@ -135,7 +135,7 @@ export function parseSelector(input: string): { ok: true; selectors: ParsedSelec
 
 function rulesFromFiles(paths: readonly string[], importCount: number, readFile: ReadFile | undefined): StyleRule[] {
   return readStylesheets(
-    paths.map((file, index) => ({ file, origin: index < importCount ? "import" : "sibling" })),
+    paths.map((file, index) => ({ file, origin: index < importCount ? "import" : "sibling", optional: true })),
     readFile,
   ).rules;
 }
@@ -147,12 +147,13 @@ export interface StylesheetRead {
 }
 
 /**
- * Read stylesheet files in order. A missing, refused, or symlinked file is a
- * warning. A `.d2css` file that imports another file is an error rule.
+ * Read stylesheet files in order. An explicit import that is missing, refused,
+ * or a symlink is a warning. A sibling sheet that is not there is skipped.
+ * A `.d2css` file that imports another file is an error rule.
  * The same path twice is the caller's concern.
  */
 export function readStylesheets(
-  files: readonly { file: string; origin: RuleOrigin }[],
+  files: readonly { file: string; origin: RuleOrigin; optional?: boolean }[],
   readFile: ReadFile | undefined,
 ): StylesheetRead {
   const warnings: StylesheetRead["warnings"] = [];
@@ -161,15 +162,18 @@ export function readStylesheets(
   for (const item of files) {
     const got = readFile(item.file);
     if (!got.ok) {
-      const why =
-        got.reason === "missing"
-          ? "no such file"
-          : got.reason === "symlink"
-            ? "symbolic links are not read"
-            : got.reason === "outside"
-              ? "the file is outside the project folder"
-              : "not a file";
-      warnings.push({ file: item.file, message: `${why}: ${item.file}` });
+      // A sibling sheet is optional. An explicit `stylesheet: @` import is not.
+      if (!item.optional) {
+        const why =
+          got.reason === "missing"
+            ? "no such file"
+            : got.reason === "symlink"
+              ? "symbolic links are not read"
+              : got.reason === "outside"
+                ? "the file is outside the project folder"
+                : "not a file";
+        warnings.push({ file: item.file, message: `${why}: ${item.file}` });
+      }
       continue;
     }
     if (d2cssImports(got.text)) {
