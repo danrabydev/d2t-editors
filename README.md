@@ -10,11 +10,7 @@ Dan Raby · [danrabydev/d2t-editors](https://github.com/danrabydev/d2t-editors)
 
 ## Trying it
 
-You need Node.js 22.18 or newer (type stripping). There is no install step. Save an example below as a `.d2t` file and compile it:
-
-```bash
-node d2t/bin/d2t.mjs compile diagram.d2t
-```
+You need Node.js 22.18 or newer (type stripping). There is no install step. Save an example below as a `.d2t` file, then compile it from the repository root. The commands are in [Command line](#command-line).
 
 `d2` is optional for compiling. When it's on `PATH` (or `D2_BIN` points at it), d2t runs `d2 validate` before it writes a `.d2` and skips the write if d2 reports an error. The VS Code extension has its own `d2t.d2Path` setting for this. `--render` needs `d2` either way.
 
@@ -24,7 +20,9 @@ The one-page reference is [editors/vscode/CHEATSHEET.md](editors/vscode/CHEATSHE
 
 A template is a piece of D2 you define once under `vars.templates` and reuse with `[[name]]`.
 
-<!-- image: templates -->
+![One service template is called on Web, API, and Database, and each shape renders as a filled hexagon.](https://raw.githubusercontent.com/danrabydev/d2t-editors/main/docs/images/templates.png)
+
+![The same three shapes before the template, as plain boxes, and after the service template, as filled hexagons.](https://raw.githubusercontent.com/danrabydev/d2t-editors/main/docs/images/templates-before-after.png)
 
 ```d2
 vars: {
@@ -51,7 +49,7 @@ Arguments follow the name. `[[link,api,db,"reads"]]` passes three positional arg
 
 Inside `vars`, a block string tagged `calc` is replaced with a literal at the end of compile, after imports and templates expand. Use `||calc ...||` when the expression itself contains `|`.
 
-<!-- image: calcs -->
+![darken, contrast, and lighten set the fills and the stroke. A missing name defaults the API width to 200.](https://raw.githubusercontent.com/danrabydev/d2t-editors/main/docs/images/calcs.png)
 
 ```d2
 vars: {
@@ -68,17 +66,17 @@ vars: {
 
 The arithmetic operators are `+ - * /`, with the usual precedence, and parentheses group. Comparisons (`== != < > <= >=`) are strict, so `1 == "1"` is false. `!` is boolean not. `&` and `|` return an operand the way `&&` and `||` do, and `c ? a : b` is conditional. `0`, `""`, a missing name, and `false` are falsy.
 
-Colors can be hex, a CSS color name, `rgb()`, `rgba()`, `hsl()`, `lighten(c, pct)`, `darken(c, pct)`, or `contrast(bg, fg, large)`. Write every color as a quoted `"#rrggbb"`, because a bare `#` would start a comment. `rgba` with alpha below 1 is an error; use `style.opacity`.
+Colors can be hex, a CSS color name, `rgb()`, `rgba()`, `hsl()`, `lighten(c, pct)`, `darken(c, pct)`, or `contrast(bg, fg, large)`. Every color is written as a quoted `"#rrggbb"`, because a bare `#` would start a comment. `rgba` with alpha below 1 is an error; use `style.opacity`.
 
 Durations are `ms` and `s`, and the result keeps the left operand's unit (`1s + 200ms` is `1.2s`). `/s` is a rate (`2/s`), and a rate and a duration cannot be mixed.
 
-An expression can be at most 1000 characters and 32 levels deep. Division by zero is an error. A whole number is written as an integer (`4 / 2` is `2`, not `2.0`). A `calc` block outside `vars` is left unchanged. `examples/calc.d2t` compiles to a diagram D2 0.10.1 accepts, including `icon.style.animated` values `2/s` and `1200ms`.
+An expression can be at most 1000 characters and 32 levels deep. Division by zero is an error. A whole number is written as an integer (`4 / 2` is `2`, not `2.0`). A `calc` block outside `vars` is left unchanged. [examples/calc.d2t](examples/calc.d2t) compiles to a diagram D2 0.10.1 accepts, including `icon.style.animated` values `2/s` and `1200ms`.
 
 ## Imports
 
 D2 imports are copied into the generated file unchanged, and `d2` resolves them.
 
-<!-- image: imports -->
+![app.d2t spreads shapes.d2t, calls its templates, and renders a hexagon API and a stacked Database.](https://raw.githubusercontent.com/danrabydev/d2t-editors/main/docs/images/imports.png)
 
 ```d2
 ...@colors.d2
@@ -109,7 +107,9 @@ A `.d2t` file that contains only templates, comments, and spreads of such files 
 
 After compile, d2t can append explicit D2 for rules you wrote. The pass reads finished plain D2. It doesn't create classes or globs, and it isn't CSS: there is no specificity and no `!important`. The last matching rule wins.
 
-<!-- image: styles -->
+![theme.d2css fills the hexagon and the cylinder and paints the queries edge.](https://raw.githubusercontent.com/danrabydev/d2t-editors/main/docs/images/styles-stylesheet.png)
+
+![A $cylinder rule and a stylesheet block fill the shapes and color the queries edge.](https://raw.githubusercontent.com/danrabydev/d2t-editors/main/docs/images/styles-inline.png)
 
 Rules can live in four places. A `.d2t` file may use a `stylesheet` block, a `$selector` block, a sibling `.d2css` (`index.d2t` and `index.d2` both use `index.d2css` in that file's own directory), or `stylesheet: @path/to/file.d2css`. A plain `.d2` file uses the sibling `.d2css` and `@` imports. Several `@` imports are allowed, and a line that starts with `#` comments one out.
 
@@ -185,13 +185,13 @@ A path that is not in the diagram is skipped, so declaration order stays as you 
 
 Stylesheets follow D2 inheritance: they flow wherever D2 classes and vars flow. A layer starts with no shapes, then receives the parent board's rules plus its own, and those rules apply only to the layer's own shapes. A scenario inherits the parent board's shapes and rules, then adds its own. A step continues the previous step in source order. Sibling scenarios do not see each other. A rule written in a layer does not style the root.
 
-<!-- image: board-styling -->
+![The circle rule paints the root and the night layer. Quiet fades API. Step 2 keeps the orange fill and adds a blue Log.](https://raw.githubusercontent.com/danrabydev/d2t-editors/main/docs/images/styles-boards.png)
 
 Shapes declared before the first board are written at `# d2t:styles` just above that board. A shape declared after a board gets its own `# d2t:styles` block later, before the next board that should see it, or at the bottom when no later board should. With no boards, the one block is at the bottom. Inside a board, each block sits after that board's own shapes and before a nested board.
 
 The root and each layer get every matching write. A scenario or step gets only the values that differ from the board it inherits. A value that a rule used to set, and that nothing else supplies, is cleared with `null`. A value that came from a D2 class is left for D2. A shape or connection deleted in that board is not written again. If two live connections share an index, that write is skipped and a warning is reported, because D2 would style both. Content you write after the first board is not visible to boards that appear before it, and d2t warns about that.
 
-`examples/style/` has a sibling `.d2css` and `examples/style/boards.d2t`, which imports a stylesheet and styles a layer. In VS Code, `.d2css` files also get syntax highlighting, a built-in formatter, and their own file icon.
+[examples/style/](examples/style/) has a sibling `.d2css` and [examples/style/boards.d2t](examples/style/boards.d2t), which imports a stylesheet and styles a layer. In VS Code, `.d2css` files also get syntax highlighting, a built-in formatter, and their own file icon.
 
 ## Stable ids
 
@@ -237,7 +237,15 @@ app.api.auth -> app.api.users
 app.api.users -> app.db
 ```
 
-Move `db` under `api` by editing one parent (`db,api`). The connections don't change. Children may be declared before their parents. Each declaration is written where it appeared, with the path filled in. They are not folded into a single nested block, because declaration order changes globs and layout.
+The same kind of key, rendered. Authentication stays inside API, and the reads connection still reaches Database:
+
+![Comma keys nest Authentication under API, and the reads connection still reaches Database.](https://raw.githubusercontent.com/danrabydev/d2t-editors/main/docs/images/stable-ids.png)
+
+Move `db` under `api` by editing one parent (`db,api`). The connections don't change.
+
+![Database sits beside API when its parent is app, and inside API when its parent is api. Both connections say api to db.](https://raw.githubusercontent.com/danrabydev/d2t-editors/main/docs/images/relocate.png)
+
+Children may be declared before their parents. Each declaration is written where it appeared, with the path filled in. They are not folded into a single nested block, because declaration order changes globs and layout.
 
 Quote the whole key when an id needs spaces or punctuation. The comma still separates the id and the parent inside the quotes. A root id with a space has an empty parent. A child names that parent after the comma, and the parent is declared first. A quote that ends before the comma (`"my app",api`) is not valid D2.
 
@@ -258,7 +266,7 @@ Files that never use a comma key are copied through unchanged.
 
 What the compiler does with the awkward cases:
 
-<!-- image: diagnostics -->
+![The editor underlines a missing parent, a parent mismatch, and an extra key component, and lists them as problems.](https://raw.githubusercontent.com/danrabydev/d2t-editors/main/docs/images/editor-diagnostics.png)
 
 | Condition | Result |
 | --- | --- |
@@ -277,13 +285,13 @@ The CLI does not write the `.d2` when there are errors, so a bad save can't clob
 
 ## Command line
 
-The CLI compiles files, and it can also watch a folder and recompile when something changes.
+The CLI compiles files, and it can also watch a folder and recompile when something changes. Run these from the repository root, where `bin/d2t.mjs` lives:
 
 ```bash
-node d2t/bin/d2t.mjs compile diagram.d2t
-node d2t/bin/d2t.mjs compile ./diagrams --map
-node d2t/bin/d2t.mjs watch ./diagrams
-node d2t/bin/d2t.mjs watch ./diagrams --render --layout elk
+node bin/d2t.mjs compile diagram.d2t
+node bin/d2t.mjs compile ./diagrams --map
+node bin/d2t.mjs watch ./diagrams
+node bin/d2t.mjs watch ./diagrams --render --layout elk
 ```
 
 | Command | Effect |
@@ -301,10 +309,10 @@ node d2t/bin/d2t.mjs watch ./diagrams --render --layout elk
 A piped compile reads stdin and writes stdout:
 
 ```bash
-node d2t/bin/d2t.mjs compile < diagram.d2t > diagram.d2
+node bin/d2t.mjs compile < diagram.d2t > diagram.d2
 ```
 
-Unzip the preprocessor and run it with Node 22.18 or newer, with no install step:
+From the repository root, with Node 22.18 or newer and no install step:
 
 ```bash
 node bin/d2t.mjs watch .
@@ -320,7 +328,7 @@ Install **d2t** from the Extensions view as a pre-release (**Install Pre-Release
 
 **d2t: Open Preview to the Side** (or the button in the editor title) compiles the open `.d2t` in memory and renders it. Nothing is written. It renders with the installed `d2`, or with the bundled SVG renderer when that program is missing or fails to start. It refreshes as you type, when an imported `.d2t` or `.d2` changes, or when a sibling or imported `.d2css` changes. Saving that `.d2css` also recompiles the diagram.
 
-<!-- image: preview -->
+![The VS Code preview shows Fit, zoom, Refresh, and Save SVG beside the source and the rendered diagram.](https://raw.githubusercontent.com/danrabydev/d2t-editors/main/docs/images/editor-preview.png)
 
 The preview has zoom (toolbar, Ctrl/Cmd with the wheel or `+` `-` `0`, Fit, 100%), pan (drag, scrollbars, arrow keys), a Refresh button and command (**d2t: Refresh Preview**), and **Save SVG**. Zoom and pan stay put across refreshes. It honors `vars: { d2-config: { ... } }` (theme, dark theme, layout engine, pad, sketch, center) from the file or its imports, and picks the light or dark theme to match VS Code. It needs a trusted workspace.
 
@@ -336,7 +344,7 @@ Settings: `d2t.compileOn` (`off`, `save`, `change`; default `off`), `d2t.watch`,
 
 The extension highlights `.d2t`, and rename (`F2`) follows parsed tokens. Parent ids are part of the symbol: renaming `api` updates `api,app`, `auth,api`, `api -> users`, and `near: api`. It does not touch `api2` or the word `api` inside a label.
 
-<!-- image: rename -->
+![Renaming api to gateway updates the declaration, the parent, near, and the connection. The labels stay API and Authentication.](https://raw.githubusercontent.com/danrabydev/d2t-editors/main/docs/images/editor-rename.png)
 
 The extension doesn't claim the `d2` language. Install a D2 extension such as `d2lang.d2lang` for `.d2` files, and set `d2t.enableForD2Files` to also get d2t's rename, completion, and format there.
 
@@ -344,7 +352,7 @@ The extension doesn't claim the `d2` language. Install a D2 extension such as `d
 
 The extension ships snippets for colors (`colorvar-blue`, `palettevar-blue`, `color-darkblue`, `all-color-vars`, `color-legend`), every icon at icons.d2lang.com (`icon-...`, `iconclass-...`, `all-icon-classes`, `all-icon-classes-aws`, `icon-legend`), classes (`classes`, `class`, `nodeclass`), and templates (`templates`, `template`, `[[`, `param`, `edgeparam`, `import`, `linkclass`, `pattern-service`, `pattern-link`).
 
-<!-- image: snippets -->
+![Typing [[ offers the service and store templates. Typing pattern offers the pattern-service and pattern-link snippets.](https://raw.githubusercontent.com/danrabydev/d2t-editors/main/docs/images/editor-snippets.png)
 
 The template snippets are `.d2t` only. The rest are also offered in `.d2` (setting `d2t.snippetsForD2Files`, default on). The color scheme and the full list are in [editors/vscode/README.md](editors/vscode/README.md#snippets).
 
@@ -362,7 +370,7 @@ File bugs and feature requests in [Issues](https://github.com/danrabydev/d2t-edi
 
 ## Examples
 
-`examples/` has the nested paper sample, a flat declaration list, a relocation, styles, templates, nested templates, `[[name, arg, ...]]` arguments, a template used as a class, `examples/import.d2t` spreading `examples/templates.d2t`, `examples/calc.d2t` computing colors, width, and connection timing, and `examples/style/` for the stylesheet pass. From this directory:
+[examples/](examples/) has the nested paper sample, a flat declaration list, a relocation, styles, templates, nested templates, `[[name, arg, ...]]` arguments, a template used as a class, [examples/import.d2t](examples/import.d2t) spreading [examples/templates.d2t](examples/templates.d2t), [examples/calc.d2t](examples/calc.d2t) computing colors, width, and connection timing, and [examples/style/](examples/style/) for the stylesheet pass. From the repository root:
 
 ```bash
 node bin/d2t.mjs compile examples --no-banner

@@ -22,7 +22,9 @@ The [cheatsheet](CHEATSHEET.md) is one page of syntax, selectors, calc, commands
 
 A template is a piece of D2 you write once in `vars.templates` and reuse. `[[service]]` inserts the body of `vars.templates.service`.
 
-<!-- image: templates -->
+![One service template is called on Web, API, and Database, and each shape renders as a filled hexagon.](../../docs/images/templates.png)
+
+![The same three shapes before the template, as plain boxes, and after the service template, as filled hexagons.](../../docs/images/templates-before-after.png)
 
 <!-- example: templates contains=shape: hexagon -->
 ```d2t
@@ -53,7 +55,7 @@ Each call has a link that jumps to its template. If the template was imported, t
 
 `...@templates.d2t` spreads another `.d2t` into this one. Its templates are offered after `[[`, and editing that file recompiles this one.
 
-<!-- image: imports -->
+![app.d2t spreads shapes.d2t, calls its templates, and renders a hexagon API and a stacked Database.](../../docs/images/imports.png)
 
 <!-- example: imports -->
 <!-- files: templates.d2t app.d2t -->
@@ -85,7 +87,7 @@ Imports may read any open workspace folder, so a multi-root workspace can share 
 
 In `vars`, a `|calc ...|` block becomes a literal when the file compiles. `${name}` works inside that block. Outside it, `${name}` is left for D2, so `style.fill: ${fill}` reads the var d2 already knows. A missing name is empty. Use `||calc ...||` when the expression itself contains `|`.
 
-<!-- image: calcs -->
+![darken, contrast, and lighten set the fills and the stroke. A missing name defaults the API width to 200.](../../docs/images/calcs.png)
 
 <!-- example: calc contains=style.fill: ${fill} -->
 ```d2t
@@ -111,7 +113,9 @@ A bad expression doesn't hang the preview. You get one error in the Problems pan
 
 Rules fill in `style` and other fields after the file compiles, so you can keep colors and strokes out of the diagram itself. A value you wrote on that shape or connection beats a rule. A rule beats a value that came from a class. A glob you wrote beats a rule. The last matching rule wins. A rule cannot set `shape` or `class`.
 
-<!-- image: styles -->
+![theme.d2css fills the hexagon and the cylinder and paints the queries edge.](../../docs/images/styles-stylesheet.png)
+
+![A $cylinder rule and a stylesheet block fill the shapes and color the queries edge.](../../docs/images/styles-inline.png)
 
 Put rules in any of these places. `index.d2t` and `index.d2` both read `index.d2css` in the same directory.
 
@@ -282,7 +286,7 @@ app.api: {
 
 Stylesheets follow D2 inheritance: they flow wherever D2 classes and vars flow. Imported diagrams contribute their sibling `.d2css` first, then `@` imports, then this file's sibling, then rules in the file. A layer starts with no shapes and applies the parent's rules, plus its own, only to shapes it declares. A scenario inherits the parent board and adds its own rules. A step continues the previous step. A rule in a layer does not style the root.
 
-<!-- image: board-styling -->
+![The circle rule paints the root and the night layer. Quiet fades API. Step 2 keeps the orange fill and adds a blue Log.](../../docs/images/styles-boards.png)
 
 [examples/style/app.d2t](examples/style/app.d2t) is a short diagram with a sibling [app.d2css](examples/style/app.d2css). [examples/style/boards.d2t](examples/style/boards.d2t) imports [theme.d2css](examples/style/theme.d2css) and styles a layer.
 
@@ -347,7 +351,7 @@ A child names its parent after that comma. Declare the parent first.
 
 The preview compiles the open `.d2t` in memory and renders it. Nothing is written. It uses the installed `d2` when that program can be started, and otherwise the bundled SVG renderer (D2 v0.10.1). It refreshes as you type, when an imported `.d2t` or `.d2` changes, and when a sibling or imported `.d2css` changes. Saving that `.d2css` refreshes the preview. You do not have to edit the `.d2t` first.
 
-<!-- image: preview -->
+![The VS Code preview shows Fit, zoom, Refresh, and Save SVG beside the source and the rendered diagram.](../../docs/images/editor-preview.png)
 
 The preview needs a trusted workspace. In Restricted Mode, d2t still compiles, never runs `d2`, and does not load the bundled renderer, so the preview, validate, and `.d2t` format are off. Formatting a `.d2css` file does not run `d2`, so it stays available. **d2t: Check d2 Installation** shows which `d2` was found. **d2t: Refresh Preview** renders again and looks for `d2` again, which helps right after you install it. PNG and PDF export need the `d2` binary.
 
@@ -377,7 +381,7 @@ app,: Application {
 
 Errors reach you in a few places.
 
-<!-- image: diagnostics -->
+![The editor underlines a missing parent, a parent mismatch, and an extra key component, and lists them as problems.](../../docs/images/editor-diagnostics.png)
 
 An error in the preview leaves the last diagram on screen, dimmed, and adds a Problems entry. A file that is still being typed reports the error and returns. The preview does not freeze. A bad `calc` expression gives one error in the Problems panel, and the preview shows that message.
 
@@ -395,7 +399,7 @@ Format Document on a `.d2css` file is built in. It does not run `d2`, so it work
 
 Rename (`F2`) follows the parsed id. Renaming `api` updates `api,app`, `auth,api`, `api -> users`, and `near: api`. It does not change `api2` or the word `api` inside a label.
 
-<!-- image: rename -->
+![Renaming api to gateway updates the declaration, the parent, near, and the connection. The labels stay API and Authentication.](../../docs/images/editor-rename.png)
 
 d2t does not claim the `d2` language. Install a D2 extension such as `d2lang.d2lang` for `.d2` files. `d2t.snippetsForD2Files` (default on) offers the color, icon, and class snippets there. `d2t.enableForD2Files` (default off) also gives `.d2` files d2t's rename, completion, and format.
 
@@ -403,7 +407,7 @@ d2t does not claim the `d2` language. Install a D2 extension such as `d2lang.d2l
 
 Type the prefix, then Tab. Snippets work in `.d2t`. The color, icon, and class snippets are also offered in `.d2` files when a D2 extension provides the language. Template snippets are `.d2t` only.
 
-<!-- image: snippets -->
+![Typing [[ offers the service and store templates. Typing pattern offers the pattern-service and pattern-link snippets.](../../docs/images/editor-snippets.png)
 
 | Prefix | Inserts |
 | --- | --- |
