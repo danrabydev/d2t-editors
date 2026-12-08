@@ -44,6 +44,8 @@ export function confineReader(root: string | undefined, read: ReadFile): ReadFil
  * is refused) and then a normal open. A symlink that replaces the file
  * between those two calls can still be followed. The descriptor path is not
  * available, so the confinement check uses `realpath` of the requested path.
+ * macOS has `O_NOFOLLOW`, but `/dev/fd/N` often names the descriptor rather
+ * than the file, so the same path check is used there.
  */
 export function readConfinedFile(file: string, roots: readonly string[]): { ok: true; text: string } | { ok: false; reason: "missing" | "symlink" | "directory" | "outside" } {
   let st: fs.Stats;
@@ -77,10 +79,11 @@ export function readConfinedFile(file: string, roots: readonly string[]): { ok: 
 
 function descriptorPath(fd: number, fallback: string): string {
   try {
-    if (process.platform === "linux") return fs.readlinkSync(`/proc/self/fd/${fd}`);
-    if (process.platform === "darwin") return fs.realpathSync(`/dev/fd/${fd}`);
+    const linked = process.platform === "linux" ? fs.readlinkSync(`/proc/self/fd/${fd}`) : process.platform === "darwin" ? fs.realpathSync(`/dev/fd/${fd}`) : "";
+    // macOS often resolves the descriptor to `/dev/fd/N` itself, which is not the file.
+    if (linked && !linked.startsWith("/dev/") && !linked.startsWith("/proc/")) return linked;
   } catch {
-    /* use the path checked before the open */
+    /* use the path that was opened */
   }
   return fallback;
 }
