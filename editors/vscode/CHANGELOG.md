@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- feat: the preview shows a board tree and renders the root board of a multi-board file
 - feat: import a `.d2css` with `stylesheet: @file`, and style layers, scenarios, and steps
 - feat: a class selector also styles connections that have that class
 - feat: stylesheet output is one block per shape or connection, with style nested
