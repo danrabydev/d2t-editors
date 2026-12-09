@@ -1,5 +1,5 @@
-import path from "node:path";
 import type { Diagnostic } from "./compiler.ts";
+import { importPath } from "./import-path.ts";
 import { readReasonText, readResource, type Host } from "./host.ts";
 import { locate, peelTemplates, type ForeignTemplate } from "./templates.ts";
 
@@ -64,7 +64,7 @@ export function linkImports(source: string, filename: string | undefined, readFi
     const at = hit?.start ?? 0;
     return blank([diag(source, at, hit ? hit.end - at : 1, "error", "A .d2t import needs a filename so its path can be resolved")]);
   }
-  const root = host ? host.path.normalize(filename) : path.resolve(filename);
+  const root = host ? host.path.normalize(filename) : importPath.normalize(filename);
   const loaded = loadText(root, source, [root], new Map(), readFile, host, 0);
   const replaced = applyHits(source, loaded.replacements);
   return {
@@ -85,7 +85,7 @@ function loadText(file: string, text: string, stack: string[], cache: Map<string
   const imports: string[] = [];
   const incoming: ForeignTemplate[] = [];
   const replacements: { start: number; end: number; insert: string }[] = [];
-  const base = (item: string) => (host ? host.path.basename(item) : path.basename(item));
+  const base = (item: string) => (host ? host.path.basename(item) : importPath.basename(item));
   if (depth > MAX_DEPTH) {
     diagnostics.push(diag(text, 0, 1, "error", "Import nesting exceeds 32"));
   }
@@ -102,7 +102,7 @@ function loadText(file: string, text: string, stack: string[], cache: Map<string
       resolved = read.resource;
       got = read.result;
     } else {
-      resolved = path.resolve(path.dirname(file), hit.spec);
+      resolved = importPath.resolve(file, hit.spec);
       got = (readFile as ReadFile)(resolved);
     }
     if (stack.includes(resolved)) {

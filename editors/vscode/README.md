@@ -16,6 +16,8 @@ The examples below use d2t's id syntax. `api,app: API` declares a shape with the
 4. Open the preview: the preview button in the editor title, or **d2t: Open Preview to the Side**.
 5. Write the `.d2` when you want it: **d2t: Compile File**. With the default setting, saving the `.d2t` does not write a `.d2`.
 
+The extension also runs in VS Code for the Web, including vscode.dev and github.dev. Highlighting, completion, rename, hover, snippets, compiler diagnostics, and `.d2css` format work there. **d2t: Compile File** writes the sibling `.d2` through the workspace file system. The `d2` program is not available in the browser yet, so validate, `.d2t` format, and the preview say so instead of failing.
+
 The [cheatsheet](CHEATSHEET.md) is one page of syntax, selectors, calc, commands, and settings. [Download the PDF](https://github.com/danrabydev/d2t-editors/raw/main/docs/d2t-cheatsheet.pdf).
 
 ## Templates

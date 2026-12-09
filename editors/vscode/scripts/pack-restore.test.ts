@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { packagedImageUrl } from "../pack.mjs";
+import { nodeBuiltinsIn, packagedImageUrl } from "../pack.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const readme = join(root, "editors/vscode/README.md");
@@ -31,4 +31,12 @@ test("readme image paths reject absolute files and non-https schemes", () => {
     `https://raw.githubusercontent.com/danrabydev/d2t-editors/v${version}/docs/d2t-demo.gif`,
   );
   assert.equal(packagedImageUrl("https://example.com/a.gif"), null);
+});
+
+test("the browser bundle check flags Node built-in imports", () => {
+  assert.deepEqual(nodeBuiltinsIn('const fs = require("node:fs");'), ['require("node:fs"']);
+  assert.deepEqual(nodeBuiltinsIn('import path from "path";'), ['from "path"']);
+  assert.deepEqual(nodeBuiltinsIn('await import("node:child_process");'), ['import("node:child_process"']);
+  assert.deepEqual(nodeBuiltinsIn('import "node:worker_threads";'), ['import "node:worker_threads"']);
+  assert.deepEqual(nodeBuiltinsIn("a comment about node:fs is not an import"), []);
 });

@@ -70,18 +70,20 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "In Restricted Mode d2t still compiles .d2t files and offers its editor features, but it never runs d2 and does not load the bundled WASM renderer, so the preview, validate, and .d2t format are off. Formatting .d2css does not run d2 and stays available.",
+      "description": "In Restricted Mode d2t still compiles .d2t files and offers its editor features, but it never runs d2 and does not load the bundled WASM renderer, so the preview, validate, and .d2t format are off. Formatting .d2css does not run d2 and stays available. d2t.compileOn is restricted, so a workspace cannot turn sibling writes on.",
       "restrictedConfigurations": [
         "d2t.d2Path",
-        "d2t.sharedRoots"
+        "d2t.sharedRoots",
+        "d2t.compileOn"
       ]
     },
     "virtualWorkspaces": {
       "supported": "limited",
-      "description": "d2t writes a sibling .d2 file, so compile, watch, and .d2t format need a real file system. Highlighting, completion, rename, and .d2css format work on virtual files."
+      "description": "Highlighting, completion, rename, hover, snippets, compiler diagnostics, and .d2css format work on virtual files. In VS Code for the Web, compile writes a sibling .d2 through the workspace file system when that file system allows writes. On the desktop, compile and watch still need a real file system. Validate, .d2t format, and the preview need the d2 program and are not available in the browser yet."
     }
   },
   "main": "./dist/extension.js",
+  "browser": "./dist/extension.browser.js",
   "activationEvents": [
     "workspaceContains:**/*.d2t",
     "onLanguage:d2"
@@ -385,6 +387,7 @@
     "@types/node": "22.20.7",
     "@types/vscode": "1.85.0",
     "@vscode/test-electron": "3.1.0",
+    "@vscode/test-web": "0.0.81",
     "@vscode/vsce": "4.1.1",
     "esbuild": "0.28.2",
     "ovsx": "1.4.0",
@@ -393,6 +396,7 @@
   "scripts": {
     "build": "node pack.mjs",
     "typecheck": "tsc -p tsconfig.json",
-    "test:host": "node --experimental-strip-types test/host/run.ts"
+    "test:host": "node --experimental-strip-types test/host/run.ts",
+    "test:web": "node test/web/run.mjs"
   }
 }

@@ -67,9 +67,14 @@ interface RuleNode {
 
 type Node = CommentNode | RuleNode;
 
+/** UTF-8 length. Matches `Buffer.byteLength` for a JavaScript string, including in the browser bundle. */
+export function utf8ByteLength(text: string): number {
+  return new TextEncoder().encode(text).length;
+}
+
 /** `null` means do not edit the document. */
 export function formatD2css(text: string, options: D2cssFormatOptions): string | null {
-  if (Buffer.byteLength(text) > MAX_SOURCE_BYTES) return null;
+  if (utf8ByteLength(text) > MAX_SOURCE_BYTES) return null;
   const newline = options.newline ?? (text.includes("\r\n") ? "\r\n" : "\n");
   const resolved = { ...options, newline };
   const tree = parseDocument(text);

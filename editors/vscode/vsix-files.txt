@@ -10,6 +10,7 @@ dist/d2/node-esm/worker.js
 dist/d2/package.json
 dist/d2/wasm/d2.wasm
 dist/d2/wasm/wasm_exec.js
+dist/extension.browser.js
 dist/extension.js
 examples/block-strings.d2t
 examples/calc.d2t
