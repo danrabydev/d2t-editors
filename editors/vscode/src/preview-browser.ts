@@ -10,7 +10,7 @@ import { boardView, parseBoardTree } from "../../../src/board-tree.ts";
 import { compileFilled, withFilledReads } from "../../../src/compile-async.ts";
 import { diagnosticsFromReport, engineFiles, formatWithEngine } from "../../../src/d2-text.ts";
 import type { Host } from "../../../src/host.ts";
-import { inlineLocalIcons } from "../../../src/icon-inline.ts";
+import { iconResources, inlineLocalIcons } from "../../../src/icon-inline.ts";
 import { uriDirname } from "../../../src/resource-path.ts";
 import { MAX_SOURCE_BYTES } from "../../../src/compiler.ts";
 import { siblingD2css } from "../../../src/style-rules.ts";
@@ -18,6 +18,7 @@ import {
   applyColorScheme,
   isDarkThemeKind,
   parsePageMessage,
+  oversizedSvgMessage,
   previewHtml,
   REFRESH_DEBOUNCE_MS,
   svgBoardHotspots,
@@ -28,7 +29,7 @@ import {
   type ViewState,
 } from "./preview-core.ts";
 import { loadBrowserD2 } from "./d2-browser.ts";
-import { extensionHost, readThrough, resourceId, type ReadOverlay } from "./web-host.ts";
+import { extensionHost, readBytesThrough, readThrough, resourceId, type ReadOverlay } from "./web-host.ts";
 
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
@@ -179,8 +180,17 @@ class Panel {
       /* the diagram can still render without the tree */
     }
     const cwd = uriDirname(id);
+    const iconBytes = new Map<string, Uint8Array>();
+    for (const icon of iconResources(result.d2, id, host)) {
+      if (!icon.binary) continue;
+      const got = await readBytesThrough(host, icon.resource);
+      if (got) iconBytes.set(host.path.normalize(icon.resource), got);
+    }
     const prepared = await withFilledReads(host, (resource) => readThrough(host, resource, overlay), (filled) => {
-      const inlined = inlineLocalIcons(result.d2, id, filled);
+      const inlined = inlineLocalIcons(result.d2, id, filled, (resource) => filled.read(resource), (resource) => {
+        const got = iconBytes.get(filled.path.normalize(resource));
+        return got ? { ok: true, bytes: got } : { ok: false };
+      });
       const files = engineFiles({ read: filled.read, path: filled.path, roots: filled.roots, canRead: filled.canRead, log: filled.log }, inlined, cwd);
       return { inlined, files };
     });
@@ -188,6 +198,12 @@ class Panel {
     try {
       const svg = await engine.renderSVG({ fs: prepared.files.fs, inputPath: prepared.files.inputPath, options: { target: "" } });
       if (!svg.includes("<svg")) throw new Error("the bundled renderer did not return an SVG");
+      const tooBig = oversizedSvgMessage(encoder.encode(svg).byteLength);
+      if (tooBig) {
+        this.rendered = undefined;
+        this.post({ type: "error", text: tooBig });
+        return;
+      }
       this.rendered = svg;
       this.renders++;
       this.postSvg();

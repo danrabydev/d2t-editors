@@ -398,6 +398,7 @@ async function writeDiagram(
     return result.dependencies;
   }
   let blocked = !result.ok;
+  let bundledAfterWrite: (() => Promise<void>) | undefined;
   if (result.ok && settings().get<boolean>("validate", true)) {
     const found = await locator.get();
     showStatus(found);
@@ -408,20 +409,22 @@ async function writeDiagram(
         if (item.severity === "error") blocked = true;
       }
     } else if (found.reason !== "untrusted") {
-      reportUnavailable(found, false);
-      try {
-        const engine = await loadBundledD2();
-        if (engine.validate) {
+      // The sibling is written first. Validating with the bundled renderer can
+      // be slow, and a missing import in its file map must not drop the .d2.
+      noteBundledRenderer();
+      bundledAfterWrite = async () => {
+        try {
+          const engine = await loadBundledD2();
+          if (!engine.validate || signal.aborted) return;
           const files = engineFiles({ read: host.read, path: host.path, roots: host.roots, canRead: host.canRead, log: host.log }, result.d2, path.dirname(dest));
           const report = await engine.validate({ fs: files.fs, inputPath: files.inputPath });
-          for (const item of diagnosticsFromReport(report)) {
-            diags.push(toDiagnostic(item));
-            if (item.severity === "error") blocked = true;
-          }
+          if (signal.aborted) return;
+          const extra = diagnosticsFromReport(report).map((item) => toDiagnostic(item));
+          if (extra.length) diagnostics.set(uri, [...diags, ...extra]);
+        } catch (err) {
+          output.warn(err instanceof Error ? err.message : String(err));
         }
-      } catch (err) {
-        output.warn(err instanceof Error ? err.message : String(err));
-      }
+      };
     } else {
       reportUnavailable(found, false);
     }
@@ -438,6 +441,7 @@ async function writeDiagram(
     fs.writeFileSync(dest, next);
     output.info(`${name}: wrote ${path.basename(dest)}`);
   }
+  if (bundledAfterWrite) await bundledAfterWrite();
   return result.dependencies;
 }
 
@@ -670,7 +674,7 @@ class D2Formatter implements vscode.DocumentFormattingEditProvider {
         reportUnavailable(found, true);
         return [];
       }
-      reportUnavailable(found, true);
+      noteBundledRenderer();
       const formatted = await formatWithEngine(await loadBundledD2(), normalized);
       if (token.isCancellationRequested || document.isClosed || document.version !== version) return [];
       if (!formatted.ok) {
@@ -715,6 +719,16 @@ function showStatus(found?: D2Resolution) {
       : `Compiles on ${mode === "save" ? "save" : "change"}${settings().get<boolean>("watch", true) ? ", watching .d2t files" : ", open files only"}.`;
   status.text = "d2t";
   status.tooltip = found?.ok ? `d2 ${found.version} (${found.source}). ${what}` : `${what} Click to check the d2 installation.`;
+}
+
+let bundledNoteShown = false;
+
+/** One non-blocking note per session. Restricted Mode never reaches this. */
+function noteBundledRenderer() {
+  if (bundledNoteShown) return;
+  bundledNoteShown = true;
+  output.info("d2 was not found. Using the bundled renderer.");
+  void vscode.window.showInformationMessage("d2t: d2 was not found. Using the bundled renderer.");
 }
 
 function offerInstall(message: string, force: boolean) {

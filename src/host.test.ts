@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, lstatSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -103,6 +103,17 @@ runNonFileRootConformance("vscode", (root, open) =>
     resolveBinary: async () => ({ bin: null }),
   }),
 );
+
+test("a directory symlink and its real path are the same folder", () => {
+  if (process.platform === "win32") return;
+  const root = mkdtempSync(path.join(tmpdir(), "d2t-rel-"));
+  const real = path.join(root, "real");
+  mkdirSync(real);
+  writeFileSync(path.join(real, "a.d2t"), "a\n");
+  const link = path.join(root, "link");
+  symlinkSync(real, link, "dir");
+  assert.equal(fsHostPath.relative(link, path.join(real, "a.d2t")), "a.d2t");
+});
 
 test("a Windows drive path is a filesystem path, not a URI", () => {
   assert.equal(toFs("C:\\Users\\me\\app.d2t"), "C:\\Users\\me\\app.d2t");

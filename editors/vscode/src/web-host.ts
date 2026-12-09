@@ -5,7 +5,7 @@
 
 import * as vscode from "vscode";
 import { insideAnyRoot, type Host, type LogLevel, type ReadResult } from "../../../src/host.ts";
-import { createWorkspaceHost, readWorkspaceHost, type WorkspaceReader } from "../../../src/host-workspace.ts";
+import { containingRoot, createWorkspaceHost, readWorkspaceBytes, readWorkspaceHost, type WorkspaceReader } from "../../../src/host-workspace.ts";
 import { normalizeUri } from "../../../src/resource-path.ts";
 
 export interface ReadOverlay {
@@ -48,6 +48,14 @@ function textFor(resource: string, overlay?: ReadOverlay): string | undefined {
   if (overlay && normalizeUri(overlay.uri) === want) return overlay.text;
   const doc = vscode.workspace.textDocuments.find((item) => normalizeUri(item.uri.toString()) === want);
   return doc?.getText();
+}
+
+/** Raw bytes for a binary icon. Text reads stay on {@link readThrough}. */
+export async function readBytesThrough(host: Host, resource: string): Promise<Uint8Array | undefined> {
+  const root = containingRoot(host.roots(), resource);
+  if (!root) return undefined;
+  const got = await readWorkspaceBytes(reader, root, resource);
+  return got.ok ? got.bytes : undefined;
 }
 
 export async function readThrough(host: Host, resource: string, overlay?: ReadOverlay): Promise<ReadResult> {

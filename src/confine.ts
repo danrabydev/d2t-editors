@@ -9,7 +9,7 @@ const MAX_READ_BYTES = 1_000_000;
 export { escapesRoot };
 
 /** Resolve symlinks in the part of `file` that exists, and append the part that does not. */
-function realpathLoose(file: string): string {
+export function realpathLoose(file: string): string {
   const missing: string[] = [];
   let cur = path.resolve(file);
   for (;;) {

@@ -9,6 +9,8 @@ import {
   collectD2Deps,
   defaultSvgPath,
   isDarkThemeKind,
+  MAX_SVG_BYTES,
+  oversizedSvgMessage,
   parsePageMessage,
   parseRenderError,
   previewCsp,
@@ -21,6 +23,11 @@ import {
   svgSize,
 } from "../src/preview-core.ts";
 import { VIEW_EXPORTS, VIEW_JS } from "../src/preview-view.ts";
+
+test("an SVG over 8 MB is refused with the desktop message", () => {
+  assert.equal(oversizedSvgMessage(MAX_SVG_BYTES), undefined);
+  assert.equal(oversizedSvgMessage(MAX_SVG_BYTES + 1), "The diagram is larger than 8 MB, so it is not previewed");
+});
 
 const REAL_D2 = process.env.D2_BIN ?? [join(process.cwd(), ".tools", "d2")].find((p) => existsSync(p));
 const win = process.platform === "win32";

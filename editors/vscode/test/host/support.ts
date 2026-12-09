@@ -22,7 +22,7 @@ export function write(rel: string, text: string) {
 }
 
 export function remove(rel: string) {
-  fs.rmSync(abs(rel), { recursive: true, force: true });
+  fs.rmSync(abs(rel), { recursive: true, force: true, maxRetries: 8, retryDelay: 50 });
 }
 
 export const settings = () => vscode.workspace.getConfiguration("d2t");

@@ -201,6 +201,7 @@ test("without d2 the preview renders SVG, including a .d2 import, and writes no 
   const shown = await waitFor("the bundled renderer", () => snap("wasmfb/draw.d2t"), (s) => !!s.svg && s.svg.includes("FromFile") && s.svg.includes("Local"), 60_000);
   assert.match(shown.svg ?? "", /<svg/);
   assert.ok(!exists("wasmfb/draw.d2"));
+  await vscode.commands.executeCommand("workbench.action.closeAllEditors");
   remove("wasmfb");
 }, { only: ["nod2"] });
 

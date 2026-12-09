@@ -657,10 +657,11 @@ class WebD2Formatter implements vscode.DocumentFormattingEditProvider {
       void vscode.window.showWarningMessage("d2t: Format needs the bundled renderer, and d2t does not load it in Restricted Mode.");
       return [];
     }
+    const version = document.version;
     const before = document.getText();
     const normalized = before.replace(/\r\n/g, "\n");
     const formatted = await formatOnWeb(extensionContext, normalized);
-    if (token.isCancellationRequested || document.isClosed) return [];
+    if (token.isCancellationRequested || document.isClosed || document.version !== version) return [];
     if (!formatted.ok) {
       output.error(formatted.error);
       void vscode.window.showErrorMessage(`d2t: ${formatted.error}`);

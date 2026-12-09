@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { connectD2, type D2WorkerPort } from "./d2-session.ts";
+import { connectD2, createEngineCache, type D2WorkerPort } from "./d2-session.ts";
 
 class FakeWorker implements D2WorkerPort {
   sent: unknown[] = [];
@@ -38,6 +38,33 @@ test("the worker is initialized once and format, validate, and render reuse it",
   assert.deepEqual(types, ["init", "format", "validate", "renderSVG"]);
   const render = worker.sent[3] as { data: { fs: Record<string, string>; inputPath?: string } };
   assert.equal(render.data.fs.index, "a->b");
+});
+
+test("a request timeout terminates the worker and the next cached load starts another", async () => {
+  let starts = 0;
+  let terminated = 0;
+  const cache = createEngineCache((onDead) => {
+    starts += 1;
+    const worker = new FakeWorker();
+    worker.postMessage = (message) => {
+      worker.sent.push(message);
+      const msg = message as { type?: string };
+      if (msg.type === "init") queueMicrotask(() => worker.onmessage?.({ data: { type: "ready" } }));
+    };
+    const stop = worker.terminate.bind(worker);
+    worker.terminate = () => {
+      terminated += 1;
+      stop();
+    };
+    return connectD2(worker, new Uint8Array([1]), { timeoutMs: 20, onDead });
+  });
+  const engine = await cache.load();
+  const format = engine.format;
+  assert.ok(format);
+  await assert.rejects(format("a->b"), /timed out/);
+  assert.equal(terminated, 1);
+  await cache.load();
+  assert.equal(starts, 2);
 });
 
 test("a worker error before ready rejects the session", async () => {

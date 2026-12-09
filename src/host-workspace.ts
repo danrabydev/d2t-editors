@@ -223,6 +223,23 @@ export async function readWorkspaceFile(reader: WorkspaceReader, root: string, r
   return bytesToResult(bytes);
 }
 
+/** The file bytes, without decoding. Same confinement and size cap as {@link readWorkspaceFile}. */
+export async function readWorkspaceBytes(reader: WorkspaceReader, root: string, resource: string): Promise<{ ok: true; bytes: Uint8Array } | { ok: false; reason: "missing" | "symlink" | "outside" | "directory" | "unavailable" | "oversize" }> {
+  const walk = await walkWorkspacePath(root, resource, (uri) => reader.stat(uri));
+  const refused = resultFromWalk(walk);
+  if (refused && !refused.ok) return refused;
+  if (!walk.ok) return { ok: false, reason: "missing" };
+  let bytes: Uint8Array;
+  try {
+    bytes = await reader.readFile(walk.uri);
+  } catch (err) {
+    if (missingError(err)) return { ok: false, reason: "missing" };
+    return { ok: false, reason: "unavailable" };
+  }
+  if (bytes.byteLength > MAX_READ_BYTES) return { ok: false, reason: "oversize" };
+  return { ok: true, bytes };
+}
+
 /** Synchronous read used by the conformance host. Same refusals as {@link readWorkspaceFile}. */
 export function readWorkspaceFileSync(reader: SyncWorkspaceReader, root: string, resource: string): ReadResult {
   const walk = walkWorkspacePathSync(root, resource, (uri) => reader.stat(uri));

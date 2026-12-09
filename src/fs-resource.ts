@@ -5,6 +5,7 @@
 
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { realpathLoose } from "./confine.ts";
 import type { HostPath } from "./host.ts";
 import { absoluteSpec, uncSpec } from "./resource-path.ts";
 
@@ -37,7 +38,9 @@ export const fsHostPath: HostPath = {
     return path.resolve(path.dirname(base), spec);
   },
   relative(root, resource) {
-    return path.relative(toFs(root) ?? root, toFs(resource) ?? resource);
+    // Compare real paths. On macOS `/var` is a symlink to `/private/var`, and a
+    // lexical relative() of those two names looks like an escape.
+    return path.relative(realpathLoose(toFs(root) ?? root), realpathLoose(toFs(resource) ?? resource));
   },
   isAbsolute(spec) {
     return absoluteSpec(spec);
