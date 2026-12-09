@@ -51,7 +51,7 @@ app,: Application {
 
 `[[link,api,db,reads]]` passes arguments in order, and the body reads them as `[[1]]`, `[[2]]`, and so on. A quoted argument keeps its quotes unless the hole is already inside a string, so an edge label is written `"[[3]]"`. A `|calc` expression is filled in before it runs. Other block strings are left as written. To nest fields under a template id, write `[[1]]: { ... }`. Nothing is nested implicitly. `[[name]]` is legal D2. `{{name}}` is not, because `{` opens a map.
 
-Each call has a link that jumps to its template. If the template was imported, the link opens that file. Hover the call to see the expanded body. Argument indexes show up as inlay hints (`1:api`, `2:db`) and follow **Editor: Inlay Hints**. The file text stays as you typed it.
+Each call has a CodeLens that jumps to its template. A missing template shows a warning lens instead. If the template was imported, the link opens that file. Hover the call to see the expanded body. `d2t.codeLens.enabled` hides every lens, `d2t.codeLens.edit` and `d2t.codeLens.missing` hide one kind, and `d2t.codeLens.level` set to `minimal` keeps only the jump lens on calls outside a template. `off` shows none. The change applies immediately. Argument indexes show up as inlay hints (`1:api`, `2:db`) and follow **Editor: Inlay Hints**. The file text stays as you typed it.
 
 ## Imports
 
@@ -479,6 +479,10 @@ The icon snippets cover the icons on [icons.d2lang.com](https://icons.d2lang.com
 | `d2t.sharedRoots` | none | Extra absolute, UNC, or URI folders imports may read. User, machine, or policy settings only. Ignored in an untrusted workspace. |
 | `d2t.snippetsForD2Files` | `true` | Color, icon, and class snippets in `.d2` files. |
 | `d2t.enableForD2Files` | `false` | Rename, completion, and format on `.d2` files. |
+| `d2t.codeLens.enabled` | `true` | CodeLens on template calls. |
+| `d2t.codeLens.level` | `all` | `all`, `minimal`, or `off`. `minimal` is the jump lens on diagram calls only. |
+| `d2t.codeLens.edit` | `true` | The jump-to-template lens. |
+| `d2t.codeLens.missing` | `true` | The warning lens for a missing template. |
 
 ## Examples
 

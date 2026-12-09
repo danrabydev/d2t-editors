@@ -223,6 +223,36 @@
           "default": false,
           "scope": "window",
           "markdownDescription": "Also offer d2t rename, completion, highlights, semantic tokens, inlay hints and format on plain `.d2` files. Off by default: `.d2` belongs to the D2 extension (`d2lang.d2lang`), and d2t writes its own `.d2` files but does not own them."
+        },
+        "d2t.codeLens.enabled": {
+          "type": "boolean",
+          "default": true,
+          "scope": "window",
+          "markdownDescription": "Show CodeLens on `[[template]]` calls. Turn it off to hide every lens. The change applies immediately, without reloading the window."
+        },
+        "d2t.codeLens.level": {
+          "type": "string",
+          "enum": ["all", "minimal", "off"],
+          "default": "all",
+          "scope": "window",
+          "enumDescriptions": [
+            "A lens on every template call, including calls inside a template body, and a warning when the template is missing.",
+            "Only the jump lens, and only on calls outside template definitions.",
+            "No CodeLens. The same as turning d2t.codeLens.enabled off."
+          ],
+          "markdownDescription": "How much CodeLens to show. `all` is every jump lens and every missing-template warning. `minimal` keeps the jump lens on diagram calls and hides warnings and calls written inside a template. `off` shows none. Takes effect immediately."
+        },
+        "d2t.codeLens.edit": {
+          "type": "boolean",
+          "default": true,
+          "scope": "window",
+          "markdownDescription": "Show the jump lens that opens the template definition. Hidden when CodeLens is off. When the level is `minimal`, it is shown only on calls outside a template. Takes effect immediately."
+        },
+        "d2t.codeLens.missing": {
+          "type": "boolean",
+          "default": true,
+          "scope": "window",
+          "markdownDescription": "Show a warning lens on a call whose template is not defined. Hidden when the level is `minimal` or CodeLens is off. Takes effect immediately."
         }
       }
     },

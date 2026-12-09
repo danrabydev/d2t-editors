@@ -20,7 +20,8 @@ import { linkImports } from "../../../src/imports.ts";
 import { escapesRoot, relativeUri, normalizeUri } from "../../../src/resource-path.ts";
 import { formatOnWeb, validateOnWeb, WebPreview, type WebPreviewSnapshot } from "./preview-browser.ts";
 import { extensionHost, readThrough, resourceId, setWorkspaceLog, statWorkspace } from "./web-host.ts";
-import { templateCallSpans, templateSites, type ForeignTemplate } from "../../../src/templates.ts";
+import { peelTemplates, templateCallSpans, templateSites, type ForeignTemplate } from "../../../src/templates.ts";
+import { parseCodeLensSettings, showCodeLens, type CodeLensSettings } from "./code-lens.ts";
 import { formatD2css, utf8ByteLength } from "./format-d2css.ts";
 import { d2tForStylesheet, isD2cssFile, isD2tFile, parseCompileOn, shouldCompile, siblingName, type Trigger } from "./policy.ts";
 import { D2_SNIPPET_FILES, snippetBody, snippetsFromJson, typedPrefix, type SnippetDef } from "./snippets-core.ts";
@@ -177,6 +178,7 @@ export function activate(context: vscode.ExtensionContext) {
   void compileAll("startup");
 
   const d2tSelector = [{ language: "d2t" }];
+  const templateLenses = new TemplateLens();
   const preview = new WebPreview(context);
   context.subscriptions.push(
     vscode.workspace.onDidChangeTextDocument((event) => {
@@ -187,11 +189,12 @@ export function activate(context: vscode.ExtensionContext) {
   );
   const uriArg = (arg?: unknown): vscode.Uri | undefined => (arg instanceof vscode.Uri ? arg : typeof arg === "string" ? vscode.Uri.parse(arg) : undefined);
   context.subscriptions.push(
+    templateLenses,
     vscode.languages.registerRenameProvider(d2tSelector, new SymbolRenamer()),
     vscode.languages.registerDocumentHighlightProvider(d2tSelector, new SymbolHighlighter()),
     vscode.languages.registerCompletionItemProvider(d2tSelector, new D2Completion(), ".", ":", "[", " "),
     vscode.languages.registerHoverProvider(d2tSelector, new TemplateHover()),
-    vscode.languages.registerCodeLensProvider(d2tSelector, new TemplateLens()),
+    vscode.languages.registerCodeLensProvider(d2tSelector, templateLenses),
     vscode.languages.registerDocumentSemanticTokensProvider(d2tSelector, new TemplateTokens(), templateLegend),
     vscode.languages.registerInlayHintsProvider(d2tSelector, new TemplateArgHints()),
     vscode.languages.registerDocumentFormattingEditProvider([{ language: "d2css" }], new D2cssFormatter()),
@@ -273,6 +276,7 @@ export function activate(context: vscode.ExtensionContext) {
         showStatus();
         recompileAll();
       }
+      if (event.affectsConfiguration("d2t.codeLens")) templateLenses.refresh();
     }),
     vscode.workspace.onDidGrantWorkspaceTrust(() => {
       showStatus();
@@ -564,15 +568,41 @@ class TemplateArgHints implements vscode.InlayHintsProvider {
   }
 }
 
-class TemplateLens implements vscode.CodeLensProvider {
+function codeLensPrefs(): CodeLensSettings {
+  return parseCodeLensSettings({
+    enabled: settings().get("codeLens.enabled"),
+    level: settings().get("codeLens.level"),
+    edit: settings().get("codeLens.edit"),
+    missing: settings().get("codeLens.missing"),
+  });
+}
+
+class TemplateLens implements vscode.CodeLensProvider, vscode.Disposable {
+  private readonly changes = new vscode.EventEmitter<void>();
+  readonly onDidChangeCodeLenses = this.changes.event;
+
+  refresh(): void {
+    this.changes.fire();
+  }
+
+  dispose(): void {
+    this.changes.dispose();
+  }
+
   async provideCodeLenses(document: vscode.TextDocument): Promise<vscode.CodeLens[]> {
     if (document.languageId !== "d2t") return [];
+    const prefs = codeLensPrefs();
+    const text = document.getText();
+    const cuts = peelTemplates(text).cuts;
     const id = resourceId(document.uri);
-    const linked = await withDocument(document, (host) => linkImports(document.getText(), id, undefined, host));
+    const linked = await withDocument(document, (host) => linkImports(text, id, undefined, host));
     const lenses: vscode.CodeLens[] = [];
-    for (const site of templateSites(document.getText(), linked.foreign)) {
+    for (const site of templateSites(text, linked.foreign)) {
+      const inside = cuts.some((cut) => site.start >= cut.start && site.start < cut.end);
+      const kind = site.definition < 0 ? "missing" : "edit";
+      if (!showCodeLens(kind, inside, prefs)) continue;
       const range = new vscode.Range(document.positionAt(site.start), document.positionAt(site.end));
-      if (site.definition < 0) {
+      if (kind === "missing") {
         lenses.push(new vscode.CodeLens(range, { title: `$(warning) ${site.name}`, command: "" }));
         continue;
       }
