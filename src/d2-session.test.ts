@@ -40,6 +40,29 @@ test("the worker is initialized once and format, validate, and render reuse it",
   assert.equal(render.data.fs.index, "a->b");
 });
 
+test("init that never becomes ready times out, and the next load starts a fresh worker", async () => {
+  let starts = 0;
+  let terminated = 0;
+  const cache = createEngineCache((onDead) => {
+    starts += 1;
+    const worker = new FakeWorker();
+    worker.postMessage = (message) => {
+      worker.sent.push(message);
+    };
+    const stop = worker.terminate.bind(worker);
+    worker.terminate = () => {
+      terminated += 1;
+      stop();
+    };
+    return connectD2(worker, new Uint8Array([1]), { timeoutMs: 30, onDead });
+  });
+  await assert.rejects(cache.load(), /timed out/);
+  assert.equal(terminated, 1);
+  await assert.rejects(cache.load(), /timed out/);
+  assert.equal(starts, 2);
+  assert.equal(terminated, 2);
+});
+
 test("a request timeout terminates the worker and the next cached load starts another", async () => {
   let starts = 0;
   let terminated = 0;

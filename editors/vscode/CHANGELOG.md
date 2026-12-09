@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- fix: a worker that never becomes ready is dropped, and the desktop bundled renderer inlines PNG, JPEG, GIF, and WebP from their original bytes
 - fix: web preview inlines PNG, JPEG, GIF, and WebP icons as the original bytes and skips an SVG over 8 MB. A format that returns after the file changed is dropped. When d2 is missing, the sibling .d2 is written before the bundled renderer validates, and the install dialog is not shown
 - feat: the web preview renders SVG with the bundled D2 worker, including boards. Validate and format use that renderer when the d2 binary is missing. Save SVG works on the web. PNG and PDF still need the binary. Remote icons are not downloaded on the web
 - fix: a web compile that writes the sibling still publishes and clears compiler diagnostics, and a superseded template-only run does not delete the sibling

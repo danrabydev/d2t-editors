@@ -50,9 +50,15 @@ export function connectD2(worker: D2WorkerPort, wasm: Uint8Array, options?: { ti
   let failed!: (err: Error) => void;
   const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
+  let initTimer: ReturnType<typeof setTimeout> | undefined;
+  const clearInit = () => {
+    if (initTimer) clearTimeout(initTimer);
+    initTimer = undefined;
+  };
   const failAll = (err: Error) => {
     if (dead) return;
     dead = true;
+    clearInit();
     try {
       worker.terminate();
     } catch {
@@ -77,15 +83,13 @@ export function connectD2(worker: D2WorkerPort, wasm: Uint8Array, options?: { ti
     if (message.type === "ready") {
       if (!settled) {
         settled = true;
+        clearInit();
         ready();
       }
       return;
     }
     if (message.id == null) {
-      if (message.type === "error" && !settled) {
-        settled = true;
-        failed(new Error(message.error || "D2 worker failed to start"));
-      }
+      if (message.type === "error" && !settled) failAll(new Error(message.error || "D2 worker failed to start"));
       return;
     }
     const waiter = pending.get(message.id);
@@ -99,6 +103,7 @@ export function connectD2(worker: D2WorkerPort, wasm: Uint8Array, options?: { ti
   };
 
   worker.postMessage({ type: "init", data: { wasm, wasmExecContent: null } });
+  initTimer = setTimeout(() => failAll(new Error("D2 worker timed out")), timeoutMs);
 
   const send = async (type: string, data: unknown): Promise<unknown> => {
     await opened;

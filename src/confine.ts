@@ -50,10 +50,10 @@ export function confineReader(root: string | undefined, read: ReadFile): ReadFil
  * macOS has `O_NOFOLLOW`, but `/dev/fd/N` often names the descriptor rather
  * than the file, so the same path check is used there.
  */
-export function readConfinedFile(
+function readConfined(
   file: string,
   roots: readonly string[],
-): { ok: true; text: string } | { ok: false; reason: "missing" | "symlink" | "directory" | "outside" | "oversize" } {
+): { ok: true; bytes: Uint8Array } | { ok: false; reason: "missing" | "symlink" | "directory" | "outside" | "oversize" } {
   let st: fs.Stats;
   try {
     st = fs.lstatSync(file);
@@ -79,10 +79,27 @@ export function readConfinedFile(
     if (!roots.some((root) => insideRoot(real, root))) return { ok: false, reason: "outside" };
     const opened = fs.fstatSync(fd);
     if (st.size > MAX_READ_BYTES || opened.size > MAX_READ_BYTES) return { ok: false, reason: "oversize" };
-    return { ok: true, text: fs.readFileSync(fd, "utf8") };
+    return { ok: true, bytes: new Uint8Array(fs.readFileSync(fd)) };
   } finally {
     fs.closeSync(fd);
   }
+}
+
+/** The confined file as bytes. PNG and other icons must not be decoded as text. */
+export function readConfinedBytes(
+  file: string,
+  roots: readonly string[],
+): { ok: true; bytes: Uint8Array } | { ok: false; reason: "missing" | "symlink" | "directory" | "outside" | "oversize" } {
+  return readConfined(file, roots);
+}
+
+export function readConfinedFile(
+  file: string,
+  roots: readonly string[],
+): { ok: true; text: string } | { ok: false; reason: "missing" | "symlink" | "directory" | "outside" | "oversize" } {
+  const got = readConfined(file, roots);
+  if (!got.ok) return got;
+  return { ok: true, text: new TextDecoder().decode(got.bytes) };
 }
 
 function descriptorPath(fd: number, fallback: string): string {

@@ -60,6 +60,8 @@ export interface WasmFiles {
   roots: Host["roots"];
   canRead: Host["canRead"];
   log: Host["log"];
+  /** Raw bytes for PNG, JPEG, GIF, and WebP. Same confinement and size cap as `read`. */
+  readBytes?: (resource: string) => { ok: true; bytes: Uint8Array } | { ok: false };
 }
 
 const loads = new WeakMap<WasmLoader, Promise<WasmD2>>();
@@ -218,7 +220,8 @@ export function createWasmRenderer(load: WasmLoader, files: WasmFiles): Renderer
       if (request.signal?.aborted) return { ok: false, aborted: true, renderer: "wasm", message: "cancelled" };
       try {
         const from = request.cwd ? `${request.cwd.replace(/[\\/]+$/, "")}/index.d2` : "index.d2";
-        const source = inlineLocalIcons(request.source ?? "", from, fileHost(files));
+        const host = fileHost(files);
+        const source = inlineLocalIcons(request.source ?? "", from, host, undefined, files.readBytes);
         const diagram = diagramFiles(files, source, request.cwd);
         const options = compileOptions(request);
         const svg = await engine.renderSVG({ fs: diagram.fs, inputPath: diagram.inputPath, options });

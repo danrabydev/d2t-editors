@@ -9,7 +9,7 @@
 import type { BinaryRendererOptions } from "./render-binary.ts";
 import { rendererFactories } from "./render-chain.ts";
 import type { WasmLoader } from "./render-wasm.ts";
-import { readConfinedFile } from "./confine.ts";
+import { readConfinedBytes, readConfinedFile } from "./confine.ts";
 import { fsHostPath, toFs } from "./fs-resource.ts";
 import type { Host, HostRoot, LogLevel } from "./host.ts";
 import type { ReadResult } from "./host.ts";
@@ -52,6 +52,11 @@ export function createNodeHost(options: NodeHostOptions): Host {
     if (!canRead) return { ok: false, reason: "unavailable" };
     return readFs(toFs(resource) ?? resource, rootPaths(options.roots));
   };
+  const readBytes = (resource: string) => {
+    if (!canRead) return { ok: false as const };
+    const got = readConfinedBytes(toFs(resource) ?? resource, rootPaths(options.roots));
+    return got.ok ? { ok: true as const, bytes: got.bytes } : { ok: false as const };
+  };
   return {
     roots: () => options.roots,
     canRead: () => canRead,
@@ -65,6 +70,7 @@ export function createNodeHost(options: NodeHostOptions): Host {
         loadWasm: options.loadWasm,
         log,
         read,
+        readBytes,
         path: fsHostPath,
         roots: () => options.roots,
         canRead: () => canRead,
