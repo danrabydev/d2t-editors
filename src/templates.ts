@@ -125,7 +125,12 @@ export function expandTemplates(source: string, foreign: ForeignTemplate[] = [])
     }
     const block = endBlockString(source, i);
     if (block > i) {
-      push(source.slice(i, block), i);
+      if (blockTag(source, i) === "calc") {
+        const piece = expandCalcBlock(source, i, block, (n) => n, (call) =>
+          applyCall(call, (n) => n, [], source, found.templates, diagnostics, [], 0),
+        );
+        pushPiece(piece, i);
+      } else push(source.slice(i, block), i);
       i = block;
       continue;
     }
@@ -217,11 +222,20 @@ function render(
     }
     const block = endBlockString(body, i);
     if (block > i) {
-      while (i < block) {
-        out.push(body[i]);
-        origin.push(map(i));
-        i++;
+      if (blockTag(body, i) === "calc") {
+        const piece = expandCalcBlock(body, i, block, map, (call) =>
+          applyCall(call, map, params, source, templates, diagnostics, stack, depth),
+        );
+        pushPiece(piece, map(i));
+      } else {
+        while (i < block) {
+          out.push(body[i]);
+          origin.push(map(i));
+          i++;
+        }
+        continue;
       }
+      i = block;
       continue;
     }
     if (body.startsWith("[[", i)) {
@@ -289,6 +303,58 @@ function materialize(
   const origin: number[] = [];
   for (let k = 0; k < arg.text.length; k++) origin.push(map(arg.at + k));
   return { text: arg.text, origin };
+}
+
+/** The language tag of a block string, such as `calc` in `|calc ...|`. Empty when there is none. */
+function blockTag(source: string, i: number): string {
+  if (source[i] !== "|") return "";
+  let j = i + 1;
+  while (source[j] === "|" || source[j] === "`") j++;
+  const start = j;
+  while (/[A-Za-z0-9_+-]/.test(source[j] ?? "")) j++;
+  return source.slice(start, j);
+}
+
+/**
+ * `|calc|` is evaluated after templates expand. Fill `[[1]]` and other calls in
+ * the expression first. Other block strings stay literal.
+ */
+function expandCalcBlock(
+  text: string,
+  start: number,
+  end: number,
+  map: (index: number) => number,
+  expand: (call: Call) => Piece,
+): Piece {
+  const chars: string[] = [];
+  const origin: number[] = [];
+  const pushPiece = (piece: Piece, fallback: number) => {
+    for (let c = 0; c < piece.text.length; c++) {
+      chars.push(piece.text[c]);
+      origin.push(piece.origin[c] < 0 ? fallback : piece.origin[c]);
+    }
+  };
+  let i = start;
+  while (i < end) {
+    if ((text[i] === '"' || text[i] === "'") && endQuote(text, i) <= end) {
+      const quoted = expandQuoted(text, i, map, expand);
+      pushPiece(quoted.piece, map(i));
+      i = quoted.end;
+      continue;
+    }
+    if (text.startsWith("[[", i)) {
+      const call = readCall(text, i);
+      if (call && call.end <= end) {
+        pushPiece(expand(call), map(i));
+        i = call.end;
+        continue;
+      }
+    }
+    chars.push(text[i] ?? "");
+    origin.push(map(i));
+    i++;
+  }
+  return { text: chars.join(""), origin };
 }
 
 function expandQuoted(

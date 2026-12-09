@@ -163,6 +163,44 @@ box,: Box {
   assert.doesNotMatch(templated.d2, /templates:/);
 });
 
+test("template parameters inside a calc expression are substituted before it runs", () => {
+  const out = compile(`vars: {
+  templates: {
+    color: {
+      [[1]]: [[2]]
+      text[[1]]: [[3]]
+      pale[[1]]: |calc contrast([[2]], [[3]]) |
+      lift[[1]]: |calc lighten([[2]], 30) |
+      shade[[1]]: |calc darken([[2]], 6) |
+      deep[[1]]: ||calc darken([[2]], 6)||
+      quoted[[1]]: |calc "[[2]]"|
+      note: |md [[1]] |
+    }
+    tone: {
+      tuned: |calc lighten(\${d}, [[1]]) |
+    }
+  }
+  d: "#34abef"
+  paper: "#f7f5f2"
+  hot: |calc lighten(\${d}, 30) |
+  [[color,red,"#FF0000","#000000"]]
+  [[tone,30]]
+}
+`, { banner: false });
+  assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
+  assert.match(out.d2, /red: "#FF0000"/);
+  assert.match(out.d2, /textred: "#000000"/);
+  assert.match(out.d2, /palered: "#000000"/);
+  assert.match(out.d2, /liftred: "#ff9999"/);
+  assert.match(out.d2, /shadered: "#e00000"/);
+  assert.match(out.d2, /deepred: "#e00000"/);
+  assert.match(out.d2, /quotedred: "#FF0000"/);
+  assert.match(out.d2, /note: \|md \[\[1\]\] \|/);
+  assert.match(out.d2, /hot: "#c2e6fa"/);
+  assert.match(out.d2, /tuned: "#c2e6fa"/);
+  assert.doesNotMatch(out.d2, /contrast\(|lighten\(|darken\(|\[\[2\]\]|\[\[3\]\]/);
+});
+
 test("the calc example compiles to D2 0.10.1", () => {
   const source = readFileSync(join(import.meta.dirname, "../examples/calc.d2t"), "utf8");
   const mirror = readFileSync(join(import.meta.dirname, "../editors/vscode/examples/calc.d2t"), "utf8");
