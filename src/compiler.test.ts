@@ -635,6 +635,80 @@ test("template arguments are positional and quoted strings unwrap inside labels"
   validD2(out.d2, "template-args");
 });
 
+test("an explicit template block nests under the id and merges with a later map", () => {
+  const block = compile(`vars: {
+  templates: {
+    team: {
+      [[1]]: {
+        a: A
+        b: B
+      }
+    }
+    person: {
+      [[1]]: "[[2]]" {
+        shape: person
+        buddy,[[1]]: Buddy
+      }
+    }
+    node: {
+      [[1]]
+    }
+  }
+}
+[[team,alice]]
+alice: {
+  kid: Kid
+}
+[[person,ann,"Ann"]]
+[[node,solo]]
+`, { banner: false });
+  assert.equal(block.ok, true, JSON.stringify(block.diagnostics));
+  assert.match(block.d2, /alice \{\n  a: A\n  b: B\n\}\nalice \{\n  kid: Kid\n\}/);
+  assert.match(block.d2, /ann: "Ann" \{\n  shape: person\n  buddy: Buddy\n\}/);
+  assert.match(block.d2, /^solo\n/m);
+  const paths = block.objects.map((obj) => obj.path).sort();
+  assert.deepEqual(paths, ["alice", "alice.a", "alice.b", "alice.kid", "ann", "ann.buddy", "solo"]);
+  const childSrc = `vars: {
+  templates: {
+    team: {
+      [[1]]: {
+        a: A
+      }
+    }
+  }
+}
+[[team,alice]]
+`;
+  const child = compile(childSrc, { banner: false }).symbols.find((use) => use.role === "declare" && use.symbol === "a");
+  assert.ok(child);
+  const renamed = renameAt(childSrc, child.offset, "alpha");
+  assert.equal(renamed.ok, true);
+  if (renamed.ok) assert.match(compile(renamed.source, { banner: false }).d2, /alice \{\n  alpha: A\n\}/);
+  validD2(block.d2, "template-explicit-block");
+});
+
+test("flat templates stay flat, including a vars id and two sibling shapes", () => {
+  const out = compile(`vars: {
+  templates: {
+    color: {
+      [[1]]: [[2]]
+      note: hi
+    }
+    pair: {
+      [[1]]: Left
+      [[2]]: Right
+    }
+  }
+}
+[[color,red,"#FF0000"]]
+[[pair,one,two]]
+`, { banner: false });
+  assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
+  assert.equal(out.d2, 'red: "#FF0000"\nnote: hi\none: Left\ntwo: Right\n');
+  assert.deepEqual(out.objects.map((obj) => obj.path), ["red", "note", "one", "two"]);
+  validD2(out.d2, "template-flat");
+});
+
 test("unknown templates and cycles are errors", () => {
   const missing = compile("[[nope]]\n");
   assert.equal(missing.ok, false);

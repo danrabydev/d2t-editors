@@ -41,7 +41,7 @@ Connections use the stable name: `api -> db`. Change a parent to move a shape. T
 | `...@file.d2t` | Spread that file. Its templates become available here. |
 | `...@file.d2` | Left for `d2`. So is `box: @box.d2`. |
 
-A template in this file wins over an imported one. A file that is only templates writes no `.d2`. Placeholders are not expanded in comments or block strings, except a `|calc` expression, which is filled in before it runs.
+A template in this file wins over an imported one. A file that is only templates writes no `.d2`. Placeholders are not expanded in comments or block strings, except a `|calc` expression, which is filled in before it runs. To nest fields under a template id, write `[[1]]: { ... }`. Nothing is nested implicitly.
 
 ## Variables and calc
 
