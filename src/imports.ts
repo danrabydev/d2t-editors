@@ -163,7 +163,7 @@ function loadText(file: string, text: string, stack: string[], cache: Map<string
   }
   const templates = incoming.filter((tpl) => !locals.some((own) => own.name === tpl.name));
   for (const own of locals) {
-    templates.push({ name: own.name, text: own.text, file, nameAt: own.at });
+    templates.push({ name: own.name, text: own.text, file, nameAt: own.at, params: own.params });
   }
   return {
     spread: tidy(peelTemplates(applyHits(text, replacements).text).body),

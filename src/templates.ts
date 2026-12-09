@@ -18,6 +18,15 @@ export interface Expansion {
   mapOffset: (offset: number) => number;
 }
 
+interface Param {
+  name: string;
+  /** 1-based position in the signature. */
+  index: number;
+  /** Written default, when the parameter has `=`. */
+  defaultText?: string;
+  defaultAt?: number;
+}
+
 interface Template {
   name: string;
   text: string;
@@ -25,6 +34,11 @@ interface Template {
   at: number;
   file?: string;
   nameAt?: number;
+  /** Null when the template has no `(...)` signature. */
+  params: Param[] | null;
+  /** Body range in this buffer. -1 for a template brought in from another file. */
+  bodyStart: number;
+  bodyEnd: number;
 }
 
 /** A template brought in by `...@file.d2t`. `at` is only used when the body must be blamed on this buffer. */
@@ -34,13 +48,23 @@ export interface ForeignTemplate {
   file: string;
   /** Offset of the template name in `file`. */
   nameAt: number;
+  params?: Param[] | null;
 }
 
 interface Arg {
+  /** Value text. For `from:a` this is `a` until a signature-less template keeps the whole token. */
   text: string;
   at: number;
   /** 1-based parameter number. `2:value` is 2; a bare value takes the next free number. */
   index: number;
+  /** Set when the argument was written `2:value`. */
+  named: number | null;
+  /** Set when the argument was written `from:a`. */
+  label: string | null;
+  labelAt: number;
+  /** The argument as written, including a `from:` prefix. */
+  literal: string;
+  literalAt: number;
 }
 
 type EvalExpr = (expr: string, at: number) => string | null;
@@ -70,6 +94,9 @@ export function expandTemplates(source: string, foreign: ForeignTemplate[] = [])
       at: -1,
       file: extra.file,
       nameAt: extra.nameAt,
+      params: extra.params ?? null,
+      bodyStart: -1,
+      bodyEnd: -1,
     });
   }
   if (found.templates.size === 0 && !source.includes("[[")) {
@@ -226,7 +253,7 @@ function render(
     }
     if (body[i] === '"' || body[i] === "'") {
       const quoted = expandQuoted(body, i, map, (call) =>
-        applyCall(call, map, params, source, templates, diagnostics, stack, depth, evalExpr),
+        applyCall(call, map, params, source, templates, diagnostics, stack, depth, evalExpr, tpl.params),
       );
       pushPiece(quoted.piece, map(i));
       i = quoted.end;
@@ -240,7 +267,7 @@ function render(
           diagnostics.push(errorAt(source, at < 0 ? 0 : at, Math.max(1, block - i), unterminatedCalc(body, i)));
         }
         const piece = expandCalcBlock(body, i, block, map, (call) =>
-          applyCall(call, map, params, source, templates, diagnostics, stack, depth, evalExpr),
+          applyCall(call, map, params, source, templates, diagnostics, stack, depth, evalExpr, tpl.params),
         );
         pushPiece(piece, map(i));
       } else {
@@ -258,7 +285,7 @@ function render(
       const call = readCall(body, i);
       if (call) {
         const phAt = map(i);
-        const piece = applyCall(call, map, params, source, templates, diagnostics, stack, depth, evalExpr);
+        const piece = applyCall(call, map, params, source, templates, diagnostics, stack, depth, evalExpr, tpl.params);
         const wrapped = valueBlock(body, i, call.end, piece);
         if (wrapped) {
           for (let k = 0; k < wrapped.gap && out.length; k++) {
@@ -288,8 +315,24 @@ function applyCall(
   stack: string[],
   depth: number,
   evalExpr: EvalExpr = () => null,
+  enclosing: Param[] | null = null,
 ): Piece {
   const at = map(call.nameAt);
+  if (call.args === null && enclosing) {
+    const hole = holeOf(call.name, enclosing);
+    if (hole === "unknown") {
+      const owner = stack[stack.length - 1] ?? "";
+      diagnostics.push(errorAt(source, at < 0 ? 0 : at, call.name.length, `Unknown parameter [[${call.name}]] in "${owner}"`));
+      return { text: "", origin: [] };
+    }
+    if (hole) {
+      const given = params[hole.index - 1];
+      if (given) return given;
+      if (hole.defaultText !== undefined) return defaultPiece(hole);
+      diagnostics.push(errorAt(source, at < 0 ? 0 : at, call.name.length, `Missing parameter [[${hole.name}]]`));
+      return { text: "", origin: [] };
+    }
+  }
   if (/^[1-9][0-9]*$/.test(call.name) && call.args === null) {
     const n = Number(call.name);
     const param = params[n - 1];
@@ -299,17 +342,81 @@ function applyCall(
     }
     return param;
   }
+  const target = templates.get(call.name);
+  const bound = bindArguments(call.args ?? [], target?.params ?? null, call.name, (arg, message) => {
+    diagnostics.push(errorAt(source, map(arg.label ? arg.labelAt : arg.at), Math.max(1, (arg.label ?? arg.text).length), message));
+  });
   const args: Piece[] = [];
   const seen = new Set<number>();
-  for (const arg of call.args ?? []) {
-    const piece = materialize(arg, map, params, source, templates, diagnostics, stack, depth, evalExpr);
+  for (const arg of bound) {
+    const piece = materialize(arg, map, params, source, templates, diagnostics, stack, depth, evalExpr, enclosing);
     if (seen.has(arg.index)) {
-      diagnostics.push(errorAt(source, map(arg.at), Math.max(1, arg.text.length), `Duplicate template argument [[${arg.index}]]`));
+      const label = arg.label ?? String(arg.index);
+      diagnostics.push(errorAt(source, map(arg.at), Math.max(1, arg.text.length), `Duplicate template argument [[${label}]]`));
     }
     seen.add(arg.index);
     args[arg.index - 1] = piece;
   }
   return render(source, call.name, templates, diagnostics, [...stack, call.name], depth + 1, at < 0 ? 0 : at, args, evalExpr);
+}
+
+function holeOf(name: string, signature: Param[]): Param | "unknown" | null {
+  if (/^[1-9][0-9]*$/.test(name)) {
+    const n = Number(name);
+    return signature[n - 1] ?? "unknown";
+  }
+  return signature.find((param) => param.name === name) ?? null;
+}
+
+function defaultPiece(param: Param): Piece {
+  const text = presentValue(param.defaultText ?? "");
+  const at = param.defaultAt ?? -1;
+  return { text, origin: Array.from(text, () => at) };
+}
+
+/** Positional arguments fill free indexes. `name:value` binds only when `signature` is set. */
+function bindArguments(
+  args: Arg[],
+  signature: Param[] | null,
+  templateName: string,
+  note: (arg: Arg, message: string) => void,
+): Arg[] {
+  const used = new Set<number>();
+  const placed: Arg[] = [];
+  const pending: Arg[] = [];
+  for (const arg of args) {
+    if (signature && arg.label) {
+      const param = signature.find((item) => item.name === arg.label);
+      if (!param) {
+        note(arg, `Unknown parameter [[${arg.label}]] in "${templateName}"`);
+        continue;
+      }
+      placed.push({ ...arg, index: param.index });
+      continue;
+    }
+    if (signature && arg.named != null && arg.named > signature.length) {
+      note(arg, `Unknown parameter [[${arg.named}]] in "${templateName}"`);
+      continue;
+    }
+    if (!signature && arg.label) {
+      pending.push({ ...arg, text: arg.literal, at: arg.literalAt });
+      continue;
+    }
+    if (arg.named != null) {
+      placed.push(arg);
+      continue;
+    }
+    pending.push(arg);
+  }
+  for (const arg of placed) used.add(arg.index);
+  let next = 1;
+  for (const arg of pending) {
+    while (used.has(next)) next++;
+    placed.push({ ...arg, index: next });
+    used.add(next);
+    next++;
+  }
+  return placed;
 }
 
 function materialize(
@@ -322,11 +429,12 @@ function materialize(
   stack: string[],
   depth: number,
   evalExpr: EvalExpr,
+  enclosing: Param[] | null,
 ): Piece {
   const blockEnd = endBlockString(arg.text, 0);
   if (blockEnd === arg.text.length && blockTag(arg.text, 0) === "calc") {
     const expanded = expandCalcBlock(arg.text, 0, blockEnd, (index) => map(arg.at + index), (call) =>
-      applyCall(call, (index) => map(arg.at + index), params, source, templates, diagnostics, stack, depth, evalExpr),
+      applyCall(call, (index) => map(arg.at + index), params, source, templates, diagnostics, stack, depth, evalExpr, enclosing),
     );
     const expr = calcBlockExpr(expanded.text);
     const at = map(arg.at);
@@ -338,7 +446,7 @@ function materialize(
   }
   const call = readCall(arg.text, 0);
   if (call && call.end === arg.text.length) {
-    return applyCall(call, (index) => map(arg.at + index), params, source, templates, diagnostics, stack, depth, evalExpr);
+    return applyCall(call, (index) => map(arg.at + index), params, source, templates, diagnostics, stack, depth, evalExpr, enclosing);
   }
   const shown = presentValue(arg.text);
   if (shown === arg.text) {
@@ -497,12 +605,21 @@ function readCall(source: string, at: number): Call | null {
     const arg = readArg(source, i);
     if (!arg) return null;
     let index = arg.named;
-    if (index == null) {
+    if (index == null && !arg.label) {
       while (used.has(next)) next++;
       index = next++;
-    }
-    used.add(index);
-    args.push({ text: arg.text, at: arg.at, index });
+      used.add(index);
+    } else if (index != null) used.add(index);
+    args.push({
+      text: arg.text,
+      at: arg.at,
+      index: index ?? 0,
+      named: arg.named,
+      label: arg.label,
+      labelAt: arg.labelAt,
+      literal: arg.literal,
+      literalAt: arg.literalAt,
+    });
     i = skipHspace(source, arg.end);
   }
   if (!source.startsWith("]]", i)) return null;
@@ -515,13 +632,30 @@ function readName(source: string, i: number): { name: string; at: number; end: n
   return { name: m[0], at: i, end: i + m[0].length };
 }
 
-function readArg(source: string, i: number): { text: string; at: number; end: number; named: number | null } | null {
+function readArg(source: string, i: number): {
+  text: string;
+  at: number;
+  end: number;
+  named: number | null;
+  label: string | null;
+  labelAt: number;
+  literal: string;
+  literalAt: number;
+} | null {
+  const rawAt = i;
   let named: number | null = null;
+  let label: string | null = null;
+  let labelAt = i;
   let valueAt = i;
-  const prefix = /^([1-9][0-9]*):/.exec(source.slice(i));
-  if (prefix) {
-    named = Number(prefix[1]);
-    valueAt = skipHspace(source, i + prefix[0].length);
+  const numbered = /^([1-9][0-9]*):/.exec(source.slice(i));
+  const word = numbered ? null : /^([A-Za-z_][A-Za-z0-9_-]*):/.exec(source.slice(i));
+  if (numbered) {
+    named = Number(numbered[1]);
+    valueAt = skipHspace(source, i + numbered[0].length);
+  } else if (word) {
+    label = word[1];
+    labelAt = i;
+    valueAt = skipHspace(source, i + word[0].length);
   }
   if (valueAt !== i && (source[valueAt] === "," || source.startsWith("]]", valueAt) || source[valueAt] === "\n" || !source[valueAt])) {
     return null;
@@ -529,10 +663,10 @@ function readArg(source: string, i: number): { text: string; at: number; end: nu
   if (source[valueAt] === '"' || source[valueAt] === "'") {
     const end = endQuote(source, valueAt);
     if (end <= valueAt + 1 || source[end - 1] !== source[valueAt]) return null;
-    return { text: source.slice(valueAt, end), at: valueAt, end, named };
+    return packed(source.slice(valueAt, end), valueAt, end, end);
   }
   const block = endBlockString(source, valueAt);
-  if (block > valueAt) return { text: source.slice(valueAt, block), at: valueAt, end: block, named };
+  if (block > valueAt) return packed(source.slice(valueAt, block), valueAt, block, block);
   const start = valueAt;
   i = valueAt;
   let depth = 0;
@@ -558,7 +692,20 @@ function readArg(source: string, i: number): { text: string; at: number; end: nu
   let end = i;
   while (end > start && (source[end - 1] === " " || source[end - 1] === "\t")) end--;
   if (end <= start) return null;
-  return { text: source.slice(start, end), at: start, end: i, named };
+  return packed(source.slice(start, end), start, i, end);
+
+  function packed(text: string, at: number, end: number, literalEnd: number) {
+    return {
+      text,
+      at,
+      end,
+      named,
+      label,
+      labelAt,
+      literal: source.slice(rawAt, literalEnd),
+      literalAt: rawAt,
+    };
+  }
 }
 
 /** A value with spaces or dots is one id, so it is quoted. Numbers, `${...}`, and block strings stay as written. */
@@ -811,6 +958,12 @@ function readTemplates(
     const nameAt = i;
     i = key.end;
     i = skipHspace(source, i);
+    let params: Param[] | null = null;
+    if (source[i] === "(") {
+      const sig = readSignature(source, i, key.name, diagnostics);
+      params = sig.params;
+      i = skipHspace(source, sig.end);
+    }
     if (source[i] === ":") {
       i++;
       i = skipGap(source, i);
@@ -821,7 +974,15 @@ function readTemplates(
       diagnostics.push(errorAt(source, nameAt, key.name.length, `Duplicate template "${key.name}"`));
     } else {
       const body = takeBody(source, i + 1, bodyEnd - 1);
-      templates.set(key.name, { name: key.name, text: body.text, origin: body.origin, at: nameAt });
+      templates.set(key.name, {
+        name: key.name,
+        text: body.text,
+        origin: body.origin,
+        at: nameAt,
+        params,
+        bodyStart: i + 1,
+        bodyEnd: bodyEnd - 1,
+      });
     }
     i = bodyEnd;
   }
@@ -946,6 +1107,75 @@ function skipSubstitution(source: string, i: number): number {
   return i;
 }
 
+function readSignature(
+  source: string,
+  open: number,
+  template: string,
+  diagnostics: Diagnostic[],
+): { params: Param[]; end: number } {
+  let i = open + 1;
+  const params: Param[] = [];
+  const seen = new Set<string>();
+  const finish = (end: number) => ({ params, end });
+  while (i < source.length) {
+    i = skipNoise(source, i);
+    if (source[i] === ")") return finish(i + 1);
+    const id = readIdentAt(source, i);
+    if (!id) {
+      diagnostics.push(errorAt(source, Math.min(i, source.length - 1), 1, `Invalid template signature for "${template}"`));
+      const close = source.indexOf(")", i);
+      return finish(close < 0 ? i : close + 1);
+    }
+    i = skipHspace(source, id.end);
+    let defaultText: string | undefined;
+    let defaultAt: number | undefined;
+    if (source[i] === "=") {
+      i = skipHspace(source, i + 1);
+      const value = readDefault(source, i);
+      if (!value) diagnostics.push(errorAt(source, i, 1, `Parameter "${id.name}" needs a default value`));
+      else {
+        defaultText = value.text;
+        defaultAt = value.at;
+        i = skipHspace(source, value.end);
+      }
+    }
+    if (seen.has(id.name)) {
+      diagnostics.push(errorAt(source, id.end - id.name.length, id.name.length, `Duplicate parameter "${id.name}" in "${template}"`));
+    } else {
+      seen.add(id.name);
+      params.push({ name: id.name, index: params.length + 1, defaultText, defaultAt });
+    }
+    if (source[i] === ",") {
+      i++;
+      continue;
+    }
+    if (source[i] === ")") return finish(i + 1);
+    diagnostics.push(errorAt(source, i, 1, `Invalid template signature for "${template}"`));
+    const close = source.indexOf(")", i);
+    return finish(close < 0 ? i : close + 1);
+  }
+  diagnostics.push(errorAt(source, open, 1, `Invalid template signature for "${template}"`));
+  return finish(i);
+}
+
+function readDefault(source: string, i: number): { text: string; at: number; end: number } | null {
+  if (source[i] === '"' || source[i] === "'") {
+    const end = endQuote(source, i);
+    if (end <= i + 1 || source[end - 1] !== source[i]) return null;
+    return { text: source.slice(i, end), at: i, end };
+  }
+  if (source[i] === "|") {
+    const block = endBlockString(source, i);
+    if (block > i) return { text: source.slice(i, block), at: i, end: block };
+  }
+  const start = i;
+  while (i < source.length && source[i] !== "," && source[i] !== ")" && source[i] !== "\n" && source[i] !== "#") i++;
+  let end = i;
+  while (end > start && (source[end - 1] === " " || source[end - 1] === "\t")) end--;
+  if (end <= start) return null;
+  return { text: source.slice(start, end), at: start, end: i };
+}
+
 function readIdentAt(source: string, i: number): { name: string; end: number } | null {
   const m = IDENT.exec(source.slice(i));
   if (!m || m.index !== 0) return null;
@@ -1061,6 +1291,8 @@ export interface TemplateSite {
   /** Absolute path of the file that defines the template, when that file is not this buffer. */
   file?: string;
   expanded: string;
+  /** `step-slot(from, to, row=0)` when the template declares names. */
+  signature?: string;
 }
 
 /** Every `[[name]]` or `[[name, ...]]` call, with the text it expands to. Parameter holes are not calls. */
@@ -1075,6 +1307,9 @@ export function templateSites(source: string, foreign: ForeignTemplate[] = []): 
       at: -1,
       file: extra.file,
       nameAt: extra.nameAt,
+      params: extra.params ?? null,
+      bodyStart: -1,
+      bodyEnd: -1,
     });
   }
   const sites: TemplateSite[] = [];
@@ -1092,17 +1327,20 @@ export function templateSites(source: string, foreign: ForeignTemplate[] = []): 
     if (source.startsWith("[[", i)) {
       const call = readCall(source, i);
       if (call) {
-        if (!/^[0-9]+$/.test(call.name)) {
+        const owner = templateAt(found.templates, i);
+        if (!isParamHole(call, owner) && !/^[0-9]+$/.test(call.name)) {
           const local: Diagnostic[] = [];
           const piece = applyCall(call, (n) => n, [], source, found.templates, local, [], 0);
+          const def = found.templates.get(call.name);
           sites.push({
             start: i,
             end: call.end,
             name: call.name,
             nameAt: call.nameAt,
-            definition: found.templates.get(call.name)?.nameAt ?? found.templates.get(call.name)?.at ?? -1,
-            file: found.templates.get(call.name)?.file,
+            definition: def?.nameAt ?? def?.at ?? -1,
+            file: def?.file,
             expanded: piece.text,
+            signature: signatureLabel(call.name, def?.params ?? null),
           });
         }
         i = call.end;
@@ -1128,6 +1366,7 @@ export interface TemplateCallSpan {
 
 /** Calls for the editor. Parameter holes are omitted. Does not change the source. */
 export function templateCallSpans(source: string): TemplateCallSpan[] {
+  const found = collect(source, []);
   const spans: TemplateCallSpan[] = [];
   let i = 0;
   while (i < source.length) {
@@ -1143,11 +1382,14 @@ export function templateCallSpans(source: string): TemplateCallSpan[] {
     if (source.startsWith("[[", i)) {
       const call = readCall(source, i);
       if (call) {
-        if (!/^[0-9]+$/.test(call.name)) {
+        const owner = templateAt(found.templates, i);
+        if (!isParamHole(call, owner) && !/^[0-9]+$/.test(call.name)) {
+          const def = found.templates.get(call.name);
+          const bound = bindArguments(call.args ?? [], def?.params ?? null, call.name, () => {});
           spans.push({
             name: call.name,
             nameAt: call.nameAt,
-            args: (call.args ?? []).map((arg) => ({
+            args: bound.map((arg) => ({
               index: arg.index,
               at: arg.at,
               end: arg.at + arg.text.length,
@@ -1163,20 +1405,74 @@ export function templateCallSpans(source: string): TemplateCallSpan[] {
   return spans;
 }
 
-export function templateNames(source: string, foreign: ForeignTemplate[] = []): { name: string; at: number; file?: string }[] {
+export interface NamedTemplate {
+  name: string;
+  at: number;
+  file?: string;
+  signature?: string;
+  params: { name: string; defaultText?: string }[] | null;
+  bodyStart: number;
+  bodyEnd: number;
+}
+
+export function templateNames(source: string, foreign: ForeignTemplate[] = []): NamedTemplate[] {
   const found = collect(source, []);
-  const out = [...found.templates.values()].map((tpl) => ({ name: tpl.name, at: tpl.at, file: undefined as string | undefined }));
+  const out = [...found.templates.values()].map((tpl) => ({
+    name: tpl.name,
+    at: tpl.at,
+    file: undefined as string | undefined,
+    signature: signatureLabel(tpl.name, tpl.params),
+    params: publishParams(tpl.params),
+    bodyStart: tpl.bodyStart,
+    bodyEnd: tpl.bodyEnd,
+  }));
   for (const extra of foreign) {
     if (out.some((tpl) => tpl.name === extra.name)) continue;
-    out.push({ name: extra.name, at: extra.nameAt, file: extra.file });
+    out.push({
+      name: extra.name,
+      at: extra.nameAt,
+      file: extra.file,
+      signature: signatureLabel(extra.name, extra.params ?? null),
+      params: publishParams(extra.params ?? null),
+      bodyStart: -1,
+      bodyEnd: -1,
+    });
   }
   return out;
+}
+
+function publishParams(params: Param[] | null): { name: string; defaultText?: string }[] | null {
+  if (!params) return null;
+  return params.map((param) => ({ name: param.name, defaultText: param.defaultText }));
+}
+
+function signatureLabel(name: string, params: Param[] | null): string | undefined {
+  if (!params) return undefined;
+  const list = params
+    .map((param) => (param.defaultText !== undefined ? `${param.name}=${param.defaultText}` : param.name))
+    .join(", ");
+  return `${name}(${list})`;
+}
+
+function templateAt(templates: Map<string, Template>, offset: number): Template | undefined {
+  let found: Template | undefined;
+  for (const tpl of templates.values()) {
+    if (tpl.bodyStart < 0 || offset < tpl.bodyStart || offset >= tpl.bodyEnd) continue;
+    if (!found || tpl.bodyEnd - tpl.bodyStart < found.bodyEnd - found.bodyStart) found = tpl;
+  }
+  return found;
+}
+
+function isParamHole(call: Call, owner: Template | undefined): boolean {
+  if (!owner?.params || call.args !== null) return false;
+  return holeOf(call.name, owner.params) !== null;
 }
 
 export interface PeeledTemplate {
   name: string;
   text: string;
   at: number;
+  params: Param[] | null;
 }
 
 /** Template definitions, and the source with those `vars.templates` blocks removed. */
@@ -1198,7 +1494,7 @@ export function peelTemplates(source: string): {
   body += source.slice(cursor);
   return {
     body,
-    templates: [...found.templates.values()].map((tpl) => ({ name: tpl.name, text: tpl.text, at: tpl.at })),
+    templates: [...found.templates.values()].map((tpl) => ({ name: tpl.name, text: tpl.text, at: tpl.at, params: tpl.params })),
     diagnostics,
     cuts,
   };

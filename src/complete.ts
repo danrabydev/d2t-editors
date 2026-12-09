@@ -82,8 +82,14 @@ export function suggest(source: string, offset: number, options: CompileOptions 
   if (closedContext(source, offset)) return [];
   const head = lineHead(source, offset);
   const bracket = bracketAt(source, offset);
-  if (bracket === "name") return templates(source, offset, /\[\[\s*([A-Za-z_][A-Za-z0-9_-]*)$/.exec(head)?.[1] ?? "", foreign);
-  if (bracket === "arg") return ids(source, offset, /([A-Za-z_][A-Za-z0-9_-]*)$/.exec(head)?.[1] ?? "", options);
+  if (bracket === "name") {
+    const prefix = /\[\[\s*([A-Za-z_][A-Za-z0-9_-]*)$/.exec(head)?.[1] ?? "";
+    return [...holeParams(source, offset, prefix, foreign), ...templates(source, offset, prefix, foreign)];
+  }
+  if (bracket === "arg") {
+    const prefix = /([A-Za-z_][A-Za-z0-9_-]*)$/.exec(head)?.[1] ?? "";
+    return [...argumentParams(source, offset, foreign), ...ids(source, offset, prefix, options)];
+  }
 
   const arrow = /(?:<->|-->|<--|<-|->|--)\s*([A-Za-z_][A-Za-z0-9_-]*)?$/.exec(head);
   if (arrow) return ids(source, offset, arrow[1] ?? "", options);
@@ -120,9 +126,45 @@ function templates(source: string, offset: number, prefix: string, foreign: Fore
     .filter((tpl) => tpl.name.startsWith(prefix))
     .map((tpl) => ({
       label: tpl.name,
-      detail: tpl.file ? `template from ${tpl.file.split(/[\\/]/).pop()}` : "template",
+      detail: tpl.signature ?? (tpl.file ? `template from ${tpl.file.split(/[\\/]/).pop()}` : "template"),
       from,
       kind: "template" as const,
+    }));
+}
+
+function holeParams(source: string, offset: number, prefix: string, foreign: ForeignTemplate[]): Suggestion[] {
+  const from = offset - prefix.length;
+  const out: Suggestion[] = [];
+  for (const tpl of templateNames(source, foreign)) {
+    if (!tpl.params || tpl.bodyStart < 0 || offset < tpl.bodyStart || offset >= tpl.bodyEnd) continue;
+    for (const param of tpl.params) {
+      if (!param.name.startsWith(prefix)) continue;
+      out.push({ label: param.name, detail: "parameter", from, kind: "value" });
+    }
+  }
+  return out;
+}
+
+function argumentParams(source: string, offset: number, foreign: ForeignTemplate[]): Suggestion[] {
+  const open = source.lastIndexOf("[[", offset);
+  if (open < 0) return [];
+  const between = source.slice(open + 2, offset);
+  if (between.includes("]]") || !between.includes(",")) return [];
+  const name = /^\s*([A-Za-z_][A-Za-z0-9_-]*)/.exec(between)?.[1];
+  if (!name) return [];
+  const tpl = templateNames(source, foreign).find((item) => item.name === name);
+  if (!tpl?.params) return [];
+  const arg = between.slice(between.lastIndexOf(",") + 1);
+  if (arg.trim() && !/^[A-Za-z_][A-Za-z0-9_-]*$/.test(arg.trim())) return [];
+  const prefix = /^\s*([A-Za-z_][A-Za-z0-9_-]*)$/.exec(arg)?.[1] ?? "";
+  const from = offset - prefix.length;
+  return tpl.params
+    .filter((param) => param.name.startsWith(prefix))
+    .map((param) => ({
+      label: param.name,
+      detail: param.defaultText !== undefined ? `parameter, default ${param.defaultText}` : "parameter",
+      from,
+      kind: "value" as const,
     }));
 }
 
