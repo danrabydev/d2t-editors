@@ -6,6 +6,9 @@
   "preview": true,
   "publisher": "danrabydev",
   "license": "SEE LICENSE IN LICENSE",
+  "overrides": {
+    "minimatch": "11.0.12"
+  },
   "author": {
     "name": "Dan Raby",
     "url": "https://github.com/danrabydev"
