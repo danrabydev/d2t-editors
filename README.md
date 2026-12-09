@@ -45,6 +45,8 @@ Arguments follow the name. `[[link,api,db,"reads"]]` passes three positional arg
 
 A template can name those parameters: `step-slot(from, to, col, row=0): { ... [[from]] ... }`. The body accepts the name or the number (`[[1]]` is `from`). A call passes them in order, or as `from:a` when the template declares names. `row` is `0` when the call omits it. `Unknown parameter [[x]] in "step-slot"` means that name is not declared. `Missing parameter [[from]]` means a declared name has no argument and no default. A template without `(...)` is unchanged, so `[[t, from:a]]` still passes the text `from:a`.
 
+`[[for item, i in steps]]` repeats the block up to `[[end]]` once per value of an array in `vars` (`steps: [a; b; c]`). The index name is optional (`[[for item in steps]]`). `[[item]]` and `[[i]]` are those bindings; a loop name shadows a template parameter, and an inner loop shadows an outer one. `i` starts at 0. The array can be written in the header (`[[for item in [a; b; c]]]`). Inside `|md` or any other block string, `[[item]]` and `[[end]]` stay as text, the same way a template parameter stays text there. `|calc` is the exception: the item and the index are filled in before the expression runs. A loop can sit at the top of the file, inside a shape, or inside a template, and a template call can sit inside the loop. `left: |calc ${slotWidth} * [[i]]|` uses the index in a calc. A loop stops at 1000 values, nesting stops at 8, and the file stops at 10000 expansions or 1000000 bytes. `Unknown loop variable [[steps]]` means that name is not an array in `vars`. An unclosed `[[for]]` and a stray `[[end]]` name the line in the `.d2t` file.
+
 `[[me]]` is legal D2, so `d2 fmt` leaves it alone. `{{me}}` is not, because `{` opens a map.
 
 ## Calc
