@@ -30,8 +30,11 @@ export const settings = () => vscode.workspace.getConfiguration("d2t");
 const touched = new Map<string, vscode.ConfigurationTarget>();
 
 export async function setting(key: string, value: unknown, target = vscode.ConfigurationTarget.Workspace) {
-  await settings().update(key, value, target);
-  touched.set(key, target);
+  // compileOn is restricted. A workspace value is ignored in Restricted Mode,
+  // so tests set the user value, which still applies there. The harness default is change.
+  const where = key === "compileOn" ? vscode.ConfigurationTarget.Global : target;
+  await settings().update(key, value, where);
+  touched.set(key, where);
 }
 
 export async function openDoc(rel: string): Promise<vscode.TextEditor> {
@@ -70,7 +73,7 @@ export async function saveAll() {
 }
 
 afterEach(async () => {
-  for (const [key, target] of touched) await settings().update(key, undefined, target);
+  for (const [key, target] of touched) await settings().update(key, key === "compileOn" ? "change" : undefined, target);
   touched.clear();
   await vscode.commands.executeCommand("workbench.action.closeAllEditors");
   for (const rel of created) {

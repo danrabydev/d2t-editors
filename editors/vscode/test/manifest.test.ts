@@ -132,7 +132,7 @@ test("every setting the extension reads is declared, with the planned defaults",
   assert.equal(props["d2t.sharedRoots"].scope, "machine");
   assert.equal(props["d2t.sharedRoots"].default, undefined);
   assert.equal(props["d2t.sharedRoots"].policy.name, "D2tSharedRoots");
-  assert.deepEqual(manifest.capabilities.untrustedWorkspaces.restrictedConfigurations, ["d2t.d2Path", "d2t.sharedRoots"]);
+  assert.deepEqual(manifest.capabilities.untrustedWorkspaces.restrictedConfigurations, ["d2t.d2Path", "d2t.sharedRoots", "d2t.compileOn"]);
 });
 
 test("the preview is a command with an editor title button, and there are no layout or theme settings", () => {

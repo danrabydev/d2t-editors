@@ -12,9 +12,10 @@
 import * as vscode from "vscode";
 import { collectSymbols, formatDiagnostic, MAX_SOURCE_BYTES, renameAt } from "../../../src/compiler.ts";
 import { compileFilled, withFilledReads } from "../../../src/compile-async.ts";
+import { createCompileRuns } from "../../../src/compile-runs.ts";
 import { suggest } from "../../../src/complete.ts";
 import { insideAnyRoot, type Host } from "../../../src/host.ts";
-import { createWorkspaceHost, readWorkspaceHost, type WorkspaceReader } from "../../../src/host-workspace.ts";
+import { createWorkspaceHost, FS_SYMLINK, MAX_READ_BYTES, readWorkspaceHost, walkWorkspacePath, type PathWalk, type WorkspaceReader } from "../../../src/host-workspace.ts";
 import { linkImports } from "../../../src/imports.ts";
 import { escapesRoot, normalizeUri, relativeUri } from "../../../src/resource-path.ts";
 import { templateCallSpans, templateSites, type ForeignTemplate } from "../../../src/templates.ts";
@@ -51,6 +52,7 @@ export function activate(context: vscode.ExtensionContext) {
   status.show();
 
   const pending = new Map<string, ReturnType<typeof setTimeout>>();
+  const runs = createCompileRuns();
   const importsOf = new Map<string, string[]>();
   const importedBy = new Map<string, Set<string>>();
 
@@ -96,14 +98,18 @@ export function activate(context: vscode.ExtensionContext) {
       key,
       setTimeout(() => {
         pending.delete(key);
+        const signal = runs.start(key);
         const open = vscode.workspace.textDocuments.find((doc) => doc.uri.toString() === key);
-        writeDiagram(uri, diagnostics, writing, text ?? open?.getText())
+        writeDiagram(uri, diagnostics, writing, signal, text ?? open?.getText())
           .then((imports) => {
-            if (imports) remember(key, imports);
+            if (signal.aborted || !imports) return;
+            remember(key, imports);
           })
           .catch((err) => {
+            if (signal.aborted) return;
             void vscode.window.showErrorMessage(`d2t: ${(err as Error).message}`);
-          });
+          })
+          .finally(() => runs.settle(key, signal));
       }, 200),
     );
   };
@@ -300,28 +306,27 @@ async function withDocument<T>(document: vscode.TextDocument, run: (host: Host) 
   return withFilledReads(host, (resource) => readThrough(host, resource, overlay), run);
 }
 
-async function writeDiagram(uri: vscode.Uri, diagnostics: vscode.DiagnosticCollection, writing: boolean, buffer?: string): Promise<string[] | undefined> {
-  let stat: vscode.FileStat | undefined;
-  try {
-    stat = await vscode.workspace.fs.stat(uri);
-  } catch {
-    stat = undefined;
-  }
-  if (stat && stat.type & vscode.FileType.SymbolicLink) {
+async function writeDiagram(uri: vscode.Uri, diagnostics: vscode.DiagnosticCollection, writing: boolean, signal: AbortSignal, buffer?: string): Promise<string[] | undefined> {
+  if (signal.aborted) return;
+  const folder = vscode.workspace.getWorkspaceFolder(uri);
+  const sourceState = await sourceFileState(uri, folder);
+  if (signal.aborted) return;
+  if (sourceState === "link") {
     diagnostics.set(uri, [note(uri, "d2t skips symbolic links")]);
     return [];
   }
   let source = buffer;
   if (source === undefined) {
-    if (!stat) {
+    if (sourceState === "missing") {
       diagnostics.set(uri, [note(uri, "This host cannot read files")]);
       return [];
     }
-    if (stat.size > MAX_SOURCE_BYTES) {
+    if (sourceState.size > MAX_SOURCE_BYTES) {
       diagnostics.set(uri, [note(uri, `Source exceeds ${MAX_SOURCE_BYTES} bytes`)]);
       return [];
     }
     const bytes = await vscode.workspace.fs.readFile(uri);
+    if (signal.aborted) return;
     if (bytes.byteLength > MAX_SOURCE_BYTES) {
       diagnostics.set(uri, [note(uri, `Source exceeds ${MAX_SOURCE_BYTES} bytes`)]);
       return [];
@@ -336,18 +341,31 @@ async function writeDiagram(uri: vscode.Uri, diagnostics: vscode.DiagnosticColle
   const overlay = { uri: id, text: source };
   const host = extensionHost();
   const result = await compileFilled(source, { banner: settings().get<boolean>("banner", true), filename: id, host }, (resource) => readThrough(host, resource, overlay));
+  // A newer run may have started while this compile was reading. Drop the
+  // result before it can change diagnostics or the sibling file.
+  if (signal.aborted) return;
   const diags = result.diagnostics.map((item) => toDiagnostic(item));
   const dest = writing ? siblingUri(uri) : null;
   if (writing && !dest) {
     diagnostics.set(uri, [...diags, note(uri, "d2t only writes a sibling .d2 inside the open workspace")]);
     return result.dependencies;
   }
-  if (settings().get<boolean>("validate", true)) showStatus();
-  diagnostics.set(uri, diags);
-  if (!writing || !dest) return result.dependencies;
+  if (!writing || !dest) {
+    if (settings().get<boolean>("validate", true)) showStatus();
+    diagnostics.set(uri, diags);
+    return result.dependencies;
+  }
   const name = uri.path.split("/").pop() ?? uri.path;
+  const destState = await destinationState(folder, dest);
+  if (signal.aborted) return;
+  if (settings().get<boolean>("validate", true)) showStatus();
+  if (destState === "refuse") {
+    diagnostics.set(uri, [...diags, note(uri, "d2t skips symbolic links")]);
+    return result.dependencies;
+  }
   if (result.templateOnly && result.ok) {
-    await deleteIfPresent(dest);
+    if (destState === "file") await deleteIfPresent(dest);
+    if (signal.aborted) return;
     output.info(`${name}: templates only`);
     return result.dependencies;
   }
@@ -355,13 +373,77 @@ async function writeDiagram(uri: vscode.Uri, diagnostics: vscode.DiagnosticColle
     output.info(`${name}: kept the last .d2`);
     return result.dependencies;
   }
+  if (destState === "oversize") {
+    output.info(`${name}: kept the last .d2`);
+    return result.dependencies;
+  }
   const next = result.d2.endsWith("\n") ? result.d2 : `${result.d2}\n`;
-  const prev = await readText(dest);
+  const prev = destState === "file" ? await readCapped(dest) : "";
+  if (signal.aborted) return;
+  if (prev === undefined) {
+    output.info(`${name}: kept the last .d2`);
+    return result.dependencies;
+  }
   if (prev !== next) {
+    const again = await destinationState(folder, dest);
+    if (signal.aborted || again === "refuse" || again === "oversize") {
+      if (again === "refuse") diagnostics.set(uri, [...diags, note(uri, "d2t skips symbolic links")]);
+      else if (!signal.aborted) output.info(`${name}: kept the last .d2`);
+      return result.dependencies;
+    }
     await vscode.workspace.fs.writeFile(dest, encoder.encode(next));
     output.info(`${name}: wrote ${siblingName(uri.path)}`);
   }
   return result.dependencies;
+}
+
+type SourceState = "missing" | "link" | { size: number };
+
+async function sourceFileState(uri: vscode.Uri, folder: vscode.WorkspaceFolder | undefined): Promise<SourceState> {
+  if (folder) {
+    const walk = await walkWorkspacePath(folder.uri.toString(), uri.toString(), (item) => reader.stat(item));
+    if (!walk.ok && (walk.reason === "symlink" || walk.reason === "outside")) return "link";
+    if (!walk.ok) return "missing";
+    if (walk.stat.type & FS_SYMLINK) return "link";
+    return { size: walk.stat.size };
+  }
+  try {
+    const stat = await vscode.workspace.fs.stat(uri);
+    if (stat.type & vscode.FileType.SymbolicLink) return "link";
+    return { size: stat.size };
+  } catch {
+    return "missing";
+  }
+}
+
+type DestState = "absent" | "file" | "oversize" | "refuse";
+
+async function destinationState(folder: vscode.WorkspaceFolder | undefined, dest: vscode.Uri): Promise<DestState> {
+  if (!folder) return "refuse";
+  const walk = await walkWorkspacePath(folder.uri.toString(), dest.toString(), (item) => reader.stat(item));
+  return classifyDestination(walk);
+}
+
+function classifyDestination(walk: PathWalk): DestState {
+  if (!walk.ok) return walk.reason === "missing" && walk.parentOk ? "absent" : "refuse";
+  if (walk.stat.type & FS_SYMLINK) return "refuse";
+  if (walk.stat.size > MAX_READ_BYTES) return "oversize";
+  return "file";
+}
+
+/** `undefined` means the existing sibling is over the cap and must be left alone. */
+async function readCapped(uri: vscode.Uri): Promise<string | undefined> {
+  let stat: vscode.FileStat;
+  try {
+    stat = await vscode.workspace.fs.stat(uri);
+  } catch {
+    return "";
+  }
+  if (stat.type & vscode.FileType.SymbolicLink) return undefined;
+  if (stat.size > MAX_READ_BYTES) return undefined;
+  const bytes = await vscode.workspace.fs.readFile(uri);
+  if (bytes.byteLength > MAX_READ_BYTES) return undefined;
+  return decoder.decode(bytes);
 }
 
 function siblingUri(uri: vscode.Uri): vscode.Uri | null {
@@ -372,14 +454,6 @@ function siblingUri(uri: vscode.Uri): vscode.Uri | null {
   const slash = uri.path.lastIndexOf("/");
   const dir = slash >= 0 ? uri.path.slice(0, slash + 1) : "/";
   return uri.with({ path: dir + siblingName(uri.path) });
-}
-
-async function readText(uri: vscode.Uri): Promise<string> {
-  try {
-    return decoder.decode(await vscode.workspace.fs.readFile(uri));
-  } catch {
-    return "";
-  }
 }
 
 async function deleteIfPresent(uri: vscode.Uri) {

@@ -14,7 +14,7 @@ import {
   type WorkspaceReader,
   type WorkspaceStat,
 } from "./host-workspace.ts";
-import { fileUriFromPath } from "./resource-path.ts";
+import { fileUriFromPath, resolveUri } from "./resource-path.ts";
 import { styledResult } from "./styles.ts";
 
 const root = "vscode-vfs://github/owner/repo";
@@ -44,12 +44,12 @@ function memory(files: Record<string, { text: string; type?: number; size?: numb
     async stat(uri) {
       calls.stat.push(uri);
       const hit = files[uri];
-      if (!hit) {
-        const error = new Error("missing");
-        (error as { code?: string }).code = "FileNotFound";
-        throw error;
-      }
-      return { type: hit.type ?? FS_FILE, size: hit.size ?? new TextEncoder().encode(hit.text).byteLength } satisfies WorkspaceStat;
+      if (hit) return { type: hit.type ?? FS_FILE, size: hit.size ?? new TextEncoder().encode(hit.text).byteLength } satisfies WorkspaceStat;
+      const prefix = uri.endsWith("/") ? uri : `${uri}/`;
+      if (Object.keys(files).some((key) => key.startsWith(prefix))) return { type: FS_DIRECTORY, size: 0 };
+      const error = new Error("missing");
+      (error as { code?: string }).code = "FileNotFound";
+      throw error;
     },
     async readFile(uri) {
       calls.read.push(uri);
@@ -70,6 +70,20 @@ test("a file URI keeps a drive colon and encodes a space", () => {
   assert.equal(fileUriFromPath("\\\\server\\share\\lib"), "file://server/share/lib");
   assert.equal(fileUriFromPath("/opt/my lib"), "file:///opt/my%20lib");
   assert.equal(fileUriFromPath("file:///opt/lib"), "file:///opt/lib");
+});
+
+test("a hash or question mark in a file name stays in the path", () => {
+  const from = `${root}/dir/app.d2t`;
+  for (const name of ["foo%23bar.d2t", "foo%3Fbar.d2t"]) {
+    const uri = resolveUri(from, name);
+    const parsed = new URL(uri);
+    assert.equal(parsed.hash, "");
+    assert.equal(parsed.search, "");
+    assert.equal(decodeURIComponent(parsed.pathname).endsWith(`/${decodeURIComponent(name)}`), true);
+  }
+  const literal = resolveUri(from, "foo#bar.d2t");
+  assert.equal(new URL(literal).hash, "");
+  assert.equal(decodeURIComponent(new URL(literal).pathname).endsWith("/foo#bar.d2t"), true);
 });
 
 test("shared roots are ignored when the workspace is untrusted, and a workspace value is never used", () => {
@@ -115,14 +129,28 @@ test("a symlink and a directory are refused, and an over-size file is refused be
     calls,
   );
   const current = host();
-  const symlink = await readWorkspaceFile(reader, link);
-  const directory = await readWorkspaceFile(reader, dir);
-  const oversize = await readWorkspaceFile(reader, big);
+  const symlink = await readWorkspaceFile(reader, root, link);
+  const directory = await readWorkspaceFile(reader, root, dir);
+  const oversize = await readWorkspaceFile(reader, root, big);
   assert.equal(!symlink.ok && symlink.reason, "symlink");
   assert.equal(!directory.ok && directory.reason, "directory");
   assert.equal(!oversize.ok && oversize.reason, "oversize");
   assert.deepEqual(calls.read, []);
-  assert.deepEqual(calls.stat, [link, dir, big]);
+  assert.ok(calls.stat.includes(link));
+  assert.ok(calls.stat.includes(dir));
+  assert.ok(calls.stat.includes(big));
+});
+
+test("a directory link is outside and is not followed, and the target is not read", async () => {
+  const vendor = `${root}/vendor`;
+  const secret = `${root}/vendor/secret.d2t`;
+  const calls = { stat: [] as string[], read: [] as string[] };
+  const reader = memory({ [vendor]: { text: "", type: FS_DIRECTORY | FS_SYMLINK }, [secret]: { text: "secret\n" } }, calls);
+  const got = await readWorkspaceFile(reader, root, secret);
+  assert.equal(got.ok, false);
+  if (!got.ok) assert.equal(got.reason, "outside");
+  assert.deepEqual(calls.read, []);
+  assert.equal(calls.stat.includes(secret), false);
 });
 
 test("a relative import may cross workspace folders, and an absolute import needs a trusted shared root", async () => {

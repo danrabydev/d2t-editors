@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { test } from "node:test";
 import { createVsCodeHost } from "./host-vscode.ts";
 import { fsHostPath, toFs } from "./fs-resource.ts";
 import { readResource, renderWith, sharedRootPaths, sharedRootsFromInspect, type Host, type Renderer } from "./host.ts";
-import { isUri } from "./resource-path.ts";
+import { fileUriFromPath, isUri } from "./resource-path.ts";
 import { createNodeHost } from "./host-node.ts";
+import { createWorkspaceHost, FS_DIRECTORY, FS_FILE, FS_SYMLINK, type WorkspaceStat } from "./host-workspace.ts";
 import { runHostConformance, runNonFileRootConformance, type HostLayout } from "./host-conformance.ts";
 
 function nodeHost(layout: HostLayout): Host {
@@ -39,6 +40,47 @@ function vscodeHost(layout: HostLayout): Host {
   });
 }
 
+function nodeSyncReader() {
+  return {
+    stat(uri: string): WorkspaceStat {
+      let st;
+      try {
+        st = lstatSync(fileURLToPath(uri));
+      } catch (err) {
+        const error = err instanceof Error ? err : new Error(String(err));
+        (error as { code?: string }).code = (err as { code?: string }).code;
+        throw error;
+      }
+      let type = 0;
+      if (st.isSymbolicLink()) type |= FS_SYMLINK;
+      else if (st.isDirectory()) type |= FS_DIRECTORY;
+      else if (st.isFile()) type |= FS_FILE;
+      return { type, size: st.size };
+    },
+    readFile(uri: string) {
+      return readFileSync(fileURLToPath(uri));
+    },
+  };
+}
+
+function workspaceHost(layout: HostLayout): Host {
+  return createWorkspaceHost({
+    folders: () => {
+      const folders = [{ uri: fileUriFromPath(layout.root) }];
+      if (layout.second) folders.push({ uri: fileUriFromPath(layout.second) });
+      return folders;
+    },
+    trusted: () => true,
+    inspectSharedRoots: () =>
+      layout.shared
+        ? { globalValue: [layout.shared], workspaceValue: [path.join(tmpdir(), "d2t-workspace-should-not-apply")] }
+        : { workspaceValue: [path.join(tmpdir(), "d2t-workspace-should-not-apply")] },
+    canRead: () => layout.disk,
+    log: () => undefined,
+    syncReader: nodeSyncReader(),
+  });
+}
+
 function rootsOf(layout: HostLayout) {
   const roots = [{ uri: pathToFileURL(layout.root).href, shared: false }];
   if (layout.second) roots.push({ uri: pathToFileURL(layout.second).href, shared: false });
@@ -48,6 +90,7 @@ function rootsOf(layout: HostLayout) {
 
 runHostConformance("node", nodeHost);
 runHostConformance("vscode", vscodeHost);
+runHostConformance("workspace", workspaceHost);
 runNonFileRootConformance("vscode", (root, open) =>
   createVsCodeHost({
     folders: () => [{ uri: root }],

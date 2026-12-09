@@ -101,7 +101,10 @@ function normalizeDecodedPath(path: string): string | null {
 
 function formatUri(parts: UriParts, path: string): string {
   const authority = parts.authority ? `//${parts.authority}` : "//";
-  return `${parts.scheme}:${authority}${path.startsWith("/") ? path : `/${path}`}`;
+  // Encode the path. A decoded `#` or `?` would be a fragment or query when
+  // `Uri.parse` reads the string, so `foo#bar.d2t` would not be that filename.
+  const encoded = encodePath(path.startsWith("/") ? path : `/${path}`);
+  return `${parts.scheme}:${authority}${encoded}`;
 }
 
 /** Resolve `spec` against the directory of a URI. Absolute filesystem specs are returned unchanged. */

@@ -70,10 +70,11 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "In Restricted Mode d2t still compiles .d2t files and offers its editor features, but it never runs d2 and does not load the bundled WASM renderer, so the preview, validate, and .d2t format are off. Formatting .d2css does not run d2 and stays available.",
+      "description": "In Restricted Mode d2t still compiles .d2t files and offers its editor features, but it never runs d2 and does not load the bundled WASM renderer, so the preview, validate, and .d2t format are off. Formatting .d2css does not run d2 and stays available. d2t.compileOn is restricted, so a workspace cannot turn sibling writes on.",
       "restrictedConfigurations": [
         "d2t.d2Path",
-        "d2t.sharedRoots"
+        "d2t.sharedRoots",
+        "d2t.compileOn"
       ]
     },
     "virtualWorkspaces": {
