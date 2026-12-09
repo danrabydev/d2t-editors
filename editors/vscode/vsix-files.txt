@@ -5,6 +5,7 @@ README.md
 THIRD_PARTY_NOTICES.md
 dist/d2/LICENSE.txt
 dist/d2/THIRD_PARTY_NOTICES.txt
+dist/d2/browser/worker.js
 dist/d2/node-esm/index.js
 dist/d2/node-esm/worker.js
 dist/d2/package.json

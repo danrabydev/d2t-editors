@@ -59,7 +59,14 @@ export async function run(): Promise<void> {
 
   const checked = await vscode.commands.executeCommand("d2t.checkD2");
   const message = JSON.stringify(checked);
-  if (!message.includes("not available on the web yet")) throw new Error(`checkD2 did not report the web state: ${message}`);
+  if (!message.includes("not available on the web")) throw new Error(`checkD2 did not report the web state: ${message}`);
+
+  await vscode.window.showTextDocument(doc);
+  await vscode.commands.executeCommand("d2t.openPreview");
+  await waitFor("svg preview", async () => {
+    const state = (await vscode.commands.executeCommand("d2t._previewState", hello.toString())) as { svg?: string } | undefined;
+    return !!state?.svg?.includes("<svg");
+  });
 
   const edits = (await vscode.commands.executeCommand("vscode.executeFormatDocumentProvider", css, { tabSize: 2, insertSpaces: true })) as vscode.TextEdit[] | undefined;
   const formatted = edits?.[0]?.newText ?? "";

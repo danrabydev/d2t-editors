@@ -1,5 +1,5 @@
-/** Shown when a command needs the d2 program and this host is VS Code for the Web. */
-export const WEB_D2_DETAIL = "d2 is not available on the web yet";
+/** The d2 program cannot be spawned in the browser. The bundled renderer covers SVG, validate, and format. */
+export const WEB_D2_DETAIL = "the d2 program is not available on the web";
 
 export const WEB_D2_STATUS =
-  "d2 is not available on the web yet. Compiling .d2t works. Validate, format, and the preview are not available on the web yet.";
+  "The d2 program is not available on the web. Preview, validate, format, and Save SVG use the bundled renderer. PNG and PDF export need the d2 binary. Remote icons are not downloaded on the web.";

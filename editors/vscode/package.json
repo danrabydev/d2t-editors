@@ -79,7 +79,7 @@
     },
     "virtualWorkspaces": {
       "supported": "limited",
-      "description": "Highlighting, completion, rename, hover, snippets, compiler diagnostics, and .d2css format work on virtual files. In VS Code for the Web, compile writes a sibling .d2 through the workspace file system when that file system allows writes. On the desktop, compile and watch still need a real file system. Validate, .d2t format, and the preview need the d2 program and are not available in the browser yet."
+      "description": "Highlighting, completion, rename, hover, snippets, compiler diagnostics, and .d2css format work on virtual files. In VS Code for the Web, compile writes a sibling .d2 through the workspace file system when that file system allows writes, and the preview renders SVG with the bundled renderer. On the desktop, compile and watch still need a real file system. PNG and PDF export need the d2 binary."
     }
   },
   "main": "./dist/extension.js",

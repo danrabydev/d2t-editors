@@ -237,7 +237,8 @@ test("the WASM renderer source does not touch the filesystem itself", () => {
   assert.doesNotMatch(src, /import\(["']node:fs/);
   assert.equal(src.includes(WASM_D2_VERSION), true);
   const extension = readFileSync(new URL("../editors/vscode/src/extension.ts", import.meta.url), "utf8");
-  assert.equal(extension.includes("loadBundledD2()"), false);
+  // Passed into the renderer chain, and called only when format or validate falls back because d2 did not start.
+  assert.equal((extension.match(/loadBundledD2\(\)/g) ?? []).length, 2);
   assert.ok(extension.includes("loadWasm: loadBundledD2"));
 });
 

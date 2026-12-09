@@ -1,0 +1,50 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { connectD2, type D2WorkerPort } from "./d2-session.ts";
+
+class FakeWorker implements D2WorkerPort {
+  sent: unknown[] = [];
+  onmessage: ((event: { data: unknown }) => void) | null = null;
+  onerror: ((event: { message?: string }) => void) | null = null;
+  postMessage(message: unknown) {
+    this.sent.push(message);
+    const msg = message as { type?: string; id?: number; data?: unknown };
+    if (msg.type === "init") {
+      queueMicrotask(() => this.onmessage?.({ data: { type: "ready" } }));
+      return;
+    }
+    queueMicrotask(() => {
+      if (msg.type === "format") this.onmessage?.({ data: { id: msg.id, type: "result", data: "formatted\n" } });
+      else if (msg.type === "validate") this.onmessage?.({ data: { id: msg.id, type: "result", data: { valid: true, diagnostics: [] } } });
+      else if (msg.type === "renderSVG") this.onmessage?.({ data: { id: msg.id, type: "result", data: "<svg></svg>" } });
+      else this.onmessage?.({ data: { id: msg.id, type: "error", error: "unknown" } });
+    });
+  }
+  terminate() {}
+}
+
+test("the worker is initialized once and format, validate, and render reuse it", async () => {
+  const worker = new FakeWorker();
+  const wasm = new Uint8Array([1, 2, 3]);
+  const engine = await connectD2(worker, wasm);
+  const init = worker.sent[0] as { type: string; data: { wasm: Uint8Array; wasmExecContent: null } };
+  assert.equal(init.type, "init");
+  assert.equal(init.data.wasm, wasm);
+  assert.equal(init.data.wasmExecContent, null);
+  assert.equal(await engine.format?.("a->b"), "formatted\n");
+  assert.deepEqual(await engine.validate?.("a->b"), { valid: true, diagnostics: [] });
+  assert.equal(await engine.renderSVG("a->b"), "<svg></svg>");
+  const types = worker.sent.map((message) => (message as { type: string }).type);
+  assert.deepEqual(types, ["init", "format", "validate", "renderSVG"]);
+  const render = worker.sent[3] as { data: { fs: Record<string, string>; inputPath?: string } };
+  assert.equal(render.data.fs.index, "a->b");
+});
+
+test("a worker error before ready rejects the session", async () => {
+  const worker = new FakeWorker();
+  worker.postMessage = (message) => {
+    worker.sent.push(message);
+    queueMicrotask(() => worker.onmessage?.({ data: { type: "error", error: "wasm failed" } }));
+  };
+  await assert.rejects(connectD2(worker, new Uint8Array()), /wasm failed/);
+});

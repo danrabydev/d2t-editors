@@ -705,6 +705,7 @@ const PAGE_JS = `
 /**
  * The page never contains diagram data. The SVG arrives by message and is shown as an img with a data: URI,
  * so script inside a diagram cannot run, and the CSP allows only this page's own nonce'd style and script.
+ * WebAssembly runs in the extension host's worker, not in this page, so the page does not allow wasm-unsafe-eval or worker-src.
  * Messages carry text that is set with textContent, never as HTML. The page cannot write files: Save SVG
  * and Refresh are requests to the extension.
  */
