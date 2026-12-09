@@ -10,6 +10,8 @@ export interface Piece {
   text: string;
   /** Source offset of each character. -1 is synthetic (indent added at the use site). */
   origin: number[];
+  /** A parameter value. Inside a quoted string its own quotes are removed, same as `[[1]]`. */
+  hole?: boolean;
 }
 
 export interface Expansion {
@@ -327,8 +329,8 @@ function applyCall(
     }
     if (hole) {
       const given = params[hole.index - 1];
-      if (given) return given;
-      if (hole.defaultText !== undefined) return defaultPiece(hole);
+      if (given) return markHole(given);
+      if (hole.defaultText !== undefined) return markHole(defaultPiece(hole));
       diagnostics.push(errorAt(source, at < 0 ? 0 : at, call.name.length, `Missing parameter [[${hole.name}]]`));
       return { text: "", origin: [] };
     }
@@ -340,7 +342,7 @@ function applyCall(
       diagnostics.push(errorAt(source, at < 0 ? 0 : at, call.name.length, `Missing parameter [[${call.name}]]`));
       return { text: "", origin: [] };
     }
-    return param;
+    return markHole(param);
   }
   const target = templates.get(call.name);
   const bound = bindArguments(call.args ?? [], target?.params ?? null, call.name, (arg, message) => {
@@ -371,7 +373,11 @@ function holeOf(name: string, signature: Param[]): Param | "unknown" | null {
 function defaultPiece(param: Param): Piece {
   const text = presentValue(param.defaultText ?? "");
   const at = param.defaultAt ?? -1;
-  return { text, origin: Array.from(text, () => at) };
+  return { text, origin: Array.from(text, () => at), hole: true };
+}
+
+function markHole(piece: Piece): Piece {
+  return piece.hole ? piece : { ...piece, hole: true };
 }
 
 /** Positional arguments fill free indexes. `name:value` binds only when `signature` is set. */
@@ -563,10 +569,10 @@ function expandQuoted(
       const call = readCall(text, i);
       if (call) {
         let piece = expand(call);
-        if (/^[1-9][0-9]*$/.test(call.name) && call.args === null) {
+        if (piece.hole) {
           const value = piece.text;
           if (value.length >= 2 && (value[0] === '"' || value[0] === "'") && value[value.length - 1] === value[0]) {
-            piece = { text: value.slice(1, -1), origin: piece.origin.slice(1, -1) };
+            piece = { text: value.slice(1, -1), origin: piece.origin.slice(1, -1), hole: true };
           }
         }
         for (let c = 0; c < piece.text.length; c++) {

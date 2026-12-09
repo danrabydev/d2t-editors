@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { suggest } from "./complete.ts";
 import { compile } from "./compiler.ts";
+import { REQUIRE_D2, TEST_D2 } from "./d2-bin.test-util.ts";
 import { templateSites } from "./templates.ts";
 
 function compiled(src: string) {
@@ -140,6 +145,32 @@ test("an imported signature keeps its parameter names", () => {
   assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
   assert.match(out.d2, /label: qa/);
   assert.match(out.d2, /top: 0/);
+});
+
+test("a named hole inside quotes unwraps like a numeric hole", () => {
+  const out = compiled(`vars: {
+  templates: {
+    step(from, to): {
+      [[from]] -> [[to]]: "[[from]]"
+      same: "[[1]]"
+    }
+  }
+}
+[[step, qa.test, cyber.review]]
+`);
+  assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
+  assert.match(out.d2, /"qa\.test" -> "cyber\.review": "qa\.test"/);
+  assert.match(out.d2, /same: "qa\.test"/);
+  assert.equal(out.d2.includes('""'), false);
+  if (!TEST_D2) {
+    assert.equal(REQUIRE_D2, false, "D2T_REQUIRE_D2=1 but no runnable d2 was found");
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "d2t-named-"));
+  const file = join(dir, "edge.d2");
+  writeFileSync(file, out.d2);
+  const validated = spawnSync(TEST_D2, ["validate", file], { encoding: "utf8" });
+  assert.equal(validated.status, 0, `${out.d2}\n${validated.stdout}\n${validated.stderr}`);
 });
 
 test("hover records the signature on the call", () => {
