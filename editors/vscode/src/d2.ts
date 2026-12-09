@@ -20,6 +20,21 @@ export function binaryRequiredNotice(message: string): D2Notice {
   return { level: "warning", message: message.startsWith("d2t:") ? message : `d2t: ${message}`, actions: [INSTALL_ACTION, SET_PATH_ACTION] };
 }
 
+/**
+ * Why the preview will not draw. Every reason names the cause.
+ * `missing` is not a hard stop: SVG can still use the bundled renderer.
+ */
+export function previewCannotRender(found: Extract<D2Resolution, { ok: false }>): string {
+  if (found.reason === "untrusted") {
+    return "d2t: the preview cannot render. d2t never runs d2 in Restricted Mode. Trust this workspace to preview.";
+  }
+  if (found.reason === "missing") {
+    return "d2t: d2 was not found. The preview can use the bundled renderer for SVG. Validate, format, and PNG or PDF export need the d2 binary.";
+  }
+  const detail = found.detail.trim().replace(/\.+$/, "");
+  return `d2t: the preview cannot render because d2 cannot be used. ${detail}.`;
+}
+
 /** What to tell the user when d2 cannot be used. Every case where d2 may be missing or broken offers the install page. */
 export function noticeFor(found: Extract<D2Resolution, { ok: false }>): D2Notice {
   if (found.reason === "untrusted") return { level: "warning", message: `d2t: ${found.detail}.`, actions: [] };

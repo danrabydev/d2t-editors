@@ -16,7 +16,7 @@ import { PreviewManager } from "./preview.ts";
 import { renderPreview } from "./preview-core.ts";
 import { createVsCodeHost } from "../../../src/host-vscode.ts";
 import { loadSnippets, snippetBody, typedPrefix, type SnippetDef } from "./snippets.ts";
-import { D2Locator, INSTALL_ACTION, INSTALL_URL, MIN_TESTED, SET_PATH_ACTION, binaryRequiredNotice, noticeFor, type D2Notice, type D2Resolution } from "./d2.ts";
+import { D2Locator, INSTALL_ACTION, INSTALL_URL, MIN_TESTED, SET_PATH_ACTION, binaryRequiredNotice, noticeFor, previewCannotRender, type D2Notice, type D2Resolution } from "./d2.ts";
 import { loadBundledD2 } from "./d2-wasm.ts";
 import { formatD2css } from "./format-d2css.ts";
 
@@ -757,11 +757,16 @@ function showVersionMismatch(message: string) {
 
 function reportPreviewUnavailable(found: Extract<D2Resolution, { ok: false }>) {
   output.warn(`d2: ${found.detail}`);
+  const text = previewCannotRender(found);
   if (found.reason === "missing") {
-    offerInstall("d2t: d2 was not found. SVG preview can use the bundled renderer. Validate, format, and PNG or PDF export need the d2 binary.", false);
+    offerInstall(text, false);
     return;
   }
-  showNotice(noticeFor(found));
+  if (found.reason === "untrusted") {
+    void vscode.window.showWarningMessage(text);
+    return;
+  }
+  showNotice({ level: "warning", message: text, actions: [INSTALL_ACTION, SET_PATH_ACTION] });
 }
 
 /** `explicit` is true when the user asked for something that needs d2, such as Format Document. */

@@ -6,7 +6,7 @@
  */
 
 import * as vscode from "vscode";
-import { acceptRender, chooseBoard, emptyBoardNav, goBack, settleBoard, type BoardNavState } from "./board-nav.ts";
+import { acceptRender, chooseBoard, emptyBoardNav, goBack, navAfterTreeFailure, settleBoard, type BoardNavState } from "./board-nav.ts";
 import { boardView, parseBoardTree } from "../../../src/board-tree.ts";
 import { compileFilled, withFilledReads } from "../../../src/compile-async.ts";
 import { diagnosticsFromReport, engineFiles, formatWithEngine } from "../../../src/d2-text.ts";
@@ -206,7 +206,11 @@ class Panel {
       this.nav = settleBoard(this.nav, this.boards);
       this.post({ type: "boards", boards: this.boards, board: this.nav.target, canBack: this.nav.history.length > 0 });
     } catch {
-      /* the diagram can still render without the tree */
+      if (token !== this.renderToken || this.disposed) return;
+      // Same rule as the desktop preview: an unreadable tree returns to the root.
+      this.boards = null;
+      this.nav = navAfterTreeFailure(this.nav);
+      this.post({ type: "boards", boards: null, board: this.nav.target, canBack: this.nav.history.length > 0 });
     }
     const cwd = uriDirname(id);
     const iconBytes = new Map<string, Uint8Array>();
@@ -275,7 +279,7 @@ export class WebPreview {
       return;
     }
     if (!vscode.workspace.isTrusted) {
-      void vscode.window.showWarningMessage("d2t: the preview needs the bundled renderer, and d2t does not load it in Restricted Mode. Trust this workspace to enable it.");
+      void vscode.window.showWarningMessage("d2t: the preview cannot render. d2t does not load the bundled renderer in Restricted Mode. Trust this workspace to preview.");
       return;
     }
     const key = document.uri.toString();

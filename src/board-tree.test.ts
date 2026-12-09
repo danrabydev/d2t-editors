@@ -416,6 +416,26 @@ test("layers inside a shape are not boards", () => {
   );
 });
 
+test("a scenarios block opened under a step is that step's board", () => {
+  const text = `* -> t0
+steps: {s1: {y}}
+steps.s1.scenarios: {s2: {x}}
+`;
+  const targets = flat(parseBoardTree(text)).map((node) => node.target);
+  assert.ok(targets.includes("steps.s1"), targets.join(","));
+  assert.ok(targets.includes("steps.s1.scenarios.s2"), targets.join(","));
+  assert.equal(targets.includes("steps.s1.scenarios"), false);
+});
+
+test("a nested steps block opened with a dotted key is a board, and a glob is not", () => {
+  const text = `steps.*: {a -> b}
+steps.s1.steps: {s3: {y}}
+steps.*: {c -> d}
+`;
+  const targets = flat(parseBoardTree(text)).map((node) => node.target);
+  assert.deepEqual(targets.filter((target) => target !== ""), ["steps.s1", "steps.s1.steps.s3"]);
+});
+
 test("globs and connections inside a board group are not boards", () => {
   const text = `scenarios: {
   *: { x.style.opacity: 0 }

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { TEST_D2 } from "../../../src/d2-bin.test-util.ts";
 import { formatWithD2Async, lintGeneratedAsync } from "../../../src/lint.ts";
-import { D2Locator, INSTALL_ACTION, SET_PATH_ACTION, binaryRequiredNotice, compareVersions, guardPath, noticeFor, normalizePath, parseVersion, probeList, resolveD2, type D2Resolution } from "../src/d2.ts";
+import { D2Locator, INSTALL_ACTION, SET_PATH_ACTION, binaryRequiredNotice, compareVersions, guardPath, noticeFor, normalizePath, parseVersion, previewCannotRender, probeList, resolveD2, type D2Resolution } from "../src/d2.ts";
 
 const REAL_D2 = TEST_D2;
 const win = process.platform === "win32";
@@ -184,6 +184,13 @@ test("every unusable-d2 notice offers the install page, except in Restricted Mod
   const untrusted = await new D2Locator(() => "d2", () => false).get();
   assert.ok(!untrusted.ok);
   assert.deepEqual(noticeFor(untrusted).actions, []);
+  assert.match(previewCannotRender(missingPath as Extract<D2Resolution, { ok: false }>), /cannot render/);
+  assert.match(previewCannotRender(missingPath as Extract<D2Resolution, { ok: false }>), /d2t\.d2Path/);
+  assert.match(previewCannotRender(notRunnable as Extract<D2Resolution, { ok: false }>), /cannot render/);
+  assert.match(previewCannotRender(notRunnable as Extract<D2Resolution, { ok: false }>), /boom/);
+  assert.match(previewCannotRender(absent as Extract<D2Resolution, { ok: false }>), /bundled renderer/);
+  assert.match(previewCannotRender(untrusted), /cannot render/);
+  assert.match(previewCannotRender(untrusted), /Restricted Mode/);
   const exportNotice = binaryRequiredNotice("PNG export needs the d2 binary. The bundled WASM renderer only writes SVG.");
   assert.equal(exportNotice.level, "warning");
   assert.match(exportNotice.message, /needs the d2 binary/);

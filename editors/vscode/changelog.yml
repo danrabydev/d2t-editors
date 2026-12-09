@@ -4,6 +4,9 @@
 releases:
   - version: "Unreleased"
     changes:
+      - "fix: scenarios and steps nested with a dotted key show in the board tree, and an unreadable tree returns the preview to the root"
+      - "fix: the preview says why it cannot render when d2 cannot be used"
+      - "docs: name the fonts d2 v0.10.1 bundles, including Source Sans Pro and D2 Appendix"
       - "fix: block strings, a continued connection, and a UTF-16 LE diagram compile the way d2 accepts them"
       - "ci: install extension dependencies before the unit tests, and run the web extension tests"
       - "feat: the preview opens the board you click, keeps it while you edit, and Back returns to the previous board"

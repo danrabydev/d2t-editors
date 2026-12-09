@@ -34,6 +34,15 @@ export function boardTargets(node: BoardNavNode | null | undefined): Set<string>
   return known;
 }
 
+/**
+ * The board tree threw, so the previous target can no longer be checked.
+ * Both previews return to the root and drop every history entry except the root.
+ * The diagram still renders. The root is the empty path and does not need a tree.
+ */
+export function navAfterTreeFailure(state: BoardNavState): BoardNavState {
+  return settleBoard(state, null);
+}
+
 /** Keep the current board when it still exists. Otherwise the root, with no error. */
 export function settleBoard(state: BoardNavState, tree: BoardNavNode | null | undefined): BoardNavState {
   const known = boardTargets(tree);

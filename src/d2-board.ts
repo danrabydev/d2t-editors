@@ -870,14 +870,19 @@ class Scan {
       this.finishTail();
       return;
     }
-    const kind = keyword === "layers" ? "layer" : keyword === "scenarios" ? "scenario" : "step";
     if (board.kind === "base" && this.model.firstBoardAt == null) this.model.firstBoardAt = headerStart;
     if (!tail.block) {
       this.finishTail();
       return;
     }
     this.i++;
-    let order = 0;
+    this.fillBoardGroup(board, keyword, headerStart);
+  }
+
+  /** Boards inside `{ ... }` of `layers`, `scenarios`, or `steps`. The caller has consumed `{`. */
+  private fillBoardGroup(board: Board, keyword: string, headerStart: number): void {
+    const kind = keyword === "layers" ? "layer" : keyword === "scenarios" ? "scenario" : "step";
+    let order = this.model.boards.filter((item) => item.parent === this.model.boards.indexOf(board)).length;
     for (;;) {
       this.skipPadding();
       if (this.i >= this.n || this.ch() === "}") break;
@@ -932,7 +937,22 @@ class Scan {
     const tail = this.readTail();
     const kind = keyword === "layers" ? "layer" : keyword === "scenarios" ? "scenario" : "step";
     if (board.kind === "base" && this.model.firstBoardAt == null) this.model.firstBoardAt = headerStart;
-    const nameParts = rest.map((seg) => ({ text: seg.text, quoted: seg.quoted === true }));
+    // `steps.s1.scenarios: { s2: { x } }` opens scenario boards inside step s1.
+    // The trailing keyword is not part of the step's name.
+    const last = rest[rest.length - 1];
+    const trailing = last && !last.quoted && !last.glob ? last.text.toLowerCase() : "";
+    if ((trailing === "layers" || trailing === "scenarios" || trailing === "steps") && rest.length > 1 && tail.block) {
+      const parent = this.addNamedBoard(board, kind, rest.slice(0, -1), headerStart);
+      this.i++;
+      this.fillBoardGroup(parent, trailing, headerStart);
+      return;
+    }
+    this.addNamedBoard(board, kind, rest, headerStart, tail);
+  }
+
+  private addNamedBoard(board: Board, kind: "layer" | "scenario" | "step", parts: Seg[], headerStart: number, tail?: { label: string | null; block: boolean }): Board {
+    const keyword = kind === "layer" ? "layers" : kind === "scenario" ? "scenarios" : "steps";
+    const nameParts = parts.map((seg) => ({ text: seg.text, quoted: seg.quoted === true }));
     const name = nameParts.map((seg) => seg.text).join(".");
     const sub = emptyBoard(board.name ? `${board.name}.${keyword}.${name}` : `${keyword}.${name}`, kind);
     sub.nameParts = nameParts;
@@ -940,14 +960,15 @@ class Scan {
     sub.parent = this.model.boards.indexOf(board);
     sub.keywordAt = headerStart;
     sub.order = this.model.boards.filter((item) => item.parent === sub.parent).length;
-    noteBoardImport(sub, tail.label, headerStart);
+    noteBoardImport(sub, tail?.label ?? null, headerStart);
     this.model.boards.push(sub);
-    if (tail.block) {
+    if (tail?.block) {
       const open = this.i;
       this.parseBlock(sub, null, "map", null, this.stripStyle);
       sub.span = { start: headerStart, open, close: this.i - 1 };
     }
-    this.finishTail();
+    if (tail) this.finishTail();
+    return sub;
   }
 
   private parseSpread(board: Board, node: BoardNode | null): void {
