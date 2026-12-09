@@ -204,6 +204,36 @@ test("documents without a shape declaration pass through unchanged", () => {
   assert.equal(out.d2, src);
 });
 
+test("a block string opened with text on the fence line closes at the end of a later line", () => {
+  const src = "x: || meow\nmeo\n# ok\n    code\nyes ||\n";
+  const out = compile(src);
+  assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
+  assert.equal(out.diagnostics.some((d) => d.message.includes("Unterminated")), false);
+  assert.match(out.d2, /yes \|\|/);
+});
+
+test("a quoted block string keeps its fence", () => {
+  const src = "x: |'\n\tbs\n'|\n";
+  const out = compile(src);
+  assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
+  assert.match(out.d2, /\|'\n\tbs\n'\|/);
+});
+
+test("a connection continued with a backslash is one arrow", () => {
+  const src = "super long shape id here --\\\n  -> super long shape id even longer here\n";
+  const out = compile(src);
+  assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
+  assert.equal(out.d2, src);
+});
+
+test("a UTF-16 LE diagram is decoded before it is compiled", () => {
+  const src = "\u00ff\u00fex\u0000 \u0000-\u0000>\u0000 \u0000y\u0000\n\u0000";
+  const out = compile(src);
+  assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
+  assert.match(out.d2, /x -> y/);
+  assert.equal(out.d2.includes("\u0000"), false);
+});
+
 test("a root key does not need a comma", () => {
   const src = "x: {\n  shape: circle\n}";
   const out = compile(src);
