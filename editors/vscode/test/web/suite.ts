@@ -30,9 +30,10 @@ export async function run(): Promise<void> {
 
   const files = await vscode.workspace.findFiles("**/*.{d2t,d2css}");
   const hello = files.find((uri) => uri.path.endsWith("/hello.d2t"));
+  const boards = files.find((uri) => uri.path.endsWith("/boards.d2t"));
   const bad = files.find((uri) => uri.path.endsWith("/bad.d2t"));
   const css = files.find((uri) => uri.path.endsWith("/theme.d2css"));
-  if (!hello || !bad || !css) throw new Error(`fixtures missing: ${files.map((uri) => uri.path).join(", ")}`);
+  if (!hello || !bad || !css || !boards) throw new Error(`fixtures missing: ${files.map((uri) => uri.path).join(", ")}`);
 
   const doc = await vscode.workspace.openTextDocument(hello);
   await vscode.window.showTextDocument(doc);
@@ -66,6 +67,29 @@ export async function run(): Promise<void> {
   await waitFor("svg preview", async () => {
     const state = (await vscode.commands.executeCommand("d2t._previewState", hello.toString())) as { svg?: string } | undefined;
     return !!state?.svg?.includes("<svg");
+  });
+
+  const boardDoc = await vscode.workspace.openTextDocument(boards);
+  await vscode.window.showTextDocument(boardDoc);
+  await vscode.commands.executeCommand("d2t.openPreview");
+  await waitFor("boards preview", async () => {
+    const state = (await vscode.commands.executeCommand("d2t._previewState", boards.toString())) as { svg?: string; board?: string } | undefined;
+    return !!state?.svg?.includes("<svg") && state.board === "";
+  });
+  await vscode.commands.executeCommand("d2t._previewBoard", boards.toString(), "layers.night");
+  await waitFor("the night board", async () => {
+    const state = (await vscode.commands.executeCommand("d2t._previewState", boards.toString())) as { svg?: string; board?: string; canBack?: boolean } | undefined;
+    return state?.board === "layers.night" && state.canBack === true && !!state.svg?.includes("<svg");
+  });
+  await vscode.commands.executeCommand("d2t._previewBoard", boards.toString(), "layers.night; touch /tmp/d2t-nope");
+  await waitFor("an unknown board to fall back to the root", async () => {
+    const state = (await vscode.commands.executeCommand("d2t._previewState", boards.toString())) as { board?: string } | undefined;
+    return state?.board === "";
+  });
+  await vscode.commands.executeCommand("d2t._previewBack", boards.toString());
+  await waitFor("back to the night board", async () => {
+    const state = (await vscode.commands.executeCommand("d2t._previewState", boards.toString())) as { board?: string } | undefined;
+    return state?.board === "layers.night";
   });
 
   const edits = (await vscode.commands.executeCommand("vscode.executeFormatDocumentProvider", css, { tabSize: 2, insertSpaces: true })) as vscode.TextEdit[] | undefined;

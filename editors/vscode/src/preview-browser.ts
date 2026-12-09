@@ -6,6 +6,7 @@
  */
 
 import * as vscode from "vscode";
+import { acceptRender, chooseBoard, emptyBoardNav, goBack, settleBoard, type BoardNavState } from "./board-nav.ts";
 import { boardView, parseBoardTree } from "../../../src/board-tree.ts";
 import { compileFilled, withFilledReads } from "../../../src/compile-async.ts";
 import { diagnosticsFromReport, engineFiles, formatWithEngine } from "../../../src/d2-text.ts";
@@ -53,6 +54,8 @@ export interface WebPreviewSnapshot {
   svg?: string;
   ready: boolean;
   message?: string;
+  board: string;
+  canBack: boolean;
 }
 
 class Panel {
@@ -65,6 +68,8 @@ class Panel {
   private last?: PreviewMessage;
   private timer?: ReturnType<typeof setTimeout>;
   private disposed = false;
+  private nav: BoardNavState = emptyBoardNav();
+  private renderToken = 0;
   readonly file: vscode.Uri;
 
   constructor(
@@ -89,6 +94,24 @@ class Panel {
     } else if (message.type === "view") this.view = message.view;
     else if (message.type === "refresh") void this.refresh();
     else if (message.type === "save") void this.saveSvg();
+    else if (message.type === "board") this.showBoard(message.target);
+    else if (message.type === "back") this.showBack();
+  }
+
+  showBoard(requested: string) {
+    if (this.disposed) return;
+    const next = chooseBoard(this.nav, this.boards, requested);
+    if (next.target === this.nav.target && next.history.length === this.nav.history.length) return;
+    this.nav = next;
+    void this.refresh();
+  }
+
+  showBack() {
+    if (this.disposed) return;
+    const next = goBack(this.nav, this.boards);
+    if (next.target === this.nav.target && next.history.length === this.nav.history.length) return;
+    this.nav = next;
+    void this.refresh();
   }
 
   private post(message: PreviewMessage) {
@@ -108,6 +131,8 @@ class Panel {
       view: withView ? this.view : undefined,
       boards: this.boards,
       links: svgBoardHotspots(this.rendered),
+      board: this.nav.target,
+      canBack: this.nav.history.length > 0,
     });
   }
 
@@ -149,6 +174,7 @@ class Panel {
 
   async refresh(): Promise<void> {
     if (this.disposed) return;
+    const token = ++this.renderToken;
     if (!vscode.workspace.isTrusted) {
       this.post({ type: "error", text: "d2t never runs the bundled renderer in Restricted Mode. Trust this workspace to preview." });
       return;
@@ -163,6 +189,7 @@ class Panel {
     const overlay: ReadOverlay = { uri: id, text: source };
     const host = extensionHost();
     const result = await compileFilled(source, { banner: false, filename: id, host }, (resource) => readThrough(host, resource, overlay));
+    if (token !== this.renderToken || this.disposed) return;
     if (!result.ok) {
       const first = result.diagnostics.find((item) => item.severity === "error") ?? result.diagnostics[0];
       this.post({ type: "error", text: first ? `d2t: line ${first.line}: ${first.message}` : "d2t: the file has errors" });
@@ -175,7 +202,9 @@ class Panel {
     }
     try {
       this.boards = boardView(await withFilledReads(host, (resource) => readThrough(host, resource, overlay), (filled) => parseBoardTree(result.d2, { filename: id, host: filled })));
-      this.post({ type: "boards", boards: this.boards });
+      if (token !== this.renderToken || this.disposed) return;
+      this.nav = settleBoard(this.nav, this.boards);
+      this.post({ type: "boards", boards: this.boards, board: this.nav.target, canBack: this.nav.history.length > 0 });
     } catch {
       /* the diagram can still render without the tree */
     }
@@ -195,8 +224,10 @@ class Panel {
       return { inlined, files };
     });
     const engine = await loadBrowserD2(this.context);
+    const target = this.nav.target;
     try {
-      const svg = await engine.renderSVG({ fs: prepared.files.fs, inputPath: prepared.files.inputPath, options: { target: "" } });
+      const svg = await engine.renderSVG({ fs: prepared.files.fs, inputPath: prepared.files.inputPath, options: { target } });
+      if (this.disposed || !acceptRender(token, this.renderToken, target, this.nav.target)) return;
       if (!svg.includes("<svg")) throw new Error("the bundled renderer did not return an SVG");
       const tooBig = oversizedSvgMessage(encoder.encode(svg).byteLength);
       if (tooBig) {
@@ -208,12 +239,21 @@ class Panel {
       this.renders++;
       this.postSvg();
     } catch (err) {
+      if (!acceptRender(token, this.renderToken, target, this.nav.target)) return;
       this.post({ type: "error", text: err instanceof Error ? err.message : String(err) });
     }
   }
 
   snapshot(): WebPreviewSnapshot {
-    return { open: !this.disposed, renders: this.renders, svg: this.rendered, ready: this.ready, message: this.last && this.last.type !== "svg" ? this.last.type === "error" || this.last.type === "note" ? this.last.text : undefined : undefined };
+    return {
+      open: !this.disposed,
+      renders: this.renders,
+      svg: this.rendered,
+      ready: this.ready,
+      board: this.nav.target,
+      canBack: this.nav.history.length > 0,
+      message: this.last && this.last.type !== "svg" ? (this.last.type === "error" || this.last.type === "note" ? this.last.text : undefined) : undefined,
+    };
   }
 
   dispose() {
@@ -273,8 +313,16 @@ export class WebPreview {
     this.target(uri)?.zoom(action);
   }
 
+  showBoard(file: string, target: string) {
+    this.panels.get(file)?.showBoard(target);
+  }
+
+  showBack(file: string) {
+    this.panels.get(file)?.showBack();
+  }
+
   snapshot(file: string): WebPreviewSnapshot {
-    return this.panels.get(file)?.snapshot() ?? { open: false, renders: 0, ready: false };
+    return this.panels.get(file)?.snapshot() ?? { open: false, renders: 0, ready: false, board: "", canBack: false };
   }
 
   private target(uri?: vscode.Uri): Panel | undefined {

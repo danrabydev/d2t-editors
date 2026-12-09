@@ -32,6 +32,7 @@ await esbuild.build({
 
 const workspace = mkdtempSync(join(tmpdir(), "d2t-web-"));
 writeFileSync(join(workspace, "hello.d2t"), "api,: API\n");
+writeFileSync(join(workspace, "boards.d2t"), "x: X\nlayers: {\n  night: {\n    y: Y\n  }\n}\n");
 writeFileSync(join(workspace, "bad.d2t"), "child,missing: Child\n");
 writeFileSync(join(workspace, "theme.d2css"), 'hexagon {\nstyle.fill: "#abc"\n}\n');
 

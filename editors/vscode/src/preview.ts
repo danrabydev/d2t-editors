@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
+import { acceptRender, chooseBoard, emptyBoardNav, goBack, settleBoard, type BoardNavState } from "./board-nav.ts";
 import { boardView, parseBoardTree } from "../../../src/board-tree.ts";
 import { compile, MAX_SOURCE_BYTES } from "../../../src/compiler.ts";
 import { siblingD2css } from "../../../src/style-rules.ts";
@@ -32,7 +33,7 @@ export interface PreviewHost {
   /** Host for this file, including unsaved editor text for `file`. */
   hostFor(file: string, text: string): Host;
   /** Render SVG through the host's renderer chain. */
-  renderDiagram(d2: string, cwd: string, signal?: AbortSignal): Promise<RenderResult>;
+  renderDiagram(d2: string, cwd: string, signal?: AbortSignal, target?: string): Promise<RenderResult>;
   toDiagnostic(d: { line: number; column: number; length: number; message: string; severity: string }): vscode.Diagnostic;
   /** Called once, when the preview is opened and d2 cannot be used. */
   unavailable(found: Extract<D2Resolution, { ok: false }>): void;
@@ -58,6 +59,10 @@ export interface PreviewSnapshot {
   /** How many times the page has loaded: it loads again when the panel is hidden and shown. */
   loads: number;
   canSave: boolean;
+  /** The board currently shown. Empty is the root. */
+  board: string;
+  /** True when Back can return to an earlier board. */
+  canBack: boolean;
 }
 
 export type SaveOutcome = "saved" | "cancelled" | "nothing-to-save";
@@ -85,6 +90,8 @@ class Panel {
   private timer?: ReturnType<typeof setTimeout>;
   private controller?: AbortController;
   private disposed = false;
+  private nav: BoardNavState = emptyBoardNav();
+  private renderToken = 0;
   private readonly host: PreviewHost;
   readonly file: string;
   private readonly onClose: () => void;
@@ -124,9 +131,27 @@ class Panel {
     } else if (message.type === "save") {
       void this.saveSvg();
     } else if (message.type === "board") {
-      const where = message.target === "" ? "(root)" : message.target;
-      this.host.output.info(`Preview board target: ${where}`);
+      this.showBoard(message.target);
+    } else if (message.type === "back") {
+      this.showBack();
     }
+  }
+
+  /** Show a board from the tree or a hotspot. An unknown path falls back to the root. */
+  showBoard(requested: string) {
+    if (this.disposed) return;
+    const next = chooseBoard(this.nav, this.boards, requested);
+    if (next.target === this.nav.target && next.history.length === this.nav.history.length) return;
+    this.nav = next;
+    void this.refresh();
+  }
+
+  showBack() {
+    if (this.disposed) return;
+    const next = goBack(this.nav, this.boards);
+    if (next.target === this.nav.target && next.history.length === this.nav.history.length) return;
+    this.nav = next;
+    void this.refresh();
   }
 
   private post(message: PreviewMessage) {
@@ -152,6 +177,8 @@ class Panel {
       view: withView ? this.view : undefined,
       boards: this.boards,
       links: svgBoardHotspots(this.rendered),
+      board: this.nav.target,
+      canBack: this.nav.history.length > 0,
     };
     this.post(message);
   }
@@ -222,6 +249,7 @@ class Panel {
   }
 
   private async render(uri: vscode.Uri, signal: AbortSignal) {
+    const token = ++this.renderToken;
     if (fs.lstatSync(this.file).isSymbolicLink()) {
       this.post({ type: "error", text: "d2t skips symbolic links" });
       return;
@@ -256,6 +284,7 @@ class Panel {
       return;
     }
     this.publishBoards(result.d2);
+    const target = this.nav.target;
     if (!vscode.workspace.isTrusted) {
       this.post({ type: "error", text: "d2t never runs d2 in Restricted Mode. Trust this workspace to preview." });
       return;
@@ -272,8 +301,8 @@ class Panel {
       if (!got.ok || got.text.length > MAX_SOURCE_BYTES) return undefined;
       return got.text;
     })) this.deps.add(keyOf(dep));
-    const rendered = await this.host.renderDiagram(result.d2, cwd, signal);
-    if (signal.aborted || this.disposed) return;
+    const rendered = await this.host.renderDiagram(result.d2, cwd, signal, target);
+    if (signal.aborted || this.disposed || !acceptRender(token, this.renderToken, target, this.nav.target)) return;
     if (rendered.ok) {
       publish();
       this.renders++;
@@ -297,7 +326,16 @@ class Panel {
       this.host.output.info(`Preview board tree: ${(err as Error).message}`);
       return;
     }
-    this.post({ type: "boards", boards: this.boards });
+    this.nav = settleBoard(this.nav, this.boards);
+    this.post({ type: "boards", boards: this.boards, board: this.nav.target, canBack: this.nav.history.length > 0 });
+  }
+
+  navTarget(): string {
+    return this.nav.target;
+  }
+
+  canBack(): boolean {
+    return this.nav.history.length > 0;
   }
 
   /** Called once after opening: tell the user if d2 is missing. */
@@ -424,10 +462,20 @@ export class PreviewManager implements vscode.Disposable {
     this.needPanel(arg)?.zoom(action, source);
   }
 
+  /** Internal, for the host tests. The target is validated against the board tree. */
+  showBoard(file: string, target: string) {
+    this.panels.get(keyOf(file))?.showBoard(target);
+  }
+
+  /** Internal, for the host tests. */
+  showBack(file: string) {
+    this.panels.get(keyOf(file))?.showBack();
+  }
+
   /** Internal, for the host tests. */
   snapshot(file: string): PreviewSnapshot {
     const panel = this.panels.get(keyOf(file));
-    if (!panel) return { open: false, renders: 0, deps: [], ready: false, loads: 0, canSave: false };
+    if (!panel) return { open: false, renders: 0, deps: [], ready: false, loads: 0, canSave: false, board: "", canBack: false };
     return {
       open: true,
       renders: panel.renders,
@@ -439,6 +487,8 @@ export class PreviewManager implements vscode.Disposable {
       ready: panel.ready,
       loads: panel.loads,
       canSave: !!panel.rendered,
+      board: panel.navTarget(),
+      canBack: panel.canBack(),
     };
   }
 

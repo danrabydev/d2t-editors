@@ -217,6 +217,7 @@ test("messages from the page are validated, and the page can only ask", () => {
   assert.deepEqual(parsePageMessage({ type: "ready" }), { type: "ready" });
   assert.deepEqual(parsePageMessage({ type: "refresh" }), { type: "refresh" });
   assert.deepEqual(parsePageMessage({ type: "save" }), { type: "save" });
+  assert.deepEqual(parsePageMessage({ type: "back" }), { type: "back" });
   assert.deepEqual(parsePageMessage({ type: "save", path: "/etc/passwd" }), { type: "save" }, "a path from the page is ignored");
   assert.deepEqual(parsePageMessage({ type: "board", target: "layers.night" }), { type: "board", target: "layers.night" });
   assert.deepEqual(parsePageMessage({ type: "board", target: "" }), { type: "board", target: "" });
@@ -232,7 +233,7 @@ test("messages from the page are validated, and the page can only ask", () => {
 
 test("the page has the toolbar, and it cannot write files or load anything remote", () => {
   const html = previewHtml("n0nce");
-  for (const id of ["zoom-out", "zoom-in", "fit", "actual", "refresh", "save", "board-tree", "crumbs", "hotspots", "boards"]) {
+  for (const id of ["board-back", "zoom-out", "zoom-in", "fit", "actual", "refresh", "save", "board-tree", "crumbs", "hotspots", "boards"]) {
     assert.match(html, new RegExp(`id="${id}"`), id);
   }
   assert.match(html, /id="save"[^>]*disabled/, "Save SVG starts disabled");

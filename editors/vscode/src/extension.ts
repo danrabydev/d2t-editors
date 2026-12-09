@@ -192,7 +192,7 @@ export function activate(context: vscode.ExtensionContext) {
     locator,
     diagnostics,
     hostFor: (file, text) => extensionHost({ path: file, text }),
-    renderDiagram: (d2, cwd, signal) => renderPreview(extensionHost(), d2, cwd, signal),
+    renderDiagram: (d2, cwd, signal, target) => renderPreview(extensionHost(), d2, cwd, signal, target),
     toDiagnostic,
     unavailable: reportPreviewUnavailable,
     binaryRequired: (message) => showNotice(binaryRequiredNotice(message)),
@@ -227,6 +227,8 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.commands.registerCommand("d2t.previewZoomFit", (arg?: unknown) => preview.zoom("fit", arg)),
     vscode.commands.registerCommand("d2t._previewKey", (action: "in" | "out" | "actual" | "fit") => preview.zoom(action, undefined, "keybinding")),
     vscode.commands.registerCommand("d2t._previewState", (file: string) => preview.snapshot(file)),
+    vscode.commands.registerCommand("d2t._previewBoard", (file: string, target: string) => preview.showBoard(file, target)),
+    vscode.commands.registerCommand("d2t._previewBack", (file: string) => preview.showBack(file)),
     vscode.commands.registerCommand("d2t._previewSaveTo", (file: string, target: string) => preview.saveSvg(file, vscode.Uri.file(target))),
     vscode.commands.registerCommand("d2t.compileFile", () => {
       const doc = vscode.window.activeTextEditor?.document;
