@@ -49,13 +49,21 @@
     },
     "block-string": {
       "name": "string.quoted.block.d2t",
-      "begin": "\\|[^\\n]*",
-      "end": "^\\s*\\|",
-      "patterns": [
-        {
-          "include": "#comment"
+      "begin": "(?:(?<=[:{;&])[ \\t]*|^[ \\t]*)(\\|)([^\\s\\p{L}\\p{Nd}_]*)([\\p{L}\\p{Nd}_][^\\s]*)?",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.string.begin.d2t"
+        },
+        "3": {
+          "name": "constant.other.language.d2t"
         }
-      ]
+      },
+      "end": "\\2\\|",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.end.d2t"
+        }
+      }
     },
     "template-call": {
       "match": "\\[\\[\\s*([A-Za-z_][A-Za-z0-9_-]*)",
@@ -89,7 +97,7 @@
       "match": "\\b(?:shape|style|direction|label|icon|tooltip|link|near|constraint|class|classes|vars|layers|scenarios|steps|grid-rows|grid-columns|grid-gap|vertical-gap|horizontal-gap)\\b"
     },
     "key": {
-      "match": "(^[ \\t]*|[\\{][ \\t]*)([A-Za-z_][A-Za-z0-9_-]*)[ \\t]*:",
+      "match": "(^[ \\t]*|[\\{;][ \\t]*)([A-Za-z_][A-Za-z0-9_-]*)[ \\t]*:",
       "captures": {
         "2": {
           "name": "entity.name.tag.d2"
@@ -119,6 +127,7 @@
       },
       "patterns": [
         { "include": "#comment" },
+        { "include": "#block-string" },
         { "include": "#string" },
         { "include": "#style-decl" }
       ]
@@ -134,6 +143,7 @@
       },
       "patterns": [
         { "include": "#comment" },
+        { "include": "#block-string" },
         { "include": "#string" },
         { "include": "#style-decl" }
       ]
@@ -149,6 +159,7 @@
       },
       "patterns": [
         { "include": "#comment" },
+        { "include": "#block-string" },
         { "include": "#string" },
         { "include": "#style-decl" }
       ]

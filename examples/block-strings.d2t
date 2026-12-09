@@ -1,0 +1,71 @@
+# Block strings. The closing fence mirrors the opening one.
+# A | in a comment is not a string. A shorter run inside the body stays text.
+
+e: {
+  shape: circle
+}
+f: ||md
+  I AM **F**
+|| {shape: rectangle}
+
+a -> b
+b -> c
+b <- d
+e <-> f: |md
+  # both ways
+  **e** and **f**
+|
+
+single: | one line |
+tagged: |md **bold** | {shape: document}
+double: || also one line ||
+
+triple: |||
+  a | pipe | and || two ||
+|||
+
+quad: ||||go
+  fmt.Println("|||")
+||||
+
+ticks: |`md
+  a | pipe and a ` tick
+`|
+ticks2: |``ts
+  const x = `|
+``|
+ticks3: |```latex
+  `| and ``| stay
+```|
+
+code: |go
+  fmt.Println("hi")
+|
+script: |ts
+  const n = 1
+|
+math: |latex
+  E = mc^2
+|
+tex: |tex
+  \alpha
+|
+
+table: ||md
+  | a | b |
+  |---|---|
+  | 1 | 2 |
+||
+
+box: {
+  label: |md
+    # inside a map
+    **label**
+  |
+  tooltip: ||md one line ||
+}
+
+note: {
+  shape: rectangle
+  label: | done |; link: https://d2lang.com # tail
+}

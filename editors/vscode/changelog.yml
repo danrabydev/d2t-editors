@@ -4,6 +4,7 @@
 releases:
   - version: "Unreleased"
     changes:
+      - "fix: a block string ends on the fence that opened it, so text after the closer is not highlighted as a string"
       - "fix: `.d2css` format stays fast on long lines, and unquoted values keep `//` and words"
       - "feat: highlight `.d2css` selectors, properties, strings, colors, numbers, and comments"
       - "feat: format `.d2css` in the editor without running d2, including in Restricted Mode"
