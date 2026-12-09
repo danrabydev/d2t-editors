@@ -57,11 +57,6 @@
     "upstream": true
   },
   {
-    "id": "d2compiler/compile_test.go:4277#TestCompile/var_in_vars",
-    "phase": "passthrough",
-    "reason": "d2 accepts the `${...}` substitution. d2t rebuilds it into text d2 will not parse."
-  },
-  {
     "id": "d2compiler/compile_test.go:4321#TestCompile/class-shape-class",
     "phase": "passthrough",
     "reason": "d2 accepts this edge group or parenthesized column. d2t rebuilds it so d2 reports that the edge group must contain a connection."
@@ -81,51 +76,6 @@
     "id": "d2compiler/compile_test.go:5172#testNulls/nested-edge",
     "phase": "passthrough",
     "reason": "d2 renders this diagram. d2t rebuilds it into a line d2 rejects as an unquoted key."
-  },
-  {
-    "id": "d2compiler/compile_test.go:5420#testVars/shape-label",
-    "phase": "passthrough",
-    "reason": "d2 accepts the `${...}` substitution. d2t rebuilds it into text d2 will not parse."
-  },
-  {
-    "id": "d2compiler/compile_test.go:5481#testVars/combined",
-    "phase": "passthrough",
-    "reason": "d2 accepts the `${...}` substitution. d2t rebuilds it into text d2 will not parse."
-  },
-  {
-    "id": "d2compiler/compile_test.go:5598#testVars/parent-scope",
-    "phase": "passthrough",
-    "reason": "d2 accepts the `${...}` substitution. d2t rebuilds it into text d2 will not parse."
-  },
-  {
-    "id": "d2compiler/compile_test.go:5634#testVars/primary-and-composite",
-    "phase": "passthrough",
-    "reason": "d2 accepts the `${...}` substitution. d2t rebuilds it into text d2 will not parse."
-  },
-  {
-    "id": "d2compiler/compile_test.go:5816#testVars/label",
-    "phase": "passthrough",
-    "reason": "d2 accepts the `${...}` substitution. d2t rebuilds it into text d2 will not parse."
-  },
-  {
-    "id": "d2compiler/compile_test.go:5830#testVars/map",
-    "phase": "passthrough",
-    "reason": "d2 accepts the `${...}` substitution. d2t rebuilds it into text d2 will not parse."
-  },
-  {
-    "id": "d2compiler/compile_test.go:5847#testVars/var-in-var",
-    "phase": "passthrough",
-    "reason": "d2 accepts the `${...}` substitution. d2t rebuilds it into text d2 will not parse."
-  },
-  {
-    "id": "d2compiler/compile_test.go:5865#testVars/recursive-var",
-    "phase": "passthrough",
-    "reason": "d2 accepts the `${...}` substitution. d2t rebuilds it into text d2 will not parse."
-  },
-  {
-    "id": "d2compiler/compile_test.go:6307#testVars/spread-mid-string",
-    "phase": "passthrough",
-    "reason": "d2t rewrites this diagram instead of copying it through, and the SVG is not byte-identical to native d2."
   },
   {
     "id": "d2compiler/compile_test.go:6762#testGlobs/default-glob-filter/3",
@@ -170,11 +120,6 @@
     "upstream": true
   },
   {
-    "id": "d2oracle/edit_test.go:1395#TestSet/var-with-label",
-    "phase": "passthrough",
-    "reason": "d2 accepts the `${...}` substitution. d2t rebuilds it into text d2 will not parse."
-  },
-  {
     "id": "d2oracle/edit_test.go:1573#TestSet/edge_index_case",
     "phase": "passthrough",
     "reason": "d2 renders the original. d2t's rewrite makes `(Square -> Square.Square 2)[0]` run from a container to a descendant, which dagre refuses."
@@ -184,11 +129,6 @@
     "phase": "passthrough",
     "reason": "d2t rewrites the diagram. dagre refuses a connection from a container to a descendant for both the original and the rewrite, so there is no SVG to compare.",
     "upstream": true
-  },
-  {
-    "id": "d2oracle/edit_test.go:2895#TestEditSequenceShapeOption/from_variable",
-    "phase": "passthrough",
-    "reason": "d2 accepts the `${...}` substitution. d2t rebuilds it into text d2 will not parse."
   },
   {
     "id": "d2oracle/edit_test.go:341#TestCreate/edge_unique",

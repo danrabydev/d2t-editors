@@ -653,6 +653,43 @@ class Parser {
     return { segs, raw: this.s.slice(start, this.i).trim() };
   }
 
+  /**
+   * `$` then `{` on the same line is a D2 substitution (`${n.m}`, `$ { n.m }`),
+   * not the end of a scalar. The braces stay in the value for d2. A `{` that
+   * is not part of one still opens a block.
+   */
+  consumeSubstitution(): boolean {
+    if (this.ch() !== "$") return false;
+    let j = this.i + 1;
+    while (this.s[j] === " " || this.s[j] === "\t") j++;
+    if (this.s[j] !== "{") return false;
+    let i = j + 1;
+    let depth = 1;
+    while (i < this.n && depth > 0) {
+      const c = this.s[i];
+      if (c === "\\") {
+        i += i + 1 < this.n ? 2 : 1;
+        continue;
+      }
+      if (c === '"' || c === "'") {
+        const q = c;
+        i++;
+        while (i < this.n && this.s[i] !== q && this.s[i] !== "\n" && this.s[i] !== "\r") {
+          if (this.s[i] === "\\") i += i + 1 < this.n ? 2 : 1;
+          else i++;
+        }
+        if (this.s[i] === q) i++;
+        continue;
+      }
+      if (c === "\n" || c === "\r") break;
+      if (c === "{") depth++;
+      else if (c === "}") depth--;
+      i++;
+    }
+    this.i = i;
+    return true;
+  }
+
   readScalar(): string {
     if (this.ch() === '"') return this.readQuoted('"');
     if (this.ch() === "'") return this.readQuoted("'");
@@ -678,6 +715,7 @@ class Parser {
         this.i += this.ch(1) ? 2 : 1;
         continue;
       }
+      if (this.consumeSubstitution()) continue;
       if (c === "\n" || c === "#" || c === "{" || c === "}" || c === ";") break;
       this.i++;
     }

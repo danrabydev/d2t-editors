@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- fix: an unquoted ${...} stays a D2 substitution, in a value, a label, a spread, and on a nested key path
 - feat: d2t.codeLens.enabled, d2t.codeLens.edit, d2t.codeLens.missing, and d2t.codeLens.level turn CodeLens down without a reload
 - fix: calc fills template arguments, then vars, then the expression, including round(), floor(), and ceil(); a calc argument closes before a comma or ]]
 - fix: a shape block is written id: { ... }, and the next block of that same shape joins it only when no statement sits between them
