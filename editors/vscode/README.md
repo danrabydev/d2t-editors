@@ -10,13 +10,13 @@ The examples below use d2t's id syntax. `api,app: API` declares a shape with the
 
 ## Get started
 
-1. Install **d2t** from the Extensions view. Releases before 1.0.0 are pre-releases: choose **Install Pre-Release Version**. You can also install a VSIX from the [releases](https://github.com/danrabydev/d2t-editors/releases).
+1. Install **d2t** from the Extensions view. You can also install a VSIX from the [releases](https://github.com/danrabydev/d2t-editors/releases).
 2. Install [d2](https://d2lang.com/tour/install) for format, validate, and PNG or PDF export. Put it on your `PATH`, or set `d2t.d2Path` to the program (the file must be named `d2` or `d2.exe`). The SVG preview uses that program when it is available, and the bundled renderer when it is missing or fails to start. Compiling a `.d2t` does not need `d2`.
 3. Open a file that ends in `.d2t`.
 4. Open the preview: the preview button in the editor title, or **d2t: Open Preview to the Side**.
 5. Write the `.d2` when you want it: **d2t: Compile File**. With the default setting, saving the `.d2t` does not write a `.d2`.
 
-The extension also runs in VS Code for the Web, including vscode.dev and github.dev. Highlighting, completion, rename, hover, snippets, compiler diagnostics, and `.d2css` format work there. **d2t: Compile File** writes the sibling `.d2` through the workspace file system. The preview renders SVG with the bundled D2 renderer, including boards, and **Save SVG** writes that picture. Validate and format use the same renderer when the `d2` program is not there. PNG and PDF export need the `d2` binary, so they stay on the desktop. A local icon in the workspace is inlined. An `https` icon is not downloaded in the browser; the desktop `d2` program fetches those when it renders.
+The extension also runs in VS Code for the Web, including vscode.dev and github.dev. Highlighting, completion, rename, hover, snippets, compiler diagnostics, and `.d2css` format work there. **d2t: Compile File** writes the sibling `.d2` through the workspace file system. The preview renders SVG with the bundled D2 renderer, including boards, and **Save SVG** writes that picture. Click a board in the list, or a board link in the picture, to render that board. If the diagram asks for `layout-engine: tala`, the web preview says so once and draws with dagre. Validate and format use the same renderer when the `d2` program is not there. PNG and PDF export need the `d2` binary, so they stay on the desktop. A local icon in the workspace is inlined. An `https` icon is not downloaded in the browser; the desktop `d2` program fetches those when it renders.
 
 The [cheatsheet](CHEATSHEET.md) is one page of syntax, selectors, calc, commands, and settings. [Download the PDF](https://github.com/danrabydev/d2t-editors/raw/main/docs/d2t-cheatsheet.pdf).
 
@@ -357,11 +357,11 @@ The preview compiles the open `.d2t` in memory and renders it. Nothing is writte
 
 The preview needs a trusted workspace. In Restricted Mode, d2t still compiles, never runs `d2`, and does not load the bundled renderer, so the preview, validate, and `.d2t` format are off. Formatting a `.d2css` file does not run `d2`, so it stays available. **d2t: Check d2 Installation** shows which `d2` was found. **d2t: Refresh Preview** renders again and looks for `d2` again, which helps right after you install it. PNG and PDF export need the `d2` binary.
 
-Zoom from the toolbar, with Ctrl/Cmd and the wheel (at the pointer), or with Ctrl/Cmd `+`, `-`, and `0`. `F` fits the diagram. **Fit** and **100%** are on the toolbar and in the command palette. Drag to pan, or use the scrollbars or the arrow keys. Clicking the diagram toggles Fit and 100%. Zoom and pan stay put when the preview refreshes.
+Zoom from the toolbar, with Ctrl/Cmd and the wheel (at the pointer), or with Ctrl/Cmd `+`, `-`, and `0`. `F` fits the diagram. **Fit** and **100%** are on the toolbar and in the command palette. Drag to pan, or use the scrollbars or the arrow keys. A board list sits beside the diagram. Click a board there, or a board link in the picture, to render that board. **Back** returns to the board you left. Clicking the picture itself, away from a board link, toggles Fit and 100%. Zoom and pan stay put when the preview refreshes.
 
-**d2t: Save Preview as SVG...** writes the SVG `d2` produced. The dialog starts at `<name>.svg` next to the `.d2t`. The command stays disabled until a render succeeds.
+**d2t: Save Preview as SVG...** writes the SVG the preview rendered. The dialog starts at `<name>.svg` next to the `.d2t`. The command stays disabled until a render succeeds.
 
-`vars: { d2-config: { ... } }` in the file, or in a `...@file.d2t` import, chooses the theme, layout, padding, sketch, and center. The preview does not override those with its own settings. When `dark-theme-id` is set, a dark VS Code theme (including high contrast) uses the dark theme, and the preview follows a theme change. A saved SVG keeps d2's own light and dark behavior. `layout-engine: tala` needs the TALA plugin installed for `d2`. The bundled renderer cannot run TALA. It says so once and draws the diagram with dagre. Newer `d2` prefers `theme` and `dark-theme` over the `-id` names.
+`vars: { d2-config: { ... } }` in the file, or in a `...@file.d2t` import, chooses the theme, layout, padding, sketch, and center. The preview does not override those with its own settings. When `dark-theme-id` is set, a dark VS Code theme (including high contrast) uses the dark theme, and the preview follows a theme change. A saved SVG keeps d2's own light and dark behavior. `layout-engine: tala` needs the TALA plugin installed for `d2`. The bundled renderer, including VS Code for the Web, cannot run TALA. It says so once and draws the diagram with dagre. Newer `d2` prefers `theme` and `dark-theme` over the `-id` names.
 
 <!-- example: preview -->
 ```d2t

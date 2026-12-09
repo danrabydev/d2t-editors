@@ -325,7 +325,7 @@ node bin/d2t.mjs watch .
 
 The extension lives in `editors/vscode`. The [extension README](editors/vscode/README.md) is the full guide, and it is also the Marketplace page. The short version follows.
 
-Install **d2t** from the Extensions view as a pre-release (**Install Pre-Release Version**) when it is on the [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=danrabydev.d2t). You can also download the VSIX from [Releases](https://github.com/danrabydev/d2t-editors/releases) and use **Extensions: Install from VSIX…**. Until 1.0.0, 0.x versions with an odd minor (including 0.3.0) are Marketplace pre-releases.
+Install **d2t** from the Extensions view on the [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=danrabydev.d2t). You can also download the VSIX from [Releases](https://github.com/danrabydev/d2t-editors/releases) and use **Extensions: Install from VSIX…**.
 
 ### Preview
 
@@ -333,7 +333,7 @@ Install **d2t** from the Extensions view as a pre-release (**Install Pre-Release
 
 ![The VS Code preview shows Fit, zoom, Refresh, and Save SVG beside the source and the rendered diagram.](https://raw.githubusercontent.com/danrabydev/d2t-editors/main/docs/images/editor-preview.png)
 
-The preview has zoom (toolbar, Ctrl/Cmd with the wheel or `+` `-` `0`, Fit, 100%), pan (drag, scrollbars, arrow keys), a Refresh button and command (**d2t: Refresh Preview**), and **Save SVG**. Zoom and pan stay put across refreshes. It honors `vars: { d2-config: { ... } }` (theme, dark theme, layout engine, pad, sketch, center) from the file or its imports, and picks the light or dark theme to match VS Code. It needs a trusted workspace.
+The preview has zoom (toolbar, Ctrl/Cmd with the wheel or `+` `-` `0`, Fit, 100%), pan (drag, scrollbars, arrow keys), a Refresh button and command (**d2t: Refresh Preview**), and **Save SVG**. A board list sits beside the diagram. Click a board, or a board link in the picture, to render that board. **Back** returns to the previous board. Clicking the picture itself, away from a board link, toggles Fit and 100%. Zoom and pan stay put across refreshes. It honors `vars: { d2-config: { ... } }` (theme, dark theme, layout engine, pad, sketch, center) from the file or its imports, and picks the light or dark theme to match VS Code. `layout-engine: tala` needs the TALA plugin for `d2`. The bundled renderer, including VS Code for the Web, cannot run TALA. It says so once and draws with dagre. The preview needs a trusted workspace.
 
 ### Compile and `d2`
 

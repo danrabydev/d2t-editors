@@ -1,7 +1,7 @@
 {
   "name": "d2t",
   "displayName": "d2t",
-  "description": "Watch .d2t files, compile them to D2, and rename stable ids — including parent ids.",
+  "description": "Templates, calculated values, and stylesheets for D2, with stable ids, a live preview, and VS Code for the Web.",
   "version": "0.3.10",
   "publisher": "danrabydev",
   "license": "SEE LICENSE IN LICENSE",
@@ -33,6 +33,9 @@
     "diagrams",
     "diagram as code",
     "template",
+    "stylesheet",
+    "preview",
+    "d2css",
     "preprocessor",
     "stable id"
   ],
@@ -42,6 +45,7 @@
   "categories": [
     "Programming Languages",
     "Formatters",
+    "Snippets",
     "Visualization"
   ],
   "configurationDefaults": {
