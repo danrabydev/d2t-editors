@@ -39,7 +39,7 @@ xvfb-run -a npm run test:host   # drop xvfb-run off Linux
 
 CI is `.github/workflows/release.yml`. On every pull request, and on pushes to `main` and `release/**`, the unit tests and the extension host tests run on Linux, Windows and macOS. The host matrix also covers VS Code 1.85.0 and stable. The unit job installs `editors/vscode` dependencies before `npm test`, so the bundled-D2 parity test runs. The web smoke test runs on Linux. Publish jobs run on a push to `release/*`, and when **manual release** (`.github/workflows/manual-release.yml`) calls this workflow with that ref. See [RELEASING.md](RELEASING.md).
 
-`[[name]]` inserts `vars.templates.name`. `[[name, arg, ...]]` passes positional arguments, read in the body as `[[1]]`, `[[2]]`. An edge label hole is `"[[3]]"`, because a bare `[[3]]` after `:` is an array. Do not expand placeholders inside comments or block strings, except a `|calc` expression, which is filled in before it runs.
+`[[name]]` inserts `vars.templates.name`. `[[name, arg, ...]]` passes positional arguments, read in the body as `[[1]]`, `[[2]]`. An edge label hole is `"[[3]]"`, because a bare `[[3]]` after `:` is an array. Do not expand placeholders inside comments or block strings, except a `|calc` expression, which is filled in before it runs. To nest fields under a template id, write `[[1]]: { ... }`. Nothing is nested implicitly.
 
 `...@file.d2`, `key: @file.d2`, and extensionless `@file` pass through to d2. `...@file.d2t` is the d2t spread: templates merge in, and the rest of that file is inserted. A template in the importing file wins. Between imports, the earlier one wins. A file that is only templates writes no `.d2`. Watch recompiles importers, including transitive ones.
 
