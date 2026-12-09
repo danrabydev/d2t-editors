@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- fix: pin minimatch to 11.0.12 so the extension toolchain is outside the vulnerable 10.x range
 - fix: when a diagram asks for TALA, the bundled renderer says so once and draws with dagre
 - fix: scenarios and steps nested with a dotted key show in the board tree, and an unreadable tree returns the preview to the root
 - fix: the preview says why it cannot render when d2 cannot be used
