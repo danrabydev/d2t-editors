@@ -16,6 +16,8 @@ interface Snapshot {
   ready: boolean;
   loads: number;
   canSave: boolean;
+  board?: string;
+  canBack?: boolean;
 }
 
 const realD2 = process.env.D2T_REAL_D2;
@@ -172,6 +174,56 @@ echo '<svg xmlns="http://www.w3.org/2000/svg">SPYSVG</svg>'
   } finally {
     await vscode.workspace.getConfiguration("d2t").update("d2Path", undefined, vscode.ConfigurationTarget.Global);
     remove("pvspy");
+  }
+}, { only: ["trusted"], skip: isWindows || !spyLog });
+
+test("a board click renders that board, back returns, and an unknown target is not passed to d2", async () => {
+  await setting("compileOn", "off");
+  const dir = path.join(path.dirname(spyLog as string), "spy-board");
+  fs.mkdirSync(dir, { recursive: true });
+  const bin = path.join(dir, "d2");
+  fs.writeFileSync(
+    bin,
+    `#!/bin/sh
+if [ "$1" = "--version" ]; then echo v0.10.1; exit 0; fi
+{
+  printf 'args:'
+  printf ' [%s]' "$@"
+  echo
+} >> "$D2T_SPY_LOG"
+cat > /dev/null
+echo '<svg xmlns="http://www.w3.org/2000/svg">SPYSVG</svg>'
+`,
+    { mode: 0o755 },
+  );
+  fs.rmSync(spyLog as string, { force: true });
+  await vscode.workspace.getConfiguration("d2t").update("d2Path", bin, vscode.ConfigurationTarget.Global);
+  const lastArgs = () => {
+    const text = fs.existsSync(spyLog as string) ? fs.readFileSync(spyLog as string, "utf8") : "";
+    return text.trim().split("\n").filter((line) => line.startsWith("args:")).pop() ?? "";
+  };
+  try {
+    await previewOf("pvnav/draw.d2t", "x: X\nlayers: {\n  night: {\n    y: Y\n  }\n}\n");
+    await showing("pvnav/draw.d2t", "SPYSVG");
+    fs.rmSync(spyLog as string, { force: true });
+    await vscode.commands.executeCommand("d2t._previewBoard", abs("pvnav/draw.d2t"), "layers.night");
+    await waitFor("d2 to be asked for layers.night", lastArgs, (line) => line.includes("[layers.night]"));
+    const shown = await snap("pvnav/draw.d2t");
+    assert.equal(shown.board, "layers.night");
+    assert.equal(shown.canBack, true);
+    assert.match(shown.svg ?? "", /SPYSVG/);
+    fs.rmSync(spyLog as string, { force: true });
+    await vscode.commands.executeCommand("d2t._previewBoard", abs("pvnav/draw.d2t"), "layers.night; touch /tmp/d2t-nope");
+    await waitFor("the unknown target to fall back to the root", lastArgs, (line) => line.includes("[--target] []"));
+    assert.equal(lastArgs().includes("touch"), false);
+    assert.equal((await snap("pvnav/draw.d2t")).board, "");
+    fs.rmSync(spyLog as string, { force: true });
+    await vscode.commands.executeCommand("d2t._previewBack", abs("pvnav/draw.d2t"));
+    await waitFor("back to return to layers.night", lastArgs, (line) => line.includes("[layers.night]"));
+    assert.equal((await snap("pvnav/draw.d2t")).board, "layers.night");
+  } finally {
+    await vscode.workspace.getConfiguration("d2t").update("d2Path", undefined, vscode.ConfigurationTarget.Global);
+    remove("pvnav");
   }
 }, { only: ["trusted"], skip: isWindows || !spyLog });
 

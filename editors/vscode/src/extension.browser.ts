@@ -208,6 +208,8 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.commands.registerCommand("d2t.previewZoomActual", (arg?: unknown) => preview.zoom("actual", uriArg(arg))),
     vscode.commands.registerCommand("d2t.previewZoomFit", (arg?: unknown) => preview.zoom("fit", uriArg(arg))),
     vscode.commands.registerCommand("d2t._previewState", (file: string) => preview.snapshot(file) satisfies WebPreviewSnapshot),
+    vscode.commands.registerCommand("d2t._previewBoard", (file: string, target: string) => preview.showBoard(file, target)),
+    vscode.commands.registerCommand("d2t._previewBack", (file: string) => preview.showBack(file)),
     vscode.commands.registerCommand("d2t.compileFile", () => {
       const doc = vscode.window.activeTextEditor?.document;
       if (!doc || doc.languageId !== "d2t") {

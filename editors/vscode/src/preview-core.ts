@@ -83,12 +83,12 @@ export function previewEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
  * imports resolve from `cwd`.
  */
 /** Render SVG through the host's renderer chain. The native binary is first. */
-export async function renderPreview(host: Host, d2: string, cwd: string, signal?: AbortSignal): Promise<RenderResult> {
+export async function renderPreview(host: Host, d2: string, cwd: string, signal?: AbortSignal, target = ""): Promise<RenderResult> {
   const result = await renderWith(host, {
     source: d2,
     format: "svg",
     cwd,
-    target: "",
+    target,
     signal,
     env: previewEnv(process.env),
   });
@@ -291,8 +291,8 @@ export interface PreviewHotspot {
 }
 
 export type PreviewMessage =
-  | { type: "svg"; base64: string; width?: number; height?: number; view?: ViewState; boards?: PreviewBoardNode | null; links?: PreviewHotspot[] }
-  | { type: "boards"; boards: PreviewBoardNode | null }
+  | { type: "svg"; base64: string; width?: number; height?: number; view?: ViewState; boards?: PreviewBoardNode | null; links?: PreviewHotspot[]; board?: string; canBack?: boolean }
+  | { type: "boards"; boards: PreviewBoardNode | null; board?: string; canBack?: boolean }
   | { type: "error"; text: string }
   | { type: "note"; text: string };
 
@@ -303,13 +303,14 @@ export type PageMessage =
   | { type: "ready" }
   | { type: "refresh" }
   | { type: "save" }
+  | { type: "back" }
   | { type: "view"; view: ViewState }
   | { type: "board"; target: string };
 
 export function parsePageMessage(data: unknown): PageMessage | null {
   if (!data || typeof data !== "object") return null;
   const m = data as Record<string, unknown>;
-  if (m.type === "ready" || m.type === "refresh" || m.type === "save") return { type: m.type };
+  if (m.type === "ready" || m.type === "refresh" || m.type === "save" || m.type === "back") return { type: m.type };
   if (m.type === "board" && typeof m.target === "string" && m.target.length <= 2048 && !/[\u0000-\u001f\u2028\u2029]/.test(m.target)) {
     return { type: "board", target: m.target };
   }
@@ -388,15 +389,24 @@ const PAGE_JS = `
   // still null). Those commands are kept and run once the image is shown. A refresh must not
   // clear a view report that is still waiting to be sent.
   let pending = [];
-  const treeRoot = $("board-tree"), crumbs = $("crumbs"), hotspots = $("hotspots"), boardsPanel = $("boards"), boardToggle = $("board-toggle");
+  const treeRoot = $("board-tree"), crumbs = $("crumbs"), hotspots = $("hotspots"), boardsPanel = $("boards"), boardToggle = $("board-toggle"), backBtn = $("board-back");
   let boards = null;
   const closed = new Set();
-  const shownTarget = "";
+  let shownTarget = "";
+  let canBack = false;
 
   function postBoard(target) {
     if (typeof target !== "string") return;
     api.postMessage({ type: "board", target: target });
   }
+  function applyNav(target, back) {
+    if (typeof target === "string") shownTarget = target;
+    canBack = !!back;
+    if (backBtn) backBtn.disabled = !canBack;
+    renderBoards();
+    renderCrumbs();
+  }
+  if (backBtn) backBtn.addEventListener("click", () => api.postMessage({ type: "back" }));
   function boardText(node) {
     if (!node || node.kind === "root" || !node.name) return "root";
     return node.kind + " " + node.name;
@@ -665,9 +675,13 @@ const PAGE_JS = `
     if (!m || typeof m !== "object") return;
     if (m.type === "svg" && typeof m.base64 === "string") {
       if (Object.prototype.hasOwnProperty.call(m, "boards")) setBoards(m.boards);
+      if (typeof m.board === "string") applyNav(m.board, m.canBack);
       placeLinks(m.links);
       show(m);
-    } else if (m.type === "boards") setBoards(m.boards);
+    } else if (m.type === "boards") {
+      setBoards(m.boards);
+      if (typeof m.board === "string") applyNav(m.board, m.canBack);
+    }
     else if (m.type === "error" && typeof m.text === "string") {
       msg.className = "error";
       msg.textContent = m.text;
@@ -726,6 +740,7 @@ export function previewHtml(nonce: string): string {
 </head>
 <body>
 <div id="toolbar" role="toolbar" aria-label="Preview">
+  <button id="board-back" type="button" title="Previous board" aria-label="Previous board" disabled>Back</button>
   <button id="zoom-out" type="button" title="Zoom out (Ctrl/Cmd and -)" aria-label="Zoom out">&minus;</button>
   <span id="zoom" aria-label="Zoom level">100%</span>
   <button id="zoom-in" type="button" title="Zoom in (Ctrl/Cmd and +)" aria-label="Zoom in">+</button>
