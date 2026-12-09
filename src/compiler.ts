@@ -11,9 +11,11 @@
  * container is a new shape whose id is its path, so `red` inside `red` is
  * `red.red`. A root key whose leaf already exists reopens that shape.
  * Connections use an existing id when one matches, and otherwise create the
- * missing shape. Each shape is emitted where it was first written. A later
- * declaration of that same shape joins the first block. Distinct shapes stay
- * in the order they were written, which globs and layout engines such as Tala use.
+ * missing shape. Each shape is emitted where it was written. A later block of
+ * that same shape joins the one just before it only when no statement sits
+ * between them. A null, a label, an edge, or any other statement ends that
+ * run, and the next block is its own statement. Distinct shapes stay in the
+ * order they were written, which globs and layout engines such as Tala use.
  */
 
 import { CalcError, resolveCalc } from "./calc.ts";
@@ -2149,34 +2151,39 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
     "grid-gap",
   ]);
 
-  /** Later blocks of one shape join the first. A second `sprint1 { week1 { dev } }` belongs inside the sprint already opened. Keyword maps such as `stylesheet` stay separate. */
+  /**
+   * Join two blocks of one shape only when they are the next statement of each
+   * other. d2 walks keys in source order, so folding across an edge, a null, a
+   * label, another shape, or a keyword map moves children and can change the
+   * diagram. A comment between the blocks stays between them. A non-block
+   * (`a: null`, `a: hello`, a bare `a`) ends the run: the next block is a new
+   * statement and is not folded into the null.
+   */
   function coalesceDecls(list: Item[]): Item[] {
     const out: Item[] = [];
-    const at = new Map<string, Extract<Item, { type: "decl" }>>();
+    let open: { id: string; decl: Extract<Item, { type: "decl" }> } | null = null;
     for (const it of list) {
       if (it.type !== "decl") {
         out.push(it.type === "nested" ? { ...it, items: coalesceDecls(it.items) } : it);
+        open = null;
         continue;
       }
       const nested = coalesceDecls(it.items);
       const obj = build.index.get(it.id);
-      const fold = !!obj && !keywordLeaf.has(obj.leaf);
-      // `a: null` deletes a shape. A bare `a` after it brings the shape back.
-      // Only a later block is folded in, so those resets stay separate statements.
-      const prev = fold && it.items.length > 0 ? at.get(it.id) : undefined;
-      if (!prev) {
-        const copy: Extract<Item, { type: "decl" }> = { ...it, items: nested };
-        if (fold) at.set(it.id, copy);
-        out.push(copy);
+      const shapeBlock = !!obj && !keywordLeaf.has(obj.leaf) && it.items.length > 0;
+      // A leading comment is text written between the two blocks. Leave it there.
+      if (shapeBlock && open && open.id === it.id && !it.comments.trim()) {
+        if (it.hasLabel) {
+          open.decl.hasLabel = true;
+          open.decl.labelRaw = it.labelRaw;
+          open.decl.labelColumn = it.labelColumn;
+        }
+        open.decl.items = coalesceDecls([...open.decl.items, ...nested]);
         continue;
       }
-      if (it.hasLabel) {
-        prev.hasLabel = true;
-        prev.labelRaw = it.labelRaw;
-        prev.labelColumn = it.labelColumn;
-      }
-      if (it.comments.trim()) prev.comments = prev.comments.trim() ? `${prev.comments}${it.comments}` : it.comments;
-      prev.items = coalesceDecls([...prev.items, ...nested]);
+      const copy: Extract<Item, { type: "decl" }> = { ...it, items: nested };
+      out.push(copy);
+      open = shapeBlock ? { id: it.id, decl: copy } : null;
     }
     return out;
   }

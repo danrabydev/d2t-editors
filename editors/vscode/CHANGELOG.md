@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- fix: a shape block is written id: { ... }, and a later block of that same shape joins the first
+- fix: a shape block is written id: { ... }, and the next block of that same shape joins it only when no statement sits between them
 - docs: nest fields under a template id by writing [[1]]: { ... }; nothing is nested implicitly
 - fix: template parameters inside a calc expression are substituted before the calc runs
 - docs: the Marketplace listing describes templates, stable ids, the live preview, and VS Code for the Web
