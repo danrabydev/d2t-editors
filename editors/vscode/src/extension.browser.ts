@@ -363,7 +363,11 @@ async function writeDiagram(uri: vscode.Uri, diagnostics: vscode.DiagnosticColle
     diagnostics.set(uri, [...diags, note(uri, "d2t skips symbolic links")]);
     return result.dependencies;
   }
+  // A writing compile still owns the Problems list. Publish before any
+  // return, including a failed compile that keeps the last sibling.
+  diagnostics.set(uri, diags);
   if (result.templateOnly && result.ok) {
+    if (signal.aborted) return;
     if (destState === "file") await deleteIfPresent(dest);
     if (signal.aborted) return;
     output.info(`${name}: templates only`);

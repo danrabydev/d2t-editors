@@ -43,10 +43,19 @@ export async function run(): Promise<void> {
     return text.includes("api: API");
   });
 
+  await vscode.workspace.getConfiguration("d2t").update("compileOn", "change", vscode.ConfigurationTarget.Global);
   const broken = await vscode.workspace.openTextDocument(bad);
   const editor = await vscode.window.showTextDocument(broken);
   await editor.edit((builder) => builder.insert(new vscode.Position(0, 0), " "));
-  await waitFor("compiler diagnostic", () => vscode.languages.getDiagnostics(bad).some((item) => item.severity === vscode.DiagnosticSeverity.Error));
+  await waitFor("a writing compile to publish a diagnostic", () => vscode.languages.getDiagnostics(bad).some((item) => item.severity === vscode.DiagnosticSeverity.Error));
+  const end = broken.lineCount;
+  await editor.edit((builder) => builder.replace(new vscode.Range(new vscode.Position(0, 0), new vscode.Position(end, 0)), "api,: API\n"));
+  await waitFor("a writing compile to clear diagnostics", () => vscode.languages.getDiagnostics(bad).length === 0);
+  const fixed = bad.with({ path: bad.path.replace(/\.d2t$/, ".d2") });
+  await waitFor("the fixed sibling", async () => {
+    const text = new TextDecoder().decode(await vscode.workspace.fs.readFile(fixed));
+    return text.includes("api: API");
+  });
 
   const checked = await vscode.commands.executeCommand("d2t.checkD2");
   const message = JSON.stringify(checked);

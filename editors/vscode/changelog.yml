@@ -4,6 +4,7 @@
 releases:
   - version: "Unreleased"
     changes:
+      - "fix: a web compile that writes the sibling still publishes and clears compiler diagnostics, and a superseded template-only run does not delete the sibling"
       - "fix: a web compile drops a superseded run before it writes, refuses a symbolic link on any path component, and will not read a sibling .d2 over 1,000,000 bytes. d2t.compileOn is restricted, so an untrusted workspace cannot turn writes on"
       - "feat: VS Code for the Web compiles through the workspace file system. Highlighting, completion, rename, hover, snippets, compiler diagnostics, and .d2css format work there. Validate, .d2t format, and the preview are not available on the web yet"
       - "fix: a block string ends on the fence that opened it, so text after the closer is not highlighted as a string"
