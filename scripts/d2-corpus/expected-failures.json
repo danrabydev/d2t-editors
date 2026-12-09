@@ -186,12 +186,6 @@
     "upstream": true
   },
   {
-    "id": "d2oracle/edit_test.go:2670#TestSet/nested-edge-chained/2",
-    "phase": "passthrough",
-    "reason": "d2t rewrites the diagram. dagre refuses a connection from a container to a descendant for both the original and the rewrite, so there is no SVG to compare.",
-    "upstream": true
-  },
-  {
     "id": "d2oracle/edit_test.go:2895#TestEditSequenceShapeOption/from_variable",
     "phase": "passthrough",
     "reason": "d2 accepts the `${...}` substitution. d2t rebuilds it into text d2 will not parse."
@@ -200,12 +194,6 @@
     "id": "d2oracle/edit_test.go:341#TestCreate/edge_unique",
     "phase": "passthrough",
     "reason": "d2 renders this diagram. d2t rebuilds it into a line d2 rejects as an unquoted key."
-  },
-  {
-    "id": "d2oracle/edit_test.go:3501#TestRename/near",
-    "phase": "passthrough",
-    "reason": "d2t rewrites the diagram. dagre refuses near set to another object for both the original and the rewrite, so there is no SVG to compare.",
-    "upstream": true
   },
   {
     "id": "d2oracle/edit_test.go:3599#TestRename/edges",
@@ -236,18 +224,6 @@
     "id": "d2oracle/edit_test.go:4114#TestMove/parentheses",
     "phase": "passthrough",
     "reason": "d2 accepts this edge group or parenthesized column. d2t rebuilds it so d2 reports that the edge group must contain a connection."
-  },
-  {
-    "id": "d2oracle/edit_test.go:4710#TestMove/invalid-near",
-    "phase": "passthrough",
-    "reason": "d2t rewrites the diagram. dagre refuses near set to another object for both the original and the rewrite, so there is no SVG to compare.",
-    "upstream": true
-  },
-  {
-    "id": "d2oracle/edit_test.go:4734#TestMove/near",
-    "phase": "passthrough",
-    "reason": "d2t rewrites the diagram. dagre refuses near set to another object for both the original and the rewrite, so there is no SVG to compare.",
-    "upstream": true
   },
   {
     "id": "d2oracle/edit_test.go:4770#TestMove/container_near",
@@ -290,12 +266,6 @@
     "id": "d2oracle/edit_test.go:6821#TestDelete/delete_container_of_near",
     "phase": "passthrough",
     "reason": "d2t rewrites the diagram. dagre refuses near on `game loop.no collision` set to another object for both the original and the rewrite, so there is no SVG to compare.",
-    "upstream": true
-  },
-  {
-    "id": "d2oracle/edit_test.go:6927#TestDelete/near",
-    "phase": "passthrough",
-    "reason": "d2t rewrites the diagram. dagre refuses near set to another object for both the original and the rewrite, so there is no SVG to compare.",
     "upstream": true
   },
   {
@@ -356,12 +326,6 @@
     "reason": "d2 renders the original. d2t's rewrite is rejected because an edge group must contain a connection."
   },
   {
-    "id": "d2oracle/edit_test.go:7783#TestDelete/left",
-    "phase": "passthrough",
-    "reason": "d2t rewrites the diagram. dagre refuses locked top or left for both the original and the rewrite, so there is no SVG to compare.",
-    "upstream": true
-  },
-  {
     "id": "d2oracle/edit_test.go:7814#TestDelete/conflicts_generated_continued",
     "phase": "passthrough",
     "reason": "d2t rewrites this diagram instead of copying it through, and the SVG is not byte-identical to native d2."
@@ -400,12 +364,6 @@
     "id": "d2oracle/edit_test.go:9348#TestDeleteIDDeltas/duplicate_generated",
     "phase": "passthrough",
     "reason": "d2t rewrites this diagram instead of copying it through, and the SVG is not byte-identical to native d2."
-  },
-  {
-    "id": "d2oracle/edit_test.go:9366#TestDeleteIDDeltas/nested-height",
-    "phase": "passthrough",
-    "reason": "d2t rewrites the diagram. dagre refuses width or height on a container for both the original and the rewrite, so there is no SVG to compare.",
-    "upstream": true
   },
   {
     "id": "d2oracle/edit_test.go:9406#TestDeleteIDDeltas/delete_container_with_conflicts",

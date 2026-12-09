@@ -2161,7 +2161,9 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
       const nested = coalesceDecls(it.items);
       const obj = build.index.get(it.id);
       const fold = !!obj && !keywordLeaf.has(obj.leaf);
-      const prev = fold ? at.get(it.id) : undefined;
+      // `a: null` deletes a shape. A bare `a` after it brings the shape back.
+      // Only a later block is folded in, so those resets stay separate statements.
+      const prev = fold && it.items.length > 0 ? at.get(it.id) : undefined;
       if (!prev) {
         const copy: Extract<Item, { type: "decl" }> = { ...it, items: nested };
         if (fold) at.set(it.id, copy);
@@ -2247,8 +2249,11 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
     if (decl.comments) chunks.push(projectBlock(decl.comments, 1, indent));
     const inner = emitItems(decl.items, `${indent}  `, scope).filter((s) => s.trim().length > 0);
     let head: string;
-    // A block with no label is `id: { ... }`. A bare id, with no block, stays `id`.
-    if (!decl.hasLabel) head = inner.length ? `${indent}${key}:` : `${indent}${key}`;
+    // A shape block with no label is `id: { ... }`. A bare id stays `id`.
+    // Keyword maps such as `stylesheet` keep `name { ... }`, which the style pass recognizes.
+    const shape = build.index.get(decl.id);
+    const colonBlock = inner.length > 0 && !!shape && !keywordLeaf.has(shape.leaf);
+    if (!decl.hasLabel) head = colonBlock ? `${indent}${key}:` : `${indent}${key}`;
     else if (!decl.labelRaw.includes("\n")) head = `${indent}${key}: ${decl.labelRaw}`;
     else {
       const lines = decl.labelRaw.split("\n");
