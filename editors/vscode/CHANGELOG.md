@@ -38,6 +38,11 @@
 - docs: styles and calculations guides
 - docs: demo GIF of templates, styles, and calculations
 
+## 1.0.1
+
+- Release 1.0.0 (#49)
+- fix: substitute template parameters inside calc expressions (#50)
+
 ## 1.0.0
 
 - Release 0.3.10 (#39)

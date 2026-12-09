@@ -39,6 +39,10 @@ releases:
       - "feat: highlight `.d2css` files and root `stylesheet` / `$selector` blocks"
       - "docs: styles and calculations guides"
       - "docs: demo GIF of templates, styles, and calculations"
+  - version: "1.0.1"
+    changes:
+      - "Release 1.0.0 (#49)"
+      - "fix: substitute template parameters inside calc expressions (#50)"
   - version: "1.0.0"
     changes:
       - "Release 0.3.10 (#39)"
