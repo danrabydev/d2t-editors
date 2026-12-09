@@ -43,6 +43,8 @@ box: {
 
 Arguments follow the name. `[[link,api,db,"reads"]]` passes three positional arguments, which the template body uses as `[[1]]`, `[[2]]`, and `[[3]]`. A quoted argument keeps its quotes unless the hole itself is inside a string, so an edge label is written `"[[3]]"`. Placeholders are not expanded inside comments or block strings, except a `|calc` expression, which is filled in before it runs.
 
+A template can name those parameters: `step-slot(from, to, col, row=0): { ... [[from]] ... }`. The body accepts the name or the number (`[[1]]` is `from`). A call passes them in order, or as `from:a` when the template declares names. `row` is `0` when the call omits it. `Unknown parameter [[x]] in "step-slot"` means that name is not declared. `Missing parameter [[from]]` means a declared name has no argument and no default. A template without `(...)` is unchanged, so `[[t, from:a]]` still passes the text `from:a`.
+
 `[[me]]` is legal D2, so `d2 fmt` leaves it alone. `{{me}}` is not, because `{` opens a map.
 
 ## Calc

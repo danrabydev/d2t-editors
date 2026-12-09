@@ -633,6 +633,7 @@ class TemplateHover implements vscode.HoverProvider {
     if (!site) return null;
     const body = site.expanded.trim() || "(empty)";
     const md = new vscode.MarkdownString();
+    if (site.signature) md.appendMarkdown(`\`${site.signature}\`\n\n`);
     md.appendCodeblock(body, "d2");
     return new vscode.Hover(md, new vscode.Range(document.positionAt(site.start), document.positionAt(site.end)));
   }
