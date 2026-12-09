@@ -291,7 +291,12 @@ export function formatCalcValue(value: CalcValue | undefined): string {
   if (value === undefined) return '""';
   if (typeof value === "number") return formatNumber(value);
   if (typeof value === "boolean") return value ? "true" : "false";
-  if (typeof value === "string") return quoteD2(value);
+  if (typeof value === "string") {
+    if (value.length > MAX_CALC_CHARS) {
+      throw new CalcError(`result exceeds ${MAX_CALC_CHARS} characters`);
+    }
+    return quoteD2(value);
+  }
   if (value.type === "duration") return `${formatNumber(value.amount)}${value.unit}`;
   if (value.type === "rate") return `${formatNumber(value.amount)}/s`;
   return quoteD2(value.hex);

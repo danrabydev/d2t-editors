@@ -18,6 +18,7 @@
  * order they were written, which globs and layout engines such as Tala use.
  */
 
+import { followsBlockFence, inlineBlockCloser } from "./block-closer.ts";
 import { CalcError, resolveCalcDetailed } from "./calc.ts";
 import type { Host } from "./host.ts";
 import { linkImports, type ReadFile } from "./imports.ts";
@@ -473,7 +474,7 @@ class Parser {
         let q = p + closer.length;
         while (this.s[q] === " " || this.s[q] === "\t") q++;
         const after = this.s[q] ?? "";
-        if (!after || after === "\n" || after === "\r" || after === "#" || after === "{") {
+        if (followsBlockFence(after)) {
           this.i = p + closer.length;
           return this.s.slice(start, this.i);
         }
@@ -500,23 +501,9 @@ class Parser {
     return this.s.slice(start, this.i);
   }
 
-  /** A closer on the opening line, when only a statement ending follows it. */
+  /** A closer on the opening line. Shared with the template and calc scanners. */
   inlineCloser(closer: string): number {
-    let lineEnd = this.i;
-    while (lineEnd < this.n && this.s[lineEnd] !== "\n" && this.s[lineEnd] !== "\r") lineEnd++;
-    let p = this.i;
-    while (p < lineEnd) {
-      const at = this.s.indexOf(closer, p);
-      if (at < 0 || at >= lineEnd) return -1;
-      let q = at + closer.length;
-      while (this.s[q] === " " || this.s[q] === "\t") q++;
-      const after = this.s[q] ?? "";
-      if (!after || after === "\n" || after === "\r" || after === "#" || after === "{" || after === "}" || after === ";" || after === ":") {
-        return at;
-      }
-      p = at + 1;
-    }
-    return -1;
+    return inlineBlockCloser(this.s, this.i, closer);
   }
 
   readBalanced(open: string, close: string) {

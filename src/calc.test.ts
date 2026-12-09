@@ -370,3 +370,48 @@ steps: { 1: { p: { vertical-gap: |calc 3| } } }
   assert.ok(openDiag, JSON.stringify(open.diagnostics));
   assert.equal(openDiag.line, 2);
 });
+
+test("a calc template argument closes before a comma or ]]", () => {
+  const out = compile(`vars: {
+  slotWidth: 200
+  templates: {
+    step: {
+      [[1]]: {
+        label: [[2]]
+        left: [[3]]
+        top: [[4]]
+      }
+    }
+    t: {
+      n: [[1]]
+    }
+  }
+}
+[[step,1:qa.test some new thing,2:cyber.review some new thing,3:|calc \${slotWidth} * 2|,4:0]]
+[[t,|calc round(5, 2)|]]
+[[t,|calc 1 + 1|]]
+`, { banner: false });
+  assert.equal(out.ok, true, JSON.stringify(out.diagnostics) + out.d2);
+  assert.doesNotMatch(out.diagnostics.map((d) => d.message).join("\n"), /Unterminated/);
+  assert.match(out.d2, /left: 400\n/);
+  assert.match(out.d2, /top: 0\n/);
+  assert.match(out.d2, /qa\.test some new thing/);
+  assert.match(out.d2, /cyber\.review some new thing/);
+  assert.match(out.d2, /n: 6\n/);
+  assert.match(out.d2, /n: 2\n/);
+  const kept = resolved("vars: { n: |calc 0 | 10| }\n");
+  assert.match(kept, /n: 10/);
+});
+
+test("a calc string result is capped and the error names the var", () => {
+  const seed = "a".repeat(600);
+  const out = compile(`vars: {\n  seed: "${seed}"\n  v1: |calc \${seed} + \${seed}|\n}\n`, { banner: false });
+  assert.equal(out.ok, false);
+  assert.ok(
+    out.diagnostics.some((d) => d.message.includes("`v1`") && d.message.includes("exceeds 1000")),
+    JSON.stringify(out.diagnostics),
+  );
+  const small = compile('vars: { v: |calc "ab" + "cd"| }\n', { banner: false });
+  assert.equal(small.ok, true, JSON.stringify(small.diagnostics));
+  assert.match(small.d2, /v: "abcd"/);
+});

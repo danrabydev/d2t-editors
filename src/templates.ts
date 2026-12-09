@@ -1,3 +1,4 @@
+import { followsBlockFence, inlineBlockCloser } from "./block-closer.ts";
 import { calcBlockExpr, rootCalcScope } from "./calc.ts";
 import type { Diagnostic } from "./compiler.ts";
 import { evaluate, formatCalcValue, type CalcScope } from "./evaluate.ts";
@@ -1004,29 +1005,12 @@ function endBlockString(source: string, i: number): number {
       let r = q + closer.length;
       while (source[r] === " " || source[r] === "\t") r++;
       const after = source[r] ?? "";
-      if (!after || after === "\n" || after === "#" || after === "{") return q + closer.length;
+      if (followsBlockFence(after)) return q + closer.length;
     }
     while (p < source.length && source[p] !== "\n") p++;
     if (source[p] === "\n") p++;
   }
   return source.length;
-}
-
-/** A closer on the opening line, when only a statement ending follows it. */
-function inlineBlockCloser(source: string, from: number, closer: string): number {
-  let lineEnd = from;
-  while (lineEnd < source.length && source[lineEnd] !== "\n") lineEnd++;
-  let p = from;
-  while (p < lineEnd) {
-    const at = source.indexOf(closer, p);
-    if (at < 0 || at >= lineEnd) return -1;
-    let q = at + closer.length;
-    while (source[q] === " " || source[q] === "\t") q++;
-    const after = source[q] ?? "";
-    if (!after || after === "\n" || after === "#" || after === "{" || after === "}" || after === ";" || after === ":") return at;
-    p = at + 1;
-  }
-  return -1;
 }
 
 function inside(source: string, start: number, end: number, cuts: Cut[]): string {

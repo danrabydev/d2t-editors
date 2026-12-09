@@ -6,6 +6,7 @@
  * `${}` is substituted only inside calc. A missing name is empty.
  */
 
+import { followsBlockFence, inlineBlockCloser } from "./block-closer.ts";
 import {
   CalcError,
   MAX_CALC_CHARS,
@@ -75,22 +76,6 @@ function failAt(src: string, offset: number, length: number, message: string): n
   throw new CalcError(message, at.line, at.column, offset, Math.max(1, length));
 }
 
-function inlineCloser(s: string, from: number, closer: string): number {
-  let lineEnd = from;
-  while (lineEnd < s.length && s[lineEnd] !== "\n" && s[lineEnd] !== "\r") lineEnd++;
-  let p = from;
-  while (p < lineEnd) {
-    const at = s.indexOf(closer, p);
-    if (at < 0 || at >= lineEnd) return -1;
-    let q = at + closer.length;
-    while (s[q] === " " || s[q] === "\t") q++;
-    const after = s[q] ?? "";
-    if (!after || after === "\n" || after === "\r" || after === "#" || after === "{" || after === "}" || after === ";" || after === ":") return at;
-    p = at + 1;
-  }
-  return -1;
-}
-
 /** Same block-string shape the compiler accepts, including a same-line closer. */
 function scanBlockString(s: string, i: number): BlockHit | null {
   if (s[i] !== "|") return null;
@@ -110,7 +95,7 @@ function scanBlockString(s: string, i: number): BlockHit | null {
   const closer = `${fences}|`;
   const tag = s.slice(j, k);
   if (s[p] !== "\n" && s[p] !== "\r") {
-    const at = inlineCloser(s, p, closer);
+    const at = inlineBlockCloser(s, p, closer);
     if (at >= 0) return { start, end: at + closer.length, tag, contentStart: p, contentEnd: at, closed: true };
     // An inline `|calc` with no closer on its line is unfinished. Do not take a later line's `|`.
     if (tag === "calc") {
@@ -130,7 +115,7 @@ function scanBlockString(s: string, i: number): BlockHit | null {
       let r = q + closer.length;
       while (s[r] === " " || s[r] === "\t") r++;
       const after = s[r] ?? "";
-      if (!after || after === "\n" || after === "\r" || after === "#" || after === "{") {
+      if (followsBlockFence(after)) {
         return { start, end: q + closer.length, tag, contentStart, contentEnd: q, closed: true };
       }
     }
@@ -647,7 +632,7 @@ function resolveAll(src: string, root: Container, frees: FreeCalc[]): { reps: { 
   for (const free of frees) {
     try {
       const value = evaluate(free.expr, scopeFor(src, stack, free.container));
-      reps.push({ start: free.start, end: free.end, text: formatCalcValue(value) });
+      reps.push({ start: free.start, end: free.end, text: boundedCalcText(src, free.start, free.end - free.start, free.field, value) });
       if (typeof value === "number" && free.field && INTEGER_FIELDS.has(free.field) && !Number.isInteger(cleanNumber(value))) {
         hints.push({
           message: `\`${free.field}\` must be an integer; use round()`,
@@ -664,12 +649,34 @@ function resolveAll(src: string, root: Container, frees: FreeCalc[]): { reps: { 
   const collect = (container: Container) => {
     for (const decl of container.vars.values()) {
       if (decl.expr === null) continue;
-      reps.push({ start: decl.start, end: decl.end, text: formatCalcValue(decl.value) });
+      reps.push({
+        start: decl.start,
+        end: decl.end,
+        text: boundedCalcText(src, decl.start, decl.end - decl.start, decl.name, decl.value),
+      });
     }
     for (const child of container.children) collect(child);
   };
   collect(root);
   return { reps, hints };
+}
+
+function boundedCalcText(
+  src: string,
+  offset: number,
+  length: number,
+  name: string | null,
+  value: CalcValue | undefined,
+): string {
+  try {
+    return formatCalcValue(value);
+  } catch (err) {
+    if (err instanceof CalcError && err.message.startsWith("result exceeds")) {
+      const who = name ? ` for \`${name}\`` : "";
+      failAt(src, offset, length, `Calc result${who} exceeds ${MAX_CALC_CHARS} characters`);
+    }
+    throw err;
+  }
 }
 
 /** Same integer check `clean` uses, without formatting. */
