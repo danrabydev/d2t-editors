@@ -107,11 +107,54 @@ test("a loop refuses an array of maps and stops at the iteration cap", () => {
   assert.ok(capped.diagnostics.some((d) => d.message === "Loop exceeds 1000 iterations"));
 });
 
-test("loop nesting stops at 8", () => {
-  let src = "vars: { steps: [a] }\n";
+test("loop nesting stops at 8 and is reported once", () => {
+  let src = "vars: { steps: [a; b] }\n[[for item in steps]]\n";
   for (let n = 0; n < 9; n++) src += "[[for item in steps]]\n";
   src += "[[item]]\n";
   for (let n = 0; n < 9; n++) src += "[[end]]\n";
+  src += "[[end]]\n";
   const out = compiled(src);
-  assert.ok(out.diagnostics.some((d) => d.message === "Loop nesting exceeds 8"));
+  const hits = out.diagnostics.filter((d) => d.message === "Loop nesting exceeds 8");
+  assert.equal(hits.length, 1);
+});
+
+test("[[end]] and [[item]] inside a markdown block stay text", () => {
+  const out = compiled(`vars: {
+  steps: [qa; review]
+}
+[[for item in steps]]
+note: |md
+  keep [[end]] and [[item]]
+|
+[[item]]
+[[end]]
+`);
+  assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
+  assert.equal(out.d2.match(/keep \[\[end\]\] and \[\[item\]\]/g)?.length, 2);
+  assert.match(out.d2, /\nqa\n/);
+  assert.match(out.d2, /\nreview\n/);
+});
+
+test("the output cap counts template expansions and loop expansions", () => {
+  const line = "y".repeat(2000);
+  const calls = Array.from({ length: 800 }, () => "[[big]]").join("\n");
+  const templates = compiled(`vars: {
+  templates: {
+    big: {
+${line}
+    }
+  }
+}
+${calls}
+`);
+  assert.ok(templates.diagnostics.some((d) => d.message === "Expanded output exceeds 1000000 bytes"));
+  assert.equal(templates.ok, false);
+
+  const small = compiled(`vars: {\n  templates: {\n    big: {\n${line}\n    }\n  }\n}\n[[big]]\n`);
+  assert.equal(small.ok, true, JSON.stringify(small.diagnostics));
+
+  const steps = Array.from({ length: 600 }, () => "a").join("; ");
+  const loop = compiled(`vars: {\n  steps: [${steps}]\n}\n[[for item in steps]]\n${line}\n[[end]]\n`);
+  assert.ok(loop.diagnostics.some((d) => d.message === "Expanded output exceeds 1000000 bytes"));
+  assert.equal(loop.ok, false);
 });

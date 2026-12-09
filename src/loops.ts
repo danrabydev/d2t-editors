@@ -1,3 +1,5 @@
+import { blockStringEnd } from "./block-closer.ts";
+
 /** Loop syntax consumed while templates expand. Arrays of maps are refused. */
 
 export const MAX_LOOP_ITERS = 1000;
@@ -127,6 +129,13 @@ function scan(source: string, from: number, to: number, offset: number, names: S
     if (source[i] === '"' || source[i] === "'") {
       i = endQuote(source, i);
       continue;
+    }
+    if (source[i] === "|") {
+      const block = blockStringEnd(source, i);
+      if (block > i) {
+        i = block;
+        continue;
+      }
     }
     if (isForKeyword(source, i)) {
       const loop = readLoop(source, i);
@@ -295,6 +304,13 @@ function findEnd(source: string, from: number): { body: number; end: number } | 
     if (source[i] === '"' || source[i] === "'") {
       i = endQuote(source, i);
       continue;
+    }
+    if (source[i] === "|") {
+      const block = blockStringEnd(source, i);
+      if (block > i) {
+        i = block;
+        continue;
+      }
     }
     if (isForKeyword(source, i)) {
       depth++;

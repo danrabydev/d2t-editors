@@ -1,4 +1,4 @@
-import { followsBlockFence, inlineBlockCloser } from "./block-closer.ts";
+import { blockStringEnd } from "./block-closer.ts";
 import { calcBlockExpr, rootCalcScope } from "./calc.ts";
 import type { Diagnostic } from "./compiler.ts";
 import { evaluate, formatCalcValue, type CalcScope } from "./evaluate.ts";
@@ -98,6 +98,7 @@ interface ExpandBudget {
   bytes: number;
   byteError: boolean;
   expansionError: boolean;
+  nestError: boolean;
 }
 
 interface ExpandState {
@@ -109,7 +110,7 @@ interface ExpandState {
 
 function freshState(source: string): ExpandState {
   return {
-    budget: { expansions: 0, bytes: 0, byteError: false, expansionError: false },
+    budget: { expansions: 0, bytes: 0, byteError: false, expansionError: false, nestError: false },
     loops: [],
     loopDepth: 0,
     arrays: collectArrayVars(source),
@@ -158,10 +159,16 @@ export function expandTemplates(source: string, foreign: ForeignTemplate[] = [])
     if (!chunk) return;
     segs.push({ exp: text.length, orig, len: chunk.length, point });
     text += chunk;
+    state.budget.bytes += chunk.length;
+    if (state.budget.bytes > MAX_LOOP_BYTES && !state.budget.byteError) {
+      state.budget.byteError = true;
+      diagnostics.push(errorAt(source, orig < 0 ? 0 : orig, 1, `Expanded output exceeds ${MAX_LOOP_BYTES} bytes`));
+    }
   };
   const trimEmitted = (n: number) => {
     for (let k = 0; k < n && text.length; k++) {
       text = text.slice(0, -1);
+      if (state.budget.bytes > 0) state.budget.bytes--;
       const seg = segs[segs.length - 1];
       if (!seg) break;
       if (seg.len > 1) seg.len -= 1;
@@ -503,7 +510,9 @@ function expandFor(text: string, at: number, map: (index: number) => number, env
     env.diagnostics.push(errorAt(env.file, reportAt, 5, "Unclosed [[for]]"));
     return { text: "", origin: [] };
   }
+  if (env.state.budget.nestError) return { text: "", origin: [] };
   if (env.state.loopDepth >= MAX_LOOP_NEST) {
+    env.state.budget.nestError = true;
     env.diagnostics.push(errorAt(env.file, reportAt, loop.bodyStart - at, `Loop nesting exceeds ${MAX_LOOP_NEST}`));
     return { text: "", origin: [] };
   }
@@ -519,6 +528,7 @@ function expandFor(text: string, at: number, map: (index: number) => number, env
   }
   const parts: string[] = [];
   const origin: number[] = [];
+  let produced = 0;
   env.state.loopDepth++;
   try {
     for (let n = 0; n < items.length; n++) {
@@ -534,20 +544,21 @@ function expandFor(text: string, at: number, map: (index: number) => number, env
       const binding: LoopBinding = {
         item: loop.item,
         index: loop.index,
-        itemValue: { text: itemText, origin: Array.from(itemText, () => reportAt) },
-        indexValue: { text: String(n), origin: Array.from(String(n), () => reportAt) },
+        itemValue: { text: itemText, origin: Array.from(itemText, () => reportAt), hole: true },
+        indexValue: { text: String(n), origin: Array.from(String(n), () => reportAt), hole: true },
       };
       env.state.loops.push(binding);
       const piece = walkRange(text, loop.bodyStart, loop.bodyEnd, map, { ...env, depth: env.depth + 1 });
       env.state.loops.pop();
-      if (env.state.budget.bytes + piece.text.length > MAX_LOOP_BYTES) {
+      if (env.state.budget.nestError) break;
+      if (env.state.budget.bytes + produced + piece.text.length > MAX_LOOP_BYTES) {
         if (!env.state.budget.byteError) {
           env.state.budget.byteError = true;
           env.diagnostics.push(errorAt(env.file, reportAt, loop.bodyStart - at, `Expanded output exceeds ${MAX_LOOP_BYTES} bytes`));
         }
         break;
       }
-      env.state.budget.bytes += piece.text.length;
+      produced += piece.text.length;
       parts.push(piece.text);
       origin.push(...piece.origin);
     }
@@ -1515,43 +1526,7 @@ function endQuote(source: string, i: number): number {
 }
 
 function endBlockString(source: string, i: number): number {
-  if (source[i] !== "|") return i;
-  let j = i + 1;
-  let fences = "";
-  while (source[j] === "|" || source[j] === "`") {
-    fences += source[j];
-    j++;
-  }
-  let k = j;
-  while (/[A-Za-z0-9_+-]/.test(source[k] ?? "")) k++;
-  const nxt = source[k] ?? "";
-  if (nxt && nxt !== " " && nxt !== "\t" && nxt !== "\n") return i;
-  let p = k;
-  while (source[p] === " " || source[p] === "\t") p++;
-  const closer = `${fences}|`;
-  if (source[p] !== "\n") {
-    const at = inlineBlockCloser(source, p, closer);
-    if (at >= 0) return at + closer.length;
-    // An inline `|calc` with no closer must not swallow the next line's `|`.
-    if (source.slice(j, k) === "calc") {
-      let lineEnd = p;
-      while (lineEnd < source.length && source[lineEnd] !== "\n") lineEnd++;
-      return lineEnd;
-    }
-  } else p++;
-  while (p < source.length) {
-    let q = p;
-    while (source[q] === " " || source[q] === "\t") q++;
-    if (source.startsWith(closer, q)) {
-      let r = q + closer.length;
-      while (source[r] === " " || source[r] === "\t") r++;
-      const after = source[r] ?? "";
-      if (followsBlockFence(after)) return q + closer.length;
-    }
-    while (p < source.length && source[p] !== "\n") p++;
-    if (source[p] === "\n") p++;
-  }
-  return source.length;
+  return blockStringEnd(source, i);
 }
 
 function inside(source: string, start: number, end: number, cuts: Cut[]): string {
