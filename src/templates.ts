@@ -9,6 +9,9 @@ import {
   MAX_LOOP_NEST,
   bindingsAt,
   collectArrayVars,
+  isElseKeyword,
+  isElsifKeyword,
+  isEndKeyword,
   isForKeyword,
   isIfKeyword,
   lookupArray,
@@ -1036,6 +1039,17 @@ function expandCalcBlock(
   return { text: chars.join(""), origin };
 }
 
+/** The [[if]]/[[for]] scanner skips quotes, so these markers stay text inside a string. */
+function isQuotedMarker(source: string, at: number): boolean {
+  return (
+    isIfKeyword(source, at) ||
+    isElsifKeyword(source, at) ||
+    isElseKeyword(source, at) ||
+    isEndKeyword(source, at) ||
+    isForKeyword(source, at)
+  );
+}
+
 function expandQuoted(
   text: string,
   at: number,
@@ -1051,6 +1065,12 @@ function expandQuoted(
       chars.push(text[i], text[i + 1] ?? "");
       origin.push(map(i), map(i + 1));
       i += 2;
+      continue;
+    }
+    if (isQuotedMarker(text, i)) {
+      chars.push(text[i]);
+      origin.push(map(i));
+      i++;
       continue;
     }
     if (text.startsWith("[[", i)) {

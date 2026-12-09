@@ -144,6 +144,20 @@ box: {
   assert.equal(out.includes("quiet"), false);
 });
 
+test("structural markers inside a quoted string stay text", () => {
+  const out = d2(`vars: {
+  templates: {
+    t(name): {
+      label: "[[name]] [[if 0]] [[elsif 1]] [[else]] [[end]] [[for item in steps]]"
+    }
+  }
+}
+[[t, qa]]
+`);
+  assert.match(out, /label: "qa \[\[if 0\]\] \[\[elsif 1\]\] \[\[else\]\] \[\[end\]\] \[\[for item in steps\]\]"/);
+  assert.equal(out.includes("Unknown template"), false);
+});
+
 test("nested ifs and markers inside a markdown block stay in place", () => {
   const out = d2(`[[if 1]]
 [[if 0]]
