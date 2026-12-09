@@ -131,10 +131,11 @@ test("an imported signature keeps its parameter names", () => {
 [[step-slot, from:qa]]
 `;
   const files: Record<string, string> = { "/proj/lib.d2t": lib, "/proj/app.d2t": app };
+  const posix = (file: string) => file.replace(/^[A-Za-z]:/, "").replace(/\\/g, "/");
   const out = compile(app, {
     filename: "/proj/app.d2t",
     banner: false,
-    readFile: (file) => (files[file] ? { ok: true, text: files[file] } : { ok: false, reason: "missing" }),
+    readFile: (file) => (files[posix(file)] ? { ok: true, text: files[posix(file)] } : { ok: false, reason: "missing" }),
   });
   assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
   assert.match(out.d2, /label: qa/);
