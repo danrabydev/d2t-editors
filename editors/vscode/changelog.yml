@@ -4,6 +4,7 @@
 releases:
   - version: "Unreleased"
     changes:
+      - "feat: [[for item, i in steps]] repeats a block for each value in a vars array"
       - "feat: a template can name its parameters, as step-slot(from, to, col, row=0), and a call can pass them by name"
       - "fix: an unquoted ${...} stays a D2 substitution, in a value, a label, a spread, and on a nested key path"
       - "feat: d2t.codeLens.enabled, d2t.codeLens.edit, d2t.codeLens.missing, and d2t.codeLens.level turn CodeLens down without a reload"

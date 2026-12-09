@@ -2,6 +2,21 @@ import { followsBlockFence, inlineBlockCloser } from "./block-closer.ts";
 import { calcBlockExpr, rootCalcScope } from "./calc.ts";
 import type { Diagnostic } from "./compiler.ts";
 import { evaluate, formatCalcValue, type CalcScope } from "./evaluate.ts";
+import {
+  MAX_LOOP_BYTES,
+  MAX_LOOP_EXPANSIONS,
+  MAX_LOOP_ITERS,
+  MAX_LOOP_NEST,
+  bindingsAt,
+  collectArrayVars,
+  endKeywordEnd,
+  isEndKeyword,
+  isForKeyword,
+  lookupArray,
+  readLoop,
+  type ArrayVar,
+  type LoopForm,
+} from "./loops.ts";
 
 const IDENT = /^[A-Za-z_][A-Za-z0-9_-]*/;
 const MAX_DEPTH = 32;
@@ -71,6 +86,36 @@ interface Arg {
 
 type EvalExpr = (expr: string, at: number) => string | null;
 
+interface LoopBinding {
+  item: string;
+  index: string | null;
+  itemValue: Piece;
+  indexValue: Piece;
+}
+
+interface ExpandBudget {
+  expansions: number;
+  bytes: number;
+  byteError: boolean;
+  expansionError: boolean;
+}
+
+interface ExpandState {
+  budget: ExpandBudget;
+  loops: LoopBinding[];
+  loopDepth: number;
+  arrays: ArrayVar[];
+}
+
+function freshState(source: string): ExpandState {
+  return {
+    budget: { expansions: 0, bytes: 0, byteError: false, expansionError: false },
+    loops: [],
+    loopDepth: 0,
+    arrays: collectArrayVars(source),
+  };
+}
+
 interface Call {
   name: string;
   nameAt: number;
@@ -105,6 +150,7 @@ export function expandTemplates(source: string, foreign: ForeignTemplate[] = [])
     return { text: source, diagnostics, mapOffset: (offset) => offset };
   }
   const evalExpr = makeEval(source);
+  const state = freshState(source);
   const cuts = mergeCuts(found.cuts);
   const segs: { exp: number; orig: number; len: number; point: boolean }[] = [];
   let text = "";
@@ -154,7 +200,7 @@ export function expandTemplates(source: string, foreign: ForeignTemplate[] = [])
     }
     if (source[i] === '"' || source[i] === "'") {
       const quoted = expandQuoted(source, i, (n) => n, (call) =>
-        applyCall(call, (n) => n, [], source, found.templates, diagnostics, [], 0, evalExpr),
+        applyCall(call, (n) => n, [], source, found.templates, diagnostics, [], 0, evalExpr, null, state),
       );
       pushPiece(quoted.piece, i);
       i = quoted.end;
@@ -167,17 +213,41 @@ export function expandTemplates(source: string, foreign: ForeignTemplate[] = [])
           diagnostics.push(errorAt(source, i, Math.max(1, block - i), unterminatedCalc(source, i)));
         }
         const piece = expandCalcBlock(source, i, block, (n) => n, (call) =>
-          applyCall(call, (n) => n, [], source, found.templates, diagnostics, [], 0, evalExpr),
+          applyCall(call, (n) => n, [], source, found.templates, diagnostics, [], 0, evalExpr, null, state),
         );
         pushPiece(piece, i);
       } else push(source.slice(i, block), i);
       i = block;
       continue;
     }
+    if (isForKeyword(source, i)) {
+      const piece = expandFor(source, i, (n) => n, {
+        file: source,
+        text: source,
+        templates: found.templates,
+        diagnostics,
+        stack: [],
+        depth: 0,
+        params: [],
+        enclosing: null,
+        evalExpr,
+        state,
+        reindentCalls: true,
+      });
+      pushPiece(piece, i);
+      const loop = readLoop(source, i);
+      i = loop ? loop.end : i + 5;
+      continue;
+    }
+    if (isEndKeyword(source, i)) {
+      diagnostics.push(errorAt(source, i, endKeywordEnd(source, i) - i, "Stray [[end]]"));
+      i = endKeywordEnd(source, i);
+      continue;
+    }
     if (source.startsWith("[[", i)) {
       const call = readCall(source, i);
       if (call) {
-        const piece = applyCall(call, (n) => n, [], source, found.templates, diagnostics, [], 0, evalExpr);
+        const piece = applyCall(call, (n) => n, [], source, found.templates, diagnostics, [], 0, evalExpr, null, state);
         const wrapped = valueBlock(source, i, call.end, piece);
         if (wrapped) {
           trimEmitted(wrapped.gap);
@@ -223,6 +293,7 @@ function render(
   at: number,
   params: Piece[],
   evalExpr: EvalExpr,
+  state: ExpandState,
 ): Piece {
   const tpl = templates.get(name);
   if (!tpl) {
@@ -231,6 +302,14 @@ function render(
   }
   if (depth > MAX_DEPTH || stack.slice(0, -1).includes(name)) {
     diagnostics.push(errorAt(source, at, name.length, `Template cycle: ${stack.join(" -> ")}`));
+    return { text: "", origin: [] };
+  }
+  state.budget.expansions++;
+  if (state.budget.expansions > MAX_LOOP_EXPANSIONS) {
+    if (!state.budget.expansionError) {
+      state.budget.expansionError = true;
+      diagnostics.push(errorAt(source, at, name.length, `Expansions exceed ${MAX_LOOP_EXPANSIONS}`));
+    }
     return { text: "", origin: [] };
   }
   const body = tpl.text;
@@ -255,7 +334,7 @@ function render(
     }
     if (body[i] === '"' || body[i] === "'") {
       const quoted = expandQuoted(body, i, map, (call) =>
-        applyCall(call, map, params, source, templates, diagnostics, stack, depth, evalExpr, tpl.params),
+        applyCall(call, map, params, source, templates, diagnostics, stack, depth, evalExpr, tpl.params, state),
       );
       pushPiece(quoted.piece, map(i));
       i = quoted.end;
@@ -269,7 +348,7 @@ function render(
           diagnostics.push(errorAt(source, at < 0 ? 0 : at, Math.max(1, block - i), unterminatedCalc(body, i)));
         }
         const piece = expandCalcBlock(body, i, block, map, (call) =>
-          applyCall(call, map, params, source, templates, diagnostics, stack, depth, evalExpr, tpl.params),
+          applyCall(call, map, params, source, templates, diagnostics, stack, depth, evalExpr, tpl.params, state),
         );
         pushPiece(piece, map(i));
       } else {
@@ -283,11 +362,36 @@ function render(
       i = block;
       continue;
     }
+    if (isForKeyword(body, i)) {
+      const piece = expandFor(body, i, map, {
+        file: source,
+        text: body,
+        templates,
+        diagnostics,
+        stack,
+        depth,
+        params,
+        enclosing: tpl.params,
+        evalExpr,
+        state,
+        reindentCalls: false,
+      });
+      pushPiece(piece, map(i));
+      const loop = readLoop(body, i);
+      i = loop ? loop.end : i + 5;
+      continue;
+    }
+    if (isEndKeyword(body, i)) {
+      const atEnd = map(i);
+      diagnostics.push(errorAt(source, atEnd < 0 ? 0 : atEnd, endKeywordEnd(body, i) - i, "Stray [[end]]"));
+      i = endKeywordEnd(body, i);
+      continue;
+    }
     if (body.startsWith("[[", i)) {
       const call = readCall(body, i);
       if (call) {
         const phAt = map(i);
-        const piece = applyCall(call, map, params, source, templates, diagnostics, stack, depth, evalExpr, tpl.params);
+        const piece = applyCall(call, map, params, source, templates, diagnostics, stack, depth, evalExpr, tpl.params, state);
         const wrapped = valueBlock(body, i, call.end, piece);
         if (wrapped) {
           for (let k = 0; k < wrapped.gap && out.length; k++) {
@@ -318,8 +422,13 @@ function applyCall(
   depth: number,
   evalExpr: EvalExpr = () => null,
   enclosing: Param[] | null = null,
+  state: ExpandState = freshState(source),
 ): Piece {
   const at = map(call.nameAt);
+  if (call.args === null) {
+    const bound = loopValue(call.name, state.loops);
+    if (bound) return bound;
+  }
   if (call.args === null && enclosing) {
     const hole = holeOf(call.name, enclosing);
     if (hole === "unknown") {
@@ -351,7 +460,7 @@ function applyCall(
   const args: Piece[] = [];
   const seen = new Set<number>();
   for (const arg of bound) {
-    const piece = materialize(arg, map, params, source, templates, diagnostics, stack, depth, evalExpr, enclosing);
+    const piece = materialize(arg, map, params, source, templates, diagnostics, stack, depth, evalExpr, enclosing, state);
     if (seen.has(arg.index)) {
       const label = arg.label ?? String(arg.index);
       diagnostics.push(errorAt(source, map(arg.at), Math.max(1, arg.text.length), `Duplicate template argument [[${label}]]`));
@@ -359,7 +468,202 @@ function applyCall(
     seen.add(arg.index);
     args[arg.index - 1] = piece;
   }
-  return render(source, call.name, templates, diagnostics, [...stack, call.name], depth + 1, at < 0 ? 0 : at, args, evalExpr);
+  return render(source, call.name, templates, diagnostics, [...stack, call.name], depth + 1, at < 0 ? 0 : at, args, evalExpr, state);
+}
+
+function loopValue(name: string, loops: LoopBinding[]): Piece | null {
+  for (let i = loops.length - 1; i >= 0; i--) {
+    const loop = loops[i];
+    if (!loop) continue;
+    if (loop.item === name) return loop.itemValue;
+    if (loop.index === name) return loop.indexValue;
+  }
+  return null;
+}
+
+interface WalkEnv {
+  file: string;
+  text: string;
+  templates: Map<string, Template>;
+  diagnostics: Diagnostic[];
+  stack: string[];
+  depth: number;
+  params: Piece[];
+  enclosing: Param[] | null;
+  evalExpr: EvalExpr;
+  state: ExpandState;
+  reindentCalls: boolean;
+}
+
+function expandFor(text: string, at: number, map: (index: number) => number, env: WalkEnv): Piece {
+  const loop = readLoop(text, at);
+  const where = map(at);
+  const reportAt = where < 0 ? 0 : where;
+  if (!loop) {
+    env.diagnostics.push(errorAt(env.file, reportAt, 5, "Unclosed [[for]]"));
+    return { text: "", origin: [] };
+  }
+  if (env.state.loopDepth >= MAX_LOOP_NEST) {
+    env.diagnostics.push(errorAt(env.file, reportAt, loop.bodyStart - at, `Loop nesting exceeds ${MAX_LOOP_NEST}`));
+    return { text: "", origin: [] };
+  }
+  if (env.depth + 1 > MAX_DEPTH) {
+    env.diagnostics.push(errorAt(env.file, reportAt, loop.bodyStart - at, `Template and loop nesting exceeds ${MAX_DEPTH}`));
+    return { text: "", origin: [] };
+  }
+  const items = loopItems(text, loop, map, env);
+  if (!items) return { text: "", origin: [] };
+  if (items.length > MAX_LOOP_ITERS) {
+    env.diagnostics.push(errorAt(env.file, reportAt, loop.bodyStart - at, `Loop exceeds ${MAX_LOOP_ITERS} iterations`));
+    return { text: "", origin: [] };
+  }
+  const parts: string[] = [];
+  const origin: number[] = [];
+  env.state.loopDepth++;
+  try {
+    for (let n = 0; n < items.length; n++) {
+      if (env.state.budget.expansions >= MAX_LOOP_EXPANSIONS) {
+        if (!env.state.budget.expansionError) {
+          env.state.budget.expansionError = true;
+          env.diagnostics.push(errorAt(env.file, reportAt, loop.bodyStart - at, `Expansions exceed ${MAX_LOOP_EXPANSIONS}`));
+        }
+        break;
+      }
+      env.state.budget.expansions++;
+      const itemText = presentValue(items[n] ?? "");
+      const binding: LoopBinding = {
+        item: loop.item,
+        index: loop.index,
+        itemValue: { text: itemText, origin: Array.from(itemText, () => reportAt) },
+        indexValue: { text: String(n), origin: Array.from(String(n), () => reportAt) },
+      };
+      env.state.loops.push(binding);
+      const piece = walkRange(text, loop.bodyStart, loop.bodyEnd, map, { ...env, depth: env.depth + 1 });
+      env.state.loops.pop();
+      if (env.state.budget.bytes + piece.text.length > MAX_LOOP_BYTES) {
+        if (!env.state.budget.byteError) {
+          env.state.budget.byteError = true;
+          env.diagnostics.push(errorAt(env.file, reportAt, loop.bodyStart - at, `Expanded output exceeds ${MAX_LOOP_BYTES} bytes`));
+        }
+        break;
+      }
+      env.state.budget.bytes += piece.text.length;
+      parts.push(piece.text);
+      origin.push(...piece.origin);
+    }
+  } finally {
+    env.state.loopDepth--;
+  }
+  return { text: parts.join(""), origin };
+}
+
+function loopItems(text: string, loop: LoopForm, map: (index: number) => number, env: WalkEnv): string[] | null {
+  const at = map(loop.headerAt);
+  const reportAt = at < 0 ? 0 : at;
+  if (loop.variable) {
+    const found = lookupArray(env.state.arrays, loop.variable, reportAt);
+    if (!found) {
+      env.diagnostics.push(errorAt(env.file, reportAt, loop.variable.length, `Unknown loop variable [[${loop.variable}]]`));
+      return null;
+    }
+    if (found.items === null) {
+      env.diagnostics.push(errorAt(env.file, reportAt, loop.variable.length, `Loop variable [[${loop.variable}]] is an array of maps`));
+      return null;
+    }
+    return found.items;
+  }
+  if (loop.literalMap) {
+    env.diagnostics.push(errorAt(env.file, reportAt, 1, "A [[for]] loop cannot iterate an array of maps"));
+    return null;
+  }
+  return loop.literal ?? [];
+}
+
+function walkRange(text: string, from: number, to: number, map: (index: number) => number, env: WalkEnv): Piece {
+  const out: string[] = [];
+  const origin: number[] = [];
+  const pushPiece = (piece: Piece, fallback: number) => {
+    for (let c = 0; c < piece.text.length; c++) {
+      out.push(piece.text[c]);
+      origin.push(piece.origin[c] < 0 ? fallback : piece.origin[c]);
+    }
+  };
+  let i = from;
+  while (i < to) {
+    if (text[i] === "#") {
+      while (i < to && text[i] !== "\n") {
+        out.push(text[i]);
+        origin.push(map(i));
+        i++;
+      }
+      continue;
+    }
+    if (text[i] === '"' || text[i] === "'") {
+      const quoted = expandQuoted(text, i, map, (call) =>
+        applyCall(call, map, env.params, env.file, env.templates, env.diagnostics, env.stack, env.depth, env.evalExpr, env.enclosing, env.state),
+      );
+      if (quoted.end > to) break;
+      pushPiece(quoted.piece, map(i));
+      i = quoted.end;
+      continue;
+    }
+    const block = endBlockString(text, i);
+    if (block > i && block <= to) {
+      if (blockTag(text, i) === "calc") {
+        if (!calcClosed(text, i, block)) {
+          const at = map(i);
+          env.diagnostics.push(errorAt(env.file, at < 0 ? 0 : at, Math.max(1, block - i), unterminatedCalc(text, i)));
+        }
+        const piece = expandCalcBlock(text, i, block, map, (call) =>
+          applyCall(call, map, env.params, env.file, env.templates, env.diagnostics, env.stack, env.depth, env.evalExpr, env.enclosing, env.state),
+        );
+        pushPiece(piece, map(i));
+      } else {
+        while (i < block) {
+          out.push(text[i]);
+          origin.push(map(i));
+          i++;
+        }
+        continue;
+      }
+      i = block;
+      continue;
+    }
+    if (isForKeyword(text, i)) {
+      const piece = expandFor(text, i, map, env);
+      pushPiece(piece, map(i));
+      const loop = readLoop(text, i);
+      i = loop && loop.end <= to ? loop.end : i + 5;
+      continue;
+    }
+    if (isEndKeyword(text, i)) {
+      const atEnd = map(i);
+      env.diagnostics.push(errorAt(env.file, atEnd < 0 ? 0 : atEnd, endKeywordEnd(text, i) - i, "Stray [[end]]"));
+      i = endKeywordEnd(text, i);
+      continue;
+    }
+    if (text.startsWith("[[", i)) {
+      const call = readCall(text, i);
+      if (call && call.end <= to) {
+        const phAt = map(i);
+        const piece = applyCall(call, map, env.params, env.file, env.templates, env.diagnostics, env.stack, env.depth, env.evalExpr, env.enclosing, env.state);
+        const wrapped = valueBlock(text, i, call.end, piece);
+        if (wrapped) {
+          for (let k = 0; k < wrapped.gap && out.length; k++) {
+            out.pop();
+            origin.pop();
+          }
+          pushPiece(wrapped.piece, phAt < 0 ? 0 : phAt);
+        } else pushPiece(env.reindentCalls ? reindent(piece, indentAt(text, i)) : piece, phAt < 0 ? 0 : phAt);
+        i = call.end;
+        continue;
+      }
+    }
+    out.push(text[i] ?? "");
+    origin.push(map(i));
+    i++;
+  }
+  return { text: out.join(""), origin };
 }
 
 function holeOf(name: string, signature: Param[]): Param | "unknown" | null {
@@ -436,11 +740,12 @@ function materialize(
   depth: number,
   evalExpr: EvalExpr,
   enclosing: Param[] | null,
+  state: ExpandState,
 ): Piece {
   const blockEnd = endBlockString(arg.text, 0);
   if (blockEnd === arg.text.length && blockTag(arg.text, 0) === "calc") {
     const expanded = expandCalcBlock(arg.text, 0, blockEnd, (index) => map(arg.at + index), (call) =>
-      applyCall(call, (index) => map(arg.at + index), params, source, templates, diagnostics, stack, depth, evalExpr, enclosing),
+      applyCall(call, (index) => map(arg.at + index), params, source, templates, diagnostics, stack, depth, evalExpr, enclosing, state),
     );
     const expr = calcBlockExpr(expanded.text);
     const at = map(arg.at);
@@ -452,7 +757,7 @@ function materialize(
   }
   const call = readCall(arg.text, 0);
   if (call && call.end === arg.text.length) {
-    return applyCall(call, (index) => map(arg.at + index), params, source, templates, diagnostics, stack, depth, evalExpr, enclosing);
+    return applyCall(call, (index) => map(arg.at + index), params, source, templates, diagnostics, stack, depth, evalExpr, enclosing, state);
   }
   const shown = presentValue(arg.text);
   if (shown === arg.text) {
@@ -1334,7 +1639,7 @@ export function templateSites(source: string, foreign: ForeignTemplate[] = []): 
       const call = readCall(source, i);
       if (call) {
         const owner = templateAt(found.templates, i);
-        if (!isParamHole(call, owner) && !/^[0-9]+$/.test(call.name)) {
+        if (!isParamHole(call, owner) && !isLoopBinding(source, call) && !/^[0-9]+$/.test(call.name)) {
           const local: Diagnostic[] = [];
           const piece = applyCall(call, (n) => n, [], source, found.templates, local, [], 0);
           const def = found.templates.get(call.name);
@@ -1389,7 +1694,7 @@ export function templateCallSpans(source: string): TemplateCallSpan[] {
       const call = readCall(source, i);
       if (call) {
         const owner = templateAt(found.templates, i);
-        if (!isParamHole(call, owner) && !/^[0-9]+$/.test(call.name)) {
+        if (!isParamHole(call, owner) && !isLoopBinding(source, call) && !/^[0-9]+$/.test(call.name)) {
           const def = found.templates.get(call.name);
           const bound = bindArguments(call.args ?? [], def?.params ?? null, call.name, () => {});
           spans.push({
@@ -1472,6 +1777,10 @@ function templateAt(templates: Map<string, Template>, offset: number): Template 
 function isParamHole(call: Call, owner: Template | undefined): boolean {
   if (!owner?.params || call.args !== null) return false;
   return holeOf(call.name, owner.params) !== null;
+}
+
+function isLoopBinding(source: string, call: Call): boolean {
+  return call.args === null && bindingsAt(source, call.nameAt).has(call.name);
 }
 
 export interface PeeledTemplate {
