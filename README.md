@@ -41,7 +41,7 @@ box: {
 
 `[[me]]` is replaced with the body of `templates.me` before the stable-id compile, and the `templates` block is not copied into the `.d2`. A template may contain `[[other]]`.
 
-Arguments follow the name. `[[link,api,db,"reads"]]` passes three positional arguments, which the template body uses as `[[1]]`, `[[2]]`, and `[[3]]`. A quoted argument keeps its quotes unless the hole itself is inside a string, so an edge label is written `"[[3]]"`. Placeholders are not expanded inside comments or block strings.
+Arguments follow the name. `[[link,api,db,"reads"]]` passes three positional arguments, which the template body uses as `[[1]]`, `[[2]]`, and `[[3]]`. A quoted argument keeps its quotes unless the hole itself is inside a string, so an edge label is written `"[[3]]"`. Placeholders are not expanded inside comments or block strings, except a `|calc` expression, which is filled in before it runs.
 
 `[[me]]` is legal D2, so `d2 fmt` leaves it alone. `{{me}}` is not, because `{` opens a map.
 

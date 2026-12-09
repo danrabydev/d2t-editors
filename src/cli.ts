@@ -57,7 +57,9 @@ Templates
   vars.templates.name: { ... }    a block of D2, expanded wherever [[name]] is written
   [[name]]                        template body. [[name, arg, arg]] passes arguments
   [[1]] [[2]]                     those arguments, inside the template body only
-                                  Not expanded inside comments or block strings.
+                                  Not expanded inside comments or block strings,
+                                  except a |calc expression, which is filled in
+                                  before it runs.
   ...@file.d2t                    spread that .d2t file. Its templates merge in
                                   (this file wins; the earlier import wins otherwise)
                                   and its other content is inserted here.
