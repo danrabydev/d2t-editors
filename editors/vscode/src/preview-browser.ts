@@ -30,6 +30,7 @@ import {
   type ViewState,
 } from "./preview-core.ts";
 import { loadBrowserD2 } from "./d2-browser.ts";
+import { applyTalaFallback } from "../../../src/render-wasm.ts";
 import { extensionHost, readBytesThrough, readThrough, resourceId, type ReadOverlay } from "./web-host.ts";
 
 const decoder = new TextDecoder();
@@ -229,8 +230,9 @@ class Panel {
     });
     const engine = await loadBrowserD2(this.context);
     const target = this.nav.target;
+    const fs = applyTalaFallback(prepared.files.fs, host.log);
     try {
-      const svg = await engine.renderSVG({ fs: prepared.files.fs, inputPath: prepared.files.inputPath, options: { target } });
+      const svg = await engine.renderSVG({ fs, inputPath: prepared.files.inputPath, options: { target } });
       if (this.disposed || !acceptRender(token, this.renderToken, target, this.nav.target)) return;
       if (!svg.includes("<svg")) throw new Error("the bundled renderer did not return an SVG");
       const tooBig = oversizedSvgMessage(encoder.encode(svg).byteLength);

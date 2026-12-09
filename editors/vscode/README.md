@@ -361,7 +361,7 @@ Zoom from the toolbar, with Ctrl/Cmd and the wheel (at the pointer), or with Ctr
 
 **d2t: Save Preview as SVG...** writes the SVG `d2` produced. The dialog starts at `<name>.svg` next to the `.d2t`. The command stays disabled until a render succeeds.
 
-`vars: { d2-config: { ... } }` in the file, or in a `...@file.d2t` import, chooses the theme, layout, padding, sketch, and center. The preview does not override those with its own settings. When `dark-theme-id` is set, a dark VS Code theme (including high contrast) uses the dark theme, and the preview follows a theme change. A saved SVG keeps d2's own light and dark behavior. `layout-engine: tala` needs the TALA plugin installed for `d2`. Newer `d2` prefers `theme` and `dark-theme` over the `-id` names.
+`vars: { d2-config: { ... } }` in the file, or in a `...@file.d2t` import, chooses the theme, layout, padding, sketch, and center. The preview does not override those with its own settings. When `dark-theme-id` is set, a dark VS Code theme (including high contrast) uses the dark theme, and the preview follows a theme change. A saved SVG keeps d2's own light and dark behavior. `layout-engine: tala` needs the TALA plugin installed for `d2`. The bundled renderer cannot run TALA. It says so once and draws the diagram with dagre. Newer `d2` prefers `theme` and `dark-theme` over the `-id` names.
 
 <!-- example: preview -->
 ```d2t

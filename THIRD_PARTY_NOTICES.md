@@ -80,7 +80,7 @@ How d2t uses each item:
 - **Source:** https://github.com/terrastruct/TALA (archived).
 - **Owner:** Terrastruct, Inc.
 - **License:** proprietary. The repository's license file says "TALA is currently closed-source. For more information on licensing, please visit https://terrastruct.com/tala." Its README says commercial use requires a license.
-- **How d2t uses it:** referenced. d2t neither ships nor runs TALA. A diagram's `layout-engine: tala` setting passes through to d2, which uses TALA only if the user has installed it. The d2t CLI rejects `--layout tala`.
+- **How d2t uses it:** referenced. d2t neither ships nor runs TALA. A diagram's `layout-engine: tala` setting passes through to d2, which uses TALA only if the user has installed it. The bundled renderer cannot run TALA. When a diagram asks for it, the preview says so once and draws with dagre. The d2t CLI rejects `--layout tala`.
 
 ### Visual Studio Code and its extension API
 

@@ -24,6 +24,7 @@ import { templateCallSpans, templateSites, type ForeignTemplate } from "../../..
 import { formatD2css, utf8ByteLength } from "./format-d2css.ts";
 import { d2tForStylesheet, isD2cssFile, isD2tFile, parseCompileOn, shouldCompile, siblingName, type Trigger } from "./policy.ts";
 import { D2_SNIPPET_FILES, snippetBody, snippetsFromJson, typedPrefix, type SnippetDef } from "./snippets-core.ts";
+import { TALA_FALLBACK_MESSAGE } from "../../../src/render-wasm.ts";
 import { WEB_D2_DETAIL, WEB_D2_STATUS } from "./web.ts";
 
 const templateLegend = new vscode.SemanticTokensLegend(["d2tTemplate"]);
@@ -39,10 +40,16 @@ const settings = () => vscode.workspace.getConfiguration("d2t");
 export function activate(context: vscode.ExtensionContext) {
   extensionContext = context;
   output = vscode.window.createOutputChannel("d2t", { log: true });
+  let talaFallbackShown = false;
   setWorkspaceLog((level, message) => {
     if (level === "error") output.error(message);
-    else if (level === "warn") output.warn(message);
-    else output.info(message);
+    else if (level === "warn") {
+      output.warn(message);
+      if (message === TALA_FALLBACK_MESSAGE && !talaFallbackShown) {
+        talaFallbackShown = true;
+        void vscode.window.showInformationMessage(`d2t: ${message}`);
+      }
+    } else output.info(message);
   });
   const diagnostics = vscode.languages.createDiagnosticCollection("d2t");
   status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 0);
