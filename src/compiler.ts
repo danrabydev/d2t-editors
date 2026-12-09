@@ -11,9 +11,9 @@
  * container is a new shape whose id is its path, so `red` inside `red` is
  * `red.red`. A root key whose leaf already exists reopens that shape.
  * Connections use an existing id when one matches, and otherwise create the
- * missing shape. The compiler emits each declaration where it was written.
- * It does not fold shapes into one nested tree: declaration order is part of
- * the diagram for globs and for layout engines such as Tala.
+ * missing shape. Each shape is emitted where it was first written. A later
+ * declaration of that same shape joins the first block. Distinct shapes stay
+ * in the order they were written, which globs and layout engines such as Tala use.
  */
 
 import { CalcError, resolveCalc } from "./calc.ts";
@@ -2125,7 +2125,62 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
     return { text: rendered, place: escape && container.length && !seq ? "root" : "here" };
   }
 
+  const keywordLeaf = new Set([
+    "stylesheet",
+    "classes",
+    "class",
+    "style",
+    "shape",
+    "vars",
+    "layers",
+    "scenarios",
+    "steps",
+    "direction",
+    "label",
+    "icon",
+    "tooltip",
+    "link",
+    "near",
+    "width",
+    "height",
+    "constraint",
+    "grid-rows",
+    "grid-columns",
+    "grid-gap",
+  ]);
+
+  /** Later blocks of one shape join the first. A second `sprint1 { week1 { dev } }` belongs inside the sprint already opened. Keyword maps such as `stylesheet` stay separate. */
+  function coalesceDecls(list: Item[]): Item[] {
+    const out: Item[] = [];
+    const at = new Map<string, Extract<Item, { type: "decl" }>>();
+    for (const it of list) {
+      if (it.type !== "decl") {
+        out.push(it.type === "nested" ? { ...it, items: coalesceDecls(it.items) } : it);
+        continue;
+      }
+      const nested = coalesceDecls(it.items);
+      const obj = build.index.get(it.id);
+      const fold = !!obj && !keywordLeaf.has(obj.leaf);
+      const prev = fold ? at.get(it.id) : undefined;
+      if (!prev) {
+        const copy: Extract<Item, { type: "decl" }> = { ...it, items: nested };
+        if (fold) at.set(it.id, copy);
+        out.push(copy);
+        continue;
+      }
+      if (it.hasLabel) {
+        prev.hasLabel = true;
+        prev.labelRaw = it.labelRaw;
+        prev.labelColumn = it.labelColumn;
+      }
+      if (it.comments.trim()) prev.comments = prev.comments.trim() ? `${prev.comments}${it.comments}` : it.comments;
+      prev.items = coalesceDecls([...prev.items, ...nested]);
+    }
+    return out;
+  }
+
   function emitItems(items: Item[], indent: string, container: string[]): string[] {
+    items = coalesceDecls(items);
     const chunks: string[] = [];
     for (const it of items) {
       if (it.type === "comment") {
@@ -2190,8 +2245,10 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
     const key = (rel ?? scope).map(quoteId).join(".");
     const chunks: string[] = [];
     if (decl.comments) chunks.push(projectBlock(decl.comments, 1, indent));
+    const inner = emitItems(decl.items, `${indent}  `, scope).filter((s) => s.trim().length > 0);
     let head: string;
-    if (!decl.hasLabel) head = `${indent}${key}`;
+    // A block with no label is `id: { ... }`. A bare id, with no block, stays `id`.
+    if (!decl.hasLabel) head = inner.length ? `${indent}${key}:` : `${indent}${key}`;
     else if (!decl.labelRaw.includes("\n")) head = `${indent}${key}: ${decl.labelRaw}`;
     else {
       const lines = decl.labelRaw.split("\n");
@@ -2204,7 +2261,6 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
       });
       head = [`${indent}${key}: ${lines[0]}`, ...rest].join("\n");
     }
-    const inner = emitItems(decl.items, `${indent}  `, scope).filter((s) => s.trim().length > 0);
     if (!inner.length) chunks.push(head);
     else chunks.push(`${head} {\n${inner.join("\n")}\n${indent}}`);
     return chunks.join("\n");

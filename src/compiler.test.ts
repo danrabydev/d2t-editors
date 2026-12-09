@@ -543,12 +543,10 @@ border <- external
   assert.match(out.d2, /style\.multiple: true/);
   assert.match(out.d2, /border: Border/);
   assert.match(out.d2, /shape: hexagon/);
-  assert.match(out.d2, /a: Second/);
-  assert.match(out.d2, /a: First/);
-  assert.match(out.d2, /style\.opacity: 0\.4/);
+  assert.match(out.d2, /a: Second \{\n  style\.opacity: 0\.4\n\}/);
+  assert.equal(out.d2.includes("a: First"), false);
   assert.match(out.d2, /external -> external\.border/);
   assert.match(out.d2, /external\.border <- external/);
-  assert.match(out.d2, /a: First\na: Second/);
   validD2(out.d2, "cascade");
 });
 
@@ -663,7 +661,7 @@ alice: {
 [[node,solo]]
 `, { banner: false });
   assert.equal(block.ok, true, JSON.stringify(block.diagnostics));
-  assert.match(block.d2, /alice \{\n  a: A\n  b: B\n\}\nalice \{\n  kid: Kid\n\}/);
+  assert.match(block.d2, /alice: \{\n  a: A\n  b: B\n  kid: Kid\n\}/);
   assert.match(block.d2, /ann: "Ann" \{\n  shape: person\n  buddy: Buddy\n\}/);
   assert.match(block.d2, /^solo\n/m);
   const paths = block.objects.map((obj) => obj.path).sort();
@@ -683,8 +681,68 @@ alice: {
   assert.ok(child);
   const renamed = renameAt(childSrc, child.offset, "alpha");
   assert.equal(renamed.ok, true);
-  if (renamed.ok) assert.match(compile(renamed.source, { banner: false }).d2, /alice \{\n  alpha: A\n\}/);
+  if (renamed.ok) assert.match(compile(renamed.source, { banner: false }).d2, /alice: \{\n  alpha: A\n\}/);
   validD2(block.d2, "template-explicit-block");
+});
+
+test("repeated template blocks merge into one shape and keep a colon", () => {
+  const src = `vars: {
+  templates: {
+    week: {
+      week[[1]]: Week [[1]] {
+        class: [week,week[[1]]]
+      }
+    }
+    sprint: {
+      sprint[[1]],: Sprint [[1]] {
+        class: [sprint; sprint[[1]]]
+        [[week,1]]
+        [[week,2]]
+        [[week,3]]
+        [[week,4]]
+      }
+    }
+    worktype: {
+      sprint[[2]],: {
+        week[[3]]: {
+          [[1]]: {class: [worktype; [[1]]]}
+        }
+      }
+    }
+  }
+}
+grid-rows: 2
+grid-gap: 0
+sprints: {
+  width: 400
+  style.stroke: transparent
+}
+[[sprint,1]]
+[[sprint,2]]
+[[worktype,dev,1,1]]
+[[worktype,dev,1,2]]
+[[worktype, qa,1,3]]
+[[worktype, qa,1,4]]
+[[worktype, planning,2,3]]
+[[worktype, planning,2,4]]
+[[worktype, cyberreview,2,2]]
+[[worktype, cyberreview,2,1]]
+`;
+  const out = compile(src, { banner: false });
+  assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
+  assert.equal(out.d2.match(/^sprint1:/gm)?.length, 1);
+  assert.equal(out.d2.match(/^sprint2:/gm)?.length, 1);
+  assert.equal(out.d2.includes("sprint1 {"), false);
+  assert.equal(out.d2.includes("week1 {"), false);
+  assert.match(out.d2, /sprint1: Sprint 1 \{\n  class: \[sprint; sprint1\]\n  week1: Week 1 \{\n    class: \[week,week1\]\n    dev: \{\n      class: \[worktype; dev\]\n    \}\n  \}/);
+  assert.match(out.d2, /week1: Week 1 \{\n    class: \[week,week1\]\n    cyberreview: \{\n      class: \[worktype; cyberreview\]\n    \}\n  \}/);
+  const paths = out.objects.map((obj) => obj.path);
+  assert.equal(new Set(paths).size, paths.length);
+  assert.equal(paths.filter((path) => path === "sprint1").length, 1);
+  assert.equal(paths.filter((path) => path === "sprint1.week1").length, 1);
+  assert.ok(paths.includes("sprint1.week1.dev"));
+  assert.ok(paths.includes("sprint2.week1.cyberreview"));
+  validD2(out.d2, "calctest-sprints");
 });
 
 test("flat templates stay flat, including a vars id and two sibling shapes", () => {
@@ -1024,13 +1082,13 @@ test("a sequence branch keeps its own message", () => {
   const src = "shape: sequence-diagram\nf: {shape: edge-group {branched: true}; yes: {a -> b: Yes}; no: {a -> b: No}}\n";
   const out = compile(src);
   assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
-  assert.match(out.d2, /yes \{\n\s+a -> b: Yes\n\s+\}/);
-  assert.match(out.d2, /no \{\n\s+a -> b: No\n\s+\}/);
+  assert.match(out.d2, /yes: \{\n\s+a -> b: Yes\n\s+\}/);
+  assert.match(out.d2, /no: \{\n\s+a -> b: No\n\s+\}/);
   const yesAt = out.d2.indexOf("a -> b: Yes");
   const noAt = out.d2.indexOf("a -> b: No");
   assert.ok(yesAt >= 0 && noAt > yesAt);
-  assert.ok(out.d2.indexOf("no {") < noAt);
-  assert.ok(out.d2.indexOf("no {") > yesAt);
+  assert.ok(out.d2.indexOf("no: {") < noAt);
+  assert.ok(out.d2.indexOf("no: {") > yesAt);
   assert.equal(out.d2.includes("yes.a"), false);
   assert.equal(out.d2.includes("f.yes"), false);
   assert.equal(out.objects.find((o) => o.id === "a")?.parent, "");
@@ -1093,7 +1151,7 @@ test("a nested child with its parent's leaf is a distinct shape", () => {
   assert.equal(out.objects.find((o) => o.id === "red")?.path, "red");
   assert.equal(out.objects.find((o) => o.id === "red.red")?.path, "red.red");
   assert.equal(out.objects.find((o) => o.id === "red.red")?.parent, "red");
-  assert.match(out.d2, /red \{\n  red \{\n    shape: circle\n    label: nested\n  \}\n\}/);
+  assert.match(out.d2, /red: \{\n  red: \{\n    shape: circle\n    label: nested\n  \}\n\}/);
   assert.doesNotMatch(out.d2, /label: nested\n\}/);
   validD2(out.d2, "same-name-child");
 });
@@ -1111,7 +1169,7 @@ test("the same leaf in another container is not rewritten as an absolute path", 
   assert.equal(out.diagnostics.some((d) => d.message.includes("absolute path")), false);
   assert.equal(out.objects.find((o) => o.id === "red")?.path, "inner.red");
   assert.equal(out.objects.find((o) => o.id === "inner.inner-inner.red")?.path, "inner.inner-inner.red");
-  assert.match(out.d2, /inner-inner \{\n    red \{\n      shape: square\n    \}\n  \}/);
+  assert.match(out.d2, /inner-inner: \{\n    red: \{\n      shape: square\n    \}\n  \}/);
   assert.doesNotMatch(out.d2, /inner\.red/);
   validD2(out.d2, "scoped-leaf");
 });
@@ -1131,7 +1189,7 @@ a -> b: top
 `;
   const out = compile(src);
   assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
-  assert.match(out.d2, /inner-inner \{\n    a: A2\n    b: B2\n    a -> b: deep\n  \}/);
+  assert.match(out.d2, /inner-inner: \{\n    a: A2\n    b: B2\n    a -> b: deep\n  \}/);
   assert.match(out.d2, /a -> b: mid/);
   assert.match(out.d2, /inner\.a -> inner\.b: top/);
   assert.equal(out.d2.match(/a -> b: deep/g)?.length, 1);
@@ -1197,7 +1255,7 @@ red: { shape: square }
   assert.equal(out.objects.find((o) => o.id === "red")?.path, "inner.red");
   assert.equal(out.objects.some((o) => o.path === "red"), false);
   assert.match(out.d2, /red: circle/);
-  assert.match(out.d2, /inner\.red \{\n  shape: square\n\}/);
+  assert.match(out.d2, /inner\.red: \{\n  shape: square\n\}/);
   validD2(out.d2, "reopen-nested");
 });
 
@@ -1242,7 +1300,7 @@ f: {
 `;
   const out = compile(src);
   assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
-  assert.match(out.d2, /no \{\n\s+a -> b: No\n\s+\}/);
+  assert.match(out.d2, /no: \{\n\s+a -> b: No\n\s+\}/);
   assert.equal(out.d2.includes("f.yes"), false);
   assert.equal(out.d2.includes("yes.a"), false);
   validD2(out.d2, "seq-shape-branched");
@@ -1274,7 +1332,7 @@ seq.f.shape.branched: true
 `;
   const out = compile(seq);
   assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
-  assert.match(out.d2, /no \{\n\s+a -> b: No\n\s+\}/);
+  assert.match(out.d2, /no: \{\n\s+a -> b: No\n\s+\}/);
   assert.equal(out.d2.includes("f.yes"), false);
   validD2(out.d2, "seq-ancestor-branched");
 
@@ -1292,7 +1350,7 @@ board.seq.f.shape.branched: true
 `;
   const nested = compile(board);
   assert.equal(nested.ok, true, JSON.stringify(nested.diagnostics));
-  assert.match(nested.d2, /no \{\n\s+a -> b: No\n\s+\}/);
+  assert.match(nested.d2, /no: \{\n\s+a -> b: No\n\s+\}/);
   assert.equal(nested.d2.includes("board.seq.f.yes"), false);
   assert.equal(nested.d2.includes("f.yes"), false);
   validD2(nested.d2, "board-ancestor-branched");
@@ -1311,7 +1369,7 @@ test("a nested sequence diagram honors shape.branched", () => {
 `;
   const out = compile(src);
   assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
-  assert.match(out.d2, /no \{\n\s+a -> b: No\n\s+\}/);
+  assert.match(out.d2, /no: \{\n\s+a -> b: No\n\s+\}/);
   assert.equal(out.d2.includes("board.f.yes"), false);
   assert.equal(out.d2.includes("yes.a"), false);
   assert.equal(out.objects.find((o) => o.id === "a")?.parent, "board");
