@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { test } from "node:test";
 import { createNodeHost } from "./host-node.ts";
 import { exportNeedsBinary, renderWith, type Host, type RenderResult } from "./host.ts";
-import { WASM_D2_VERSION, createWasmRenderer, diagramFiles, noteBinaryVersion, resetVersionWarning, type WasmD2, type WasmLoader } from "./render-wasm.ts";
+import { TALA_FALLBACK_MESSAGE, WASM_D2_VERSION, applyTalaFallback, createWasmRenderer, diagramFiles, noteBinaryVersion, replaceTalaLayout, resetTalaWarning, resetVersionWarning, type WasmD2, type WasmLoader } from "./render-wasm.ts";
 import { fsHostPath } from "./fs-resource.ts";
 
 const unix = process.platform !== "win32";
@@ -158,6 +158,34 @@ test("PNG and PDF export say the d2 binary is required and do not load WASM", as
   assert.equal(!layout.ok && layout.needsBinary, true);
   assert.match(!layout.ok ? layout.message : "", /tala/);
   assert.equal(seen.calls, 0, "refusing tala does not load WASM");
+});
+
+test("a diagram that asks for tala is drawn with dagre, and the warning is once", async () => {
+  resetTalaWarning();
+  const quoted = replaceTalaLayout('layout-engine: "tala"\n');
+  assert.equal(quoted.replaced, true);
+  assert.equal(quoted.text, 'layout-engine: "dagre"\n');
+  assert.equal(replaceTalaLayout("layout-engine: elk\n").replaced, false);
+  assert.equal(replaceTalaLayout("layout-engine: talapia\n").replaced, false);
+  const dir = mkdtempSync(path.join(tmpdir(), "d2t-chain-tala-"));
+  const seen = { calls: 0, input: undefined as unknown };
+  const recorded = logs();
+  const host = hostAt(dir, { web: true, load: fakeEngine(seen), log: recorded.log });
+  const source = "vars: {\n  d2-config: {\n    layout-engine: tala\n  }\n}\na -> b\n";
+  const first = await renderWith(host, { format: "svg", source, cwd: dir });
+  const second = await renderWith(host, { format: "svg", source, cwd: dir });
+  assert.equal(first.ok, true);
+  assert.equal(second.ok, true);
+  const input = seen.input as { fs: Record<string, string> };
+  const blob = Object.values(input.fs).join("\n");
+  assert.match(blob, /layout-engine:\s*dagre/);
+  assert.equal(blob.includes("tala"), false);
+  assert.equal(recorded.lines.length, 1);
+  assert.equal(recorded.lines[0].message, TALA_FALLBACK_MESSAGE);
+  const again = applyTalaFallback({ "index.d2": source }, recorded.log);
+  assert.match(again["index.d2"], /dagre/);
+  assert.equal(recorded.lines.length, 1, "the note stays once per process");
+  resetTalaWarning();
 });
 
 test("the version mismatch warning is logged once", () => {

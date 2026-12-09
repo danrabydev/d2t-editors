@@ -81,10 +81,47 @@ function loadOnce(load: WasmLoader): Promise<WasmD2> {
 }
 
 let versionWarned = false;
+let talaWarned = false;
 
 /** Test hook. The warning is once per process. */
 export function resetVersionWarning(): void {
   versionWarned = false;
+}
+
+/** The bundled renderer has no TALA plugin. The preview says so once and draws with dagre. */
+export const TALA_FALLBACK_MESSAGE =
+  "This diagram asks for layout-engine tala. The bundled renderer cannot use TALA, so this preview uses dagre instead.";
+
+/** Test hook. The TALA note is once per process. */
+export function resetTalaWarning(): void {
+  talaWarned = false;
+}
+
+/** Rewrite `layout-engine: tala` to dagre. Other engines, including a longer name, stay. */
+export function replaceTalaLayout(source: string): { text: string; replaced: boolean } {
+  const pattern = /(^|[^\w-])(layout-engine)(\s*:\s*)(["']?)tala\4(?![\w-])/gi;
+  let replaced = false;
+  const text = source.replace(pattern, (_match, lead: string, key: string, colon: string, quote: string) => {
+    replaced = true;
+    return `${lead}${key}${colon}${quote}dagre${quote}`;
+  });
+  return { text, replaced };
+}
+
+/** Apply the TALA fallback to every file in one WASM render, and log the reason once. */
+export function applyTalaFallback(files: Record<string, string>, log: (level: LogLevel, message: string) => void): Record<string, string> {
+  let replaced = false;
+  const next: Record<string, string> = {};
+  for (const [key, value] of Object.entries(files)) {
+    const got = replaceTalaLayout(value);
+    next[key] = got.text;
+    if (got.replaced) replaced = true;
+  }
+  if (replaced && !talaWarned) {
+    talaWarned = true;
+    log("warn", TALA_FALLBACK_MESSAGE);
+  }
+  return next;
 }
 
 /** Warn once when the installed d2 is not the D2 version the bundled WASM wraps. */
@@ -223,8 +260,9 @@ export function createWasmRenderer(load: WasmLoader, files: WasmFiles): Renderer
         const host = fileHost(files);
         const source = inlineLocalIcons(request.source ?? "", from, host, undefined, files.readBytes);
         const diagram = diagramFiles(files, source, request.cwd);
+        const fs = applyTalaFallback(diagram.fs, files.log);
         const options = compileOptions(request);
-        const svg = await engine.renderSVG({ fs: diagram.fs, inputPath: diagram.inputPath, options });
+        const svg = await engine.renderSVG({ fs, inputPath: diagram.inputPath, options });
         if (request.signal?.aborted) return { ok: false, aborted: true, renderer: "wasm", message: "cancelled" };
         if (!svg.includes("<svg")) return { ok: false, renderer: "wasm", message: "d2: the WASM renderer did not return an SVG" };
         return { ok: true, output: svg, renderer: "wasm" };
