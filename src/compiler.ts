@@ -18,7 +18,7 @@
  * order they were written, which globs and layout engines such as Tala use.
  */
 
-import { CalcError, resolveCalc } from "./calc.ts";
+import { CalcError, resolveCalcDetailed } from "./calc.ts";
 import type { Host } from "./host.ts";
 import { linkImports, type ReadFile } from "./imports.ts";
 import { expandTemplates, locate } from "./templates.ts";
@@ -409,6 +409,19 @@ class Parser {
     return this.s.slice(start, this.i);
   }
 
+  /** A `|calc` inside `|md` or `|js` is text, not an expression. Say so. */
+  warnCalcInside(raw: string, offset: number) {
+    const outer = blockTagOf(raw);
+    if (outer === "calc" || outer === "") return;
+    for (let i = 0; i < raw.length; i++) {
+      if (raw[i] !== "|") continue;
+      if (blockTagOf(raw.slice(i)) !== "calc") continue;
+      const tag = outer || "block";
+      this.diag(offset + i, Math.min(raw.length - i, 24), "error", `a |calc block is not evaluated inside a ${tag} string`);
+      return;
+    }
+  }
+
   readBlockString(): string | null {
     if (this.ch() !== "|") return null;
     const save = this.i;
@@ -435,10 +448,18 @@ class Parser {
     while (this.ch() === " " || this.ch() === "\t") this.i++;
     const closer = `${fences}|`;
     const broke = this.ch() === "\n" || this.ch() === "\r";
+    const tag = this.s.slice(j, k);
     if (!broke) {
       const at = this.inlineCloser(closer);
       if (at >= 0) {
         this.i = at + closer.length;
+        return this.s.slice(start, this.i);
+      }
+      if (tag === "calc") {
+        let end = this.i;
+        while (end < this.n && this.s[end] !== "\n" && this.s[end] !== "\r") end++;
+        this.diag(start, Math.max(1, end - start), "error", `Unterminated |calc block; add the closing ${closer}`);
+        this.i = end;
         return this.s.slice(start, this.i);
       }
     } else {
@@ -474,7 +495,8 @@ class Parser {
       while (this.i < this.n && this.ch() !== "\n") this.i++;
       if (this.ch() === "\n") this.i++;
     }
-    this.diag(start, this.i - start, "error", "Unterminated block string");
+    const unfinished = tag === "calc" ? `Unterminated |calc block; add the closing ${closer}` : "Unterminated block string";
+    this.diag(start, this.i - start, "error", unfinished);
     return this.s.slice(start, this.i);
   }
 
@@ -489,7 +511,7 @@ class Parser {
       let q = at + closer.length;
       while (this.s[q] === " " || this.s[q] === "\t") q++;
       const after = this.s[q] ?? "";
-      if (!after || after === "\n" || after === "\r" || after === "#" || after === "{" || after === "}" || after === ";") {
+      if (!after || after === "\n" || after === "\r" || after === "#" || after === "{" || after === "}" || after === ";" || after === ":") {
         return at;
       }
       p = at + 1;
@@ -610,7 +632,12 @@ class Parser {
     }
     if (this.ch() === "|") {
       const raw = this.readBlockString();
-      if (raw !== null) return { raw, text: raw, offset };
+      if (raw !== null) {
+        if (blockTagOf(raw) === "calc") {
+          this.diag(offset, raw.length, "error", "a |calc block cannot be a key or an id");
+        } else this.warnCalcInside(raw, offset);
+        return { raw, text: raw, offset };
+      }
     }
     return this.readUnquotedKey();
   }
@@ -643,8 +670,12 @@ class Parser {
     if (this.ch() === '"') return this.readQuoted('"');
     if (this.ch() === "'") return this.readQuoted("'");
     if (this.ch() === "|") {
+      const at = this.i;
       const b = this.readBlockString();
-      if (b !== null) return b;
+      if (b !== null) {
+        this.warnCalcInside(b, at);
+        return b;
+      }
     }
     if (this.ch() === "[") {
       const start = this.i;
@@ -1197,6 +1228,15 @@ function cleanTrivia(trivia: string): string {
   return lines.join("\n");
 }
 
+function blockTagOf(raw: string): string {
+  let i = 0;
+  while (raw[i] === "|") i++;
+  while (raw[i] === "`") i++;
+  const start = i;
+  while (/[A-Za-z0-9_+-]/.test(raw[i] ?? "")) i++;
+  return raw.slice(start, i);
+}
+
 function leadingWs(line: string): number {
   let i = 0;
   while (i < line.length && (line[i] === " " || line[i] === "\t")) i++;
@@ -1660,9 +1700,28 @@ function createImplicit(build: Build, leaf: string, parentId: string, offset: nu
 
 function withCalc(result: CompileResult): CompileResult {
   try {
-    const d2 = resolveCalc(result.d2);
-    if (d2 === result.d2) return result;
-    return { ...result, d2, passthrough: false };
+    const resolved = resolveCalcDetailed(result.d2);
+    const hints = resolved.hints.map((hint) => {
+      const at = locate(result.d2, hint.offset);
+      return {
+        severity: "error" as const,
+        message: hint.message,
+        line: at.line,
+        column: at.column,
+        offset: hint.offset,
+        length: hint.length,
+      };
+    });
+    const d2 = resolved.text;
+    if (d2 === result.d2 && hints.length === 0) return result;
+    const diagnostics = hints.length ? [...result.diagnostics, ...hints] : result.diagnostics;
+    return {
+      ...result,
+      d2,
+      passthrough: false,
+      ok: result.ok && hints.length === 0,
+      diagnostics,
+    };
   } catch (err) {
     if (!(err instanceof CalcError)) throw err;
     const diagnostics = [

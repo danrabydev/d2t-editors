@@ -47,7 +47,7 @@ Arguments follow the name. `[[link,api,db,"reads"]]` passes three positional arg
 
 ## Calc
 
-Inside `vars`, a block string tagged `calc` is replaced with a literal at the end of compile, after imports and templates expand. Use `||calc ...||` when the expression itself contains `|`.
+A `|calc ...|` block becomes a literal when the file compiles. It may be any field value: a shape field, `style.*`, a label, a tooltip, `near`, a grid field, an edge label, or a glob. It cannot be a key or an id, an import path, or text inside another block string such as `|md`. Those cases are errors. The order is fixed: template arguments (`[[1]]`, `[[name,1:value]]`) are filled first, including a parameter whose text is `${varname}`; then every var is resolved, in any order, including a var that reads another var and a var that is itself a calc; then the expression runs. Use `||calc ...||` when the expression itself contains `|`. The same block is evaluated on a shape field, a style, or a label, not only inside `vars`. Other block-string tags are left as written.
 
 ![darken, contrast, and lighten set the fills and the stroke. A missing name defaults the API width to 200.](https://raw.githubusercontent.com/danrabydev/d2t-editors/main/docs/images/calcs.png)
 
@@ -68,9 +68,13 @@ The arithmetic operators are `+ - * /`, with the usual precedence, and parenthes
 
 Colors can be hex, a CSS color name, `rgb()`, `rgba()`, `hsl()`, `lighten(c, pct)`, `darken(c, pct)`, or `contrast(bg, fg, large)`. Every color is written as a quoted `"#rrggbb"`, because a bare `#` would start a comment. `rgba` with alpha below 1 is an error; use `style.opacity`.
 
+`round(x)`, `floor(x)`, and `ceil(x)` take a number and an optional step. `round(x, step)` snaps to the nearest multiple of `step` (and the same for `floor` and `ceil`). A half snaps away from zero, so `round(-1.5)` is `-2` and `round(1.5)` is `2`. `step` must be finite and greater than 0. Durations and rates are rejected. A nested call is an ordinary argument, as in `round(ceil(${w} / 3) * 3 + 10, 25)` or `lighten(darken(${ink}, 20), 20)`. Calls nest at most 32 deep.
+
+`left`, `top`, `width`, `height`, and the grid fields must be integers. A calc that leaves a decimal there is an error and names `round()`. Nothing rounds those fields on its own.
+
 Durations are `ms` and `s`, and the result keeps the left operand's unit (`1s + 200ms` is `1.2s`). `/s` is a rate (`2/s`), and a rate and a duration cannot be mixed.
 
-An expression can be at most 1000 characters and 32 levels deep. Division by zero is an error. A whole number is written as an integer (`4 / 2` is `2`, not `2.0`). A `calc` block outside `vars` is left unchanged. [examples/calc.d2t](examples/calc.d2t) compiles to a diagram D2 0.10.1 accepts, including `icon.style.animated` values `2/s` and `1200ms`.
+An expression can be at most 1000 characters and 32 levels deep. Division by zero is an error. A whole number is written as an integer (`4 / 2` is `2`, not `2.0`). [examples/calc.d2t](examples/calc.d2t) compiles to a diagram D2 0.10.1 accepts, including `icon.style.animated` values `2/s` and `1200ms`.
 
 ## Imports
 

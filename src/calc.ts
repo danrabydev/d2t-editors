@@ -1,7 +1,9 @@
 /**
- * `|calc ...|` and `||calc ...||` block strings inside `vars`.
+ * `|calc ...|` and `||calc ...||` block strings.
  * Runs at the end of compile, after imports and templates expand.
- * `${}` is substituted only inside those block strings. A missing name is empty.
+ * A calc block is evaluated wherever it sits: a vars binding, a shape field,
+ * a style value, or a label. Other block-string tags are left as written.
+ * `${}` is substituted only inside calc. A missing name is empty.
  */
 
 import {
@@ -42,7 +44,31 @@ interface BlockHit {
   tag: string;
   contentStart: number;
   contentEnd: number;
+  /** False when a `|calc` was opened and never closed. It is not evaluated. */
+  closed: boolean;
 }
+
+interface FreeCalc {
+  start: number;
+  end: number;
+  expr: string;
+  contentStart: number;
+  container: Container;
+  /** Leaf of the key this block is a value of, when that key is known. */
+  field: string | null;
+}
+
+const INTEGER_FIELDS = new Set([
+  "left",
+  "top",
+  "width",
+  "height",
+  "grid-rows",
+  "grid-columns",
+  "grid-gap",
+  "horizontal-gap",
+  "vertical-gap",
+]);
 
 function failAt(src: string, offset: number, length: number, message: string): never {
   const at = offsetToLine(src, offset);
@@ -59,7 +85,7 @@ function inlineCloser(s: string, from: number, closer: string): number {
     let q = at + closer.length;
     while (s[q] === " " || s[q] === "\t") q++;
     const after = s[q] ?? "";
-    if (!after || after === "\n" || after === "\r" || after === "#" || after === "{" || after === "}" || after === ";") return at;
+    if (!after || after === "\n" || after === "\r" || after === "#" || after === "{" || after === "}" || after === ";" || after === ":") return at;
     p = at + 1;
   }
   return -1;
@@ -85,7 +111,13 @@ function scanBlockString(s: string, i: number): BlockHit | null {
   const tag = s.slice(j, k);
   if (s[p] !== "\n" && s[p] !== "\r") {
     const at = inlineCloser(s, p, closer);
-    if (at >= 0) return { start, end: at + closer.length, tag, contentStart: p, contentEnd: at };
+    if (at >= 0) return { start, end: at + closer.length, tag, contentStart: p, contentEnd: at, closed: true };
+    // An inline `|calc` with no closer on its line is unfinished. Do not take a later line's `|`.
+    if (tag === "calc") {
+      let lineEnd = p;
+      while (lineEnd < s.length && s[lineEnd] !== "\n" && s[lineEnd] !== "\r") lineEnd++;
+      return { start, end: lineEnd, tag, contentStart: p, contentEnd: lineEnd, closed: false };
+    }
   } else {
     if (s[p] === "\r") p++;
     if (s[p] === "\n") p++;
@@ -99,13 +131,13 @@ function scanBlockString(s: string, i: number): BlockHit | null {
       while (s[r] === " " || s[r] === "\t") r++;
       const after = s[r] ?? "";
       if (!after || after === "\n" || after === "\r" || after === "#" || after === "{") {
-        return { start, end: q + closer.length, tag, contentStart, contentEnd: q };
+        return { start, end: q + closer.length, tag, contentStart, contentEnd: q, closed: true };
       }
     }
     while (p < s.length && s[p] !== "\n") p++;
     if (s[p] === "\n") p++;
   }
-  return { start, end: s.length, tag, contentStart, contentEnd: s.length };
+  return { start, end: s.length, tag, contentStart, contentEnd: s.length, closed: false };
 }
 
 function isArrowAt(s: string, i: number): boolean {
@@ -127,6 +159,8 @@ function isArrowAt(s: string, i: number): boolean {
 class Cursor {
   i = 0;
   readonly s: string;
+  readonly frees: FreeCalc[] = [];
+  readonly hints: CalcHint[] = [];
 
   constructor(s: string) {
     this.s = s;
@@ -289,6 +323,7 @@ class Cursor {
       if (c === "|") {
         const block = scanBlockString(this.s, this.i);
         if (block) {
+          this.noteFree(block, container, null);
           this.i = block.end;
           continue;
         }
@@ -367,7 +402,7 @@ class Cursor {
       return;
     }
     if (this.s[this.i] === "|" || this.s[this.i] === '"' || this.s[this.i] === "'" || this.s[this.i] === "[") {
-      this.readDiagramValue();
+      this.readDiagramValue(container, key);
       if (this.opensBlock()) {
         this.i++;
         this.openBlock(container, key);
@@ -391,10 +426,12 @@ class Cursor {
     return false;
   }
 
-  readDiagramValue() {
+  readDiagramValue(container: Container, key: string) {
     if (this.s[this.i] === "|") {
       const block = scanBlockString(this.s, this.i);
       if (block) {
+        const dot = key.lastIndexOf(".");
+        this.noteFree(block, container, dot < 0 ? key : key.slice(dot + 1));
         this.i = block.end;
         return;
       }
@@ -482,7 +519,7 @@ class Cursor {
       const block = scanBlockString(this.s, this.i);
       if (block) {
         this.i = block.end;
-        if (block.tag === "calc") this.defineCalc(container, name, block);
+        if (block.tag === "calc" && block.closed) this.defineCalc(container, name, block);
         else this.defineScalar(container, name, this.s.slice(block.contentStart, block.contentEnd), block.start, block.end);
         return;
       }
@@ -499,6 +536,40 @@ class Cursor {
     }
     const scalar = this.readScalar();
     this.defineScalar(container, name, scalar.raw, scalar.start, scalar.end);
+  }
+
+  importBefore(index: number): boolean {
+    let j = index - 1;
+    while (j >= 0 && (this.s[j] === " " || this.s[j] === "\t")) j--;
+    return this.s[j] === "@";
+  }
+
+  /** A calc block used as a field value or a label, not as a vars binding. */
+  noteFree(block: BlockHit, container: Container, field: string | null) {
+    if (block.tag !== "calc" || !block.closed) return;
+    if (this.importBefore(block.start)) {
+      this.hints.push({
+        message: "a |calc block cannot be an import path",
+        offset: block.start,
+        length: Math.max(1, block.end - block.start),
+      });
+      return;
+    }
+    const rawInner = this.s.slice(block.contentStart, block.contentEnd);
+    if (rawInner.length > MAX_CALC_CHARS) {
+      failAt(this.s, block.contentStart, rawInner.length, `expression exceeds ${MAX_CALC_CHARS} characters`);
+    }
+    const lead = rawInner.length - rawInner.trimStart().length;
+    const expr = rawInner.trim();
+    if (!expr) failAt(this.s, block.start, block.end - block.start, "empty calc expression");
+    this.frees.push({
+      start: block.start,
+      end: block.end,
+      expr,
+      contentStart: block.contentStart + lead,
+      container,
+      field,
+    });
   }
 
   defineCalc(container: Container, name: string, block: BlockHit) {
@@ -546,23 +617,50 @@ function lookup(container: Container | null, name: string): Decl | undefined {
   return undefined;
 }
 
-function resolveAll(src: string, root: Container): { start: number; end: number; text: string }[] {
-  const stack: Decl[] = [];
-  const scopeFor = (container: Container): CalcScope => ({
+function scopeFor(src: string, stack: Decl[], container: Container): CalcScope {
+  return {
     get(name: string) {
       const decl = lookup(container, name);
       if (!decl) return undefined;
-      return force(src, decl, stack, scopeFor);
+      return force(src, decl, stack, (next) => scopeFor(src, stack, next));
     },
-  });
+  };
+}
+
+export interface CalcHint {
+  message: string;
+  offset: number;
+  length: number;
+}
+
+function resolveAll(src: string, root: Container, frees: FreeCalc[]): { reps: { start: number; end: number; text: string }[]; hints: CalcHint[] } {
+  const stack: Decl[] = [];
   const visit = (container: Container) => {
     for (const decl of container.vars.values()) {
-      if (decl.expr !== null) force(src, decl, stack, scopeFor);
+      if (decl.expr !== null) force(src, decl, stack, (next) => scopeFor(src, stack, next));
     }
     for (const child of container.children) visit(child);
   };
   visit(root);
   const reps: { start: number; end: number; text: string }[] = [];
+  const hints: CalcHint[] = [];
+  for (const free of frees) {
+    try {
+      const value = evaluate(free.expr, scopeFor(src, stack, free.container));
+      reps.push({ start: free.start, end: free.end, text: formatCalcValue(value) });
+      if (typeof value === "number" && free.field && INTEGER_FIELDS.has(free.field) && !Number.isInteger(cleanNumber(value))) {
+        hints.push({
+          message: `\`${free.field}\` must be an integer; use round()`,
+          offset: free.start,
+          length: Math.max(1, free.end - free.start),
+        });
+      }
+    } catch (err) {
+      if (!(err instanceof CalcError)) throw err;
+      if (err.message.startsWith("Calc cycle")) throw err;
+      failAt(src, free.contentStart + err.offset, err.length, `Calc error: ${err.message}`);
+    }
+  }
   const collect = (container: Container) => {
     for (const decl of container.vars.values()) {
       if (decl.expr === null) continue;
@@ -571,7 +669,15 @@ function resolveAll(src: string, root: Container): { start: number; end: number;
     for (const child of container.children) collect(child);
   };
   collect(root);
-  return reps;
+  return { reps, hints };
+}
+
+/** Same integer check `clean` uses, without formatting. */
+function cleanNumber(n: number): number {
+  if (!Number.isFinite(n)) return n;
+  const rounded = Math.round(n);
+  if (Math.abs(n - rounded) < 1e-9) return rounded;
+  return n;
 }
 
 function force(
@@ -614,15 +720,46 @@ function force(
   }
 }
 
-/** Replace calc block strings in `vars` with D2 literals. Calc elsewhere is unchanged. */
-export function resolveCalc(d2: string): string {
+/**
+ * The inner expression of a calc block that occupies all of `text`.
+ * Null when `text` is not exactly one `|calc ...|` or `||calc ...||` block.
+ */
+export function calcBlockExpr(text: string): string | null {
+  if (!text.startsWith("|")) return null;
+  const block = scanBlockString(text, 0);
+  if (!block || !block.closed || block.tag !== "calc" || block.end !== text.length) return null;
+  const expr = text.slice(block.contentStart, block.contentEnd).trim();
+  return expr || null;
+}
+
+/** Vars in `source`, after their own calc bindings have been forced. Throws `CalcError`. */
+export function rootCalcScope(source: string): CalcScope {
+  const cursor = new Cursor(source);
+  const root = makeContainer(null);
+  cursor.parseDiagram(root);
+  const stack: Decl[] = [];
+  const visit = (container: Container) => {
+    for (const decl of container.vars.values()) force(source, decl, stack, (next) => scopeFor(source, stack, next));
+    for (const child of container.children) visit(child);
+  };
+  visit(root);
+  return scopeFor(source, stack, root);
+}
+
+/** Replace every closed calc block with a D2 literal. An unfinished `|calc` is left in place. */
+export function resolveCalcDetailed(d2: string): { text: string; hints: CalcHint[] } {
   const cursor = new Cursor(d2);
   const root = makeContainer(null);
   cursor.parseDiagram(root);
-  const reps = resolveAll(d2, root);
-  if (reps.length === 0) return d2;
+  const { reps, hints } = resolveAll(d2, root, cursor.frees);
+  const all = [...cursor.hints, ...hints];
+  if (reps.length === 0) return { text: d2, hints: all };
   reps.sort((a, b) => b.start - a.start);
-  let out = d2;
-  for (const rep of reps) out = out.slice(0, rep.start) + rep.text + out.slice(rep.end);
-  return out;
+  let text = d2;
+  for (const rep of reps) text = text.slice(0, rep.start) + rep.text + text.slice(rep.end);
+  return { text, hints: all };
+}
+
+export function resolveCalc(d2: string): string {
+  return resolveCalcDetailed(d2).text;
 }

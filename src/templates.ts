@@ -1,4 +1,6 @@
+import { calcBlockExpr, rootCalcScope } from "./calc.ts";
 import type { Diagnostic } from "./compiler.ts";
+import { evaluate, formatCalcValue, type CalcScope } from "./evaluate.ts";
 
 const IDENT = /^[A-Za-z_][A-Za-z0-9_-]*/;
 const MAX_DEPTH = 32;
@@ -36,7 +38,11 @@ export interface ForeignTemplate {
 interface Arg {
   text: string;
   at: number;
+  /** 1-based parameter number. `2:value` is 2; a bare value takes the next free number. */
+  index: number;
 }
+
+type EvalExpr = (expr: string, at: number) => string | null;
 
 interface Call {
   name: string;
@@ -68,6 +74,7 @@ export function expandTemplates(source: string, foreign: ForeignTemplate[] = [])
   if (found.templates.size === 0 && !source.includes("[[")) {
     return { text: source, diagnostics, mapOffset: (offset) => offset };
   }
+  const evalExpr = makeEval(source);
   const cuts = mergeCuts(found.cuts);
   const segs: { exp: number; orig: number; len: number; point: boolean }[] = [];
   let text = "";
@@ -117,7 +124,7 @@ export function expandTemplates(source: string, foreign: ForeignTemplate[] = [])
     }
     if (source[i] === '"' || source[i] === "'") {
       const quoted = expandQuoted(source, i, (n) => n, (call) =>
-        applyCall(call, (n) => n, [], source, found.templates, diagnostics, [], 0),
+        applyCall(call, (n) => n, [], source, found.templates, diagnostics, [], 0, evalExpr),
       );
       pushPiece(quoted.piece, i);
       i = quoted.end;
@@ -126,8 +133,11 @@ export function expandTemplates(source: string, foreign: ForeignTemplate[] = [])
     const block = endBlockString(source, i);
     if (block > i) {
       if (blockTag(source, i) === "calc") {
+        if (!calcClosed(source, i, block)) {
+          diagnostics.push(errorAt(source, i, Math.max(1, block - i), unterminatedCalc(source, i)));
+        }
         const piece = expandCalcBlock(source, i, block, (n) => n, (call) =>
-          applyCall(call, (n) => n, [], source, found.templates, diagnostics, [], 0),
+          applyCall(call, (n) => n, [], source, found.templates, diagnostics, [], 0, evalExpr),
         );
         pushPiece(piece, i);
       } else push(source.slice(i, block), i);
@@ -137,7 +147,7 @@ export function expandTemplates(source: string, foreign: ForeignTemplate[] = [])
     if (source.startsWith("[[", i)) {
       const call = readCall(source, i);
       if (call) {
-        const piece = applyCall(call, (n) => n, [], source, found.templates, diagnostics, [], 0);
+        const piece = applyCall(call, (n) => n, [], source, found.templates, diagnostics, [], 0, evalExpr);
         const wrapped = valueBlock(source, i, call.end, piece);
         if (wrapped) {
           trimEmitted(wrapped.gap);
@@ -182,6 +192,7 @@ function render(
   depth: number,
   at: number,
   params: Piece[],
+  evalExpr: EvalExpr,
 ): Piece {
   const tpl = templates.get(name);
   if (!tpl) {
@@ -214,7 +225,7 @@ function render(
     }
     if (body[i] === '"' || body[i] === "'") {
       const quoted = expandQuoted(body, i, map, (call) =>
-        applyCall(call, map, params, source, templates, diagnostics, stack, depth),
+        applyCall(call, map, params, source, templates, diagnostics, stack, depth, evalExpr),
       );
       pushPiece(quoted.piece, map(i));
       i = quoted.end;
@@ -223,8 +234,12 @@ function render(
     const block = endBlockString(body, i);
     if (block > i) {
       if (blockTag(body, i) === "calc") {
+        if (!calcClosed(body, i, block)) {
+          const at = map(i);
+          diagnostics.push(errorAt(source, at < 0 ? 0 : at, Math.max(1, block - i), unterminatedCalc(body, i)));
+        }
         const piece = expandCalcBlock(body, i, block, map, (call) =>
-          applyCall(call, map, params, source, templates, diagnostics, stack, depth),
+          applyCall(call, map, params, source, templates, diagnostics, stack, depth, evalExpr),
         );
         pushPiece(piece, map(i));
       } else {
@@ -242,7 +257,7 @@ function render(
       const call = readCall(body, i);
       if (call) {
         const phAt = map(i);
-        const piece = applyCall(call, map, params, source, templates, diagnostics, stack, depth);
+        const piece = applyCall(call, map, params, source, templates, diagnostics, stack, depth, evalExpr);
         const wrapped = valueBlock(body, i, call.end, piece);
         if (wrapped) {
           for (let k = 0; k < wrapped.gap && out.length; k++) {
@@ -271,6 +286,7 @@ function applyCall(
   diagnostics: Diagnostic[],
   stack: string[],
   depth: number,
+  evalExpr: EvalExpr = () => null,
 ): Piece {
   const at = map(call.nameAt);
   if (/^[1-9][0-9]*$/.test(call.name) && call.args === null) {
@@ -282,8 +298,17 @@ function applyCall(
     }
     return param;
   }
-  const args = (call.args ?? []).map((arg) => materialize(arg, map, params, source, templates, diagnostics, stack, depth));
-  return render(source, call.name, templates, diagnostics, [...stack, call.name], depth + 1, at < 0 ? 0 : at, args);
+  const args: Piece[] = [];
+  const seen = new Set<number>();
+  for (const arg of call.args ?? []) {
+    const piece = materialize(arg, map, params, source, templates, diagnostics, stack, depth, evalExpr);
+    if (seen.has(arg.index)) {
+      diagnostics.push(errorAt(source, map(arg.at), Math.max(1, arg.text.length), `Duplicate template argument [[${arg.index}]]`));
+    }
+    seen.add(arg.index);
+    args[arg.index - 1] = piece;
+  }
+  return render(source, call.name, templates, diagnostics, [...stack, call.name], depth + 1, at < 0 ? 0 : at, args, evalExpr);
 }
 
 function materialize(
@@ -295,17 +320,68 @@ function materialize(
   diagnostics: Diagnostic[],
   stack: string[],
   depth: number,
+  evalExpr: EvalExpr,
 ): Piece {
+  const blockEnd = endBlockString(arg.text, 0);
+  if (blockEnd === arg.text.length && blockTag(arg.text, 0) === "calc") {
+    const expanded = expandCalcBlock(arg.text, 0, blockEnd, (index) => map(arg.at + index), (call) =>
+      applyCall(call, (index) => map(arg.at + index), params, source, templates, diagnostics, stack, depth, evalExpr),
+    );
+    const expr = calcBlockExpr(expanded.text);
+    const at = map(arg.at);
+    if (expr) {
+      const literal = evalExpr(expr, at);
+      if (literal !== null) return { text: literal, origin: Array.from(literal, () => at) };
+    }
+    return expanded;
+  }
   const call = readCall(arg.text, 0);
   if (call && call.end === arg.text.length) {
-    return applyCall(call, (index) => map(arg.at + index), params, source, templates, diagnostics, stack, depth);
+    return applyCall(call, (index) => map(arg.at + index), params, source, templates, diagnostics, stack, depth, evalExpr);
   }
-  const origin: number[] = [];
-  for (let k = 0; k < arg.text.length; k++) origin.push(map(arg.at + k));
-  return { text: arg.text, origin };
+  const shown = presentValue(arg.text);
+  if (shown === arg.text) {
+    const origin: number[] = [];
+    for (let k = 0; k < arg.text.length; k++) origin.push(map(arg.at + k));
+    return { text: arg.text, origin };
+  }
+  const at = map(arg.at);
+  return { text: shown, origin: Array.from(shown, () => at) };
+}
+
+function makeEval(source: string): EvalExpr {
+  let scope: CalcScope | null | undefined;
+  return (expr) => {
+    if (scope === null) return null;
+    if (!scope) {
+      try {
+        scope = rootCalcScope(source);
+      } catch {
+        scope = null;
+        return null;
+      }
+    }
+    try {
+      return formatCalcValue(evaluate(expr, scope));
+    } catch {
+      return null;
+    }
+  };
 }
 
 /** The language tag of a block string, such as `calc` in `|calc ...|`. Empty when there is none. */
+function unterminatedCalc(source: string, i: number): string {
+  const fence = source.startsWith("||", i) ? "||" : "|";
+  return `Unterminated |calc block; add the closing ${fence}`;
+}
+
+function calcClosed(source: string, start: number, end: number): boolean {
+  const fence = source.startsWith("||", start) ? "||" : "|";
+  let at = end;
+  while (at > start && (source[at - 1] === " " || source[at - 1] === "\t")) at--;
+  return source.slice(at - fence.length, at) === fence;
+}
+
 function blockTag(source: string, i: number): string {
   if (source[i] !== "|") return "";
   let j = i + 1;
@@ -413,11 +489,19 @@ function readCall(source: string, at: number): Call | null {
   if (source.startsWith("]]", i)) return { name: id.name, nameAt: id.at, args: null, end: i + 2 };
   if (source[i] !== ",") return null;
   const args: Arg[] = [];
+  const used = new Set<number>();
+  let next = 1;
   while (source[i] === ",") {
     i = skipHspace(source, i + 1);
     const arg = readArg(source, i);
     if (!arg) return null;
-    args.push({ text: arg.text, at: arg.at });
+    let index = arg.named;
+    if (index == null) {
+      while (used.has(next)) next++;
+      index = next++;
+    }
+    used.add(index);
+    args.push({ text: arg.text, at: arg.at, index });
     i = skipHspace(source, arg.end);
   }
   if (!source.startsWith("]]", i)) return null;
@@ -430,13 +514,26 @@ function readName(source: string, i: number): { name: string; at: number; end: n
   return { name: m[0], at: i, end: i + m[0].length };
 }
 
-function readArg(source: string, i: number): { text: string; at: number; end: number } | null {
-  if (source[i] === '"' || source[i] === "'") {
-    const end = endQuote(source, i);
-    if (end <= i + 1 || source[end - 1] !== source[i]) return null;
-    return { text: source.slice(i, end), at: i, end };
+function readArg(source: string, i: number): { text: string; at: number; end: number; named: number | null } | null {
+  let named: number | null = null;
+  let valueAt = i;
+  const prefix = /^([1-9][0-9]*):/.exec(source.slice(i));
+  if (prefix) {
+    named = Number(prefix[1]);
+    valueAt = skipHspace(source, i + prefix[0].length);
   }
-  const start = i;
+  if (valueAt !== i && (source[valueAt] === "," || source.startsWith("]]", valueAt) || source[valueAt] === "\n" || !source[valueAt])) {
+    return null;
+  }
+  if (source[valueAt] === '"' || source[valueAt] === "'") {
+    const end = endQuote(source, valueAt);
+    if (end <= valueAt + 1 || source[end - 1] !== source[valueAt]) return null;
+    return { text: source.slice(valueAt, end), at: valueAt, end, named };
+  }
+  const block = endBlockString(source, valueAt);
+  if (block > valueAt) return { text: source.slice(valueAt, block), at: valueAt, end: block, named };
+  const start = valueAt;
+  i = valueAt;
   let depth = 0;
   while (i < source.length) {
     if (source.startsWith("[[", i)) {
@@ -460,7 +557,18 @@ function readArg(source: string, i: number): { text: string; at: number; end: nu
   let end = i;
   while (end > start && (source[end - 1] === " " || source[end - 1] === "\t")) end--;
   if (end <= start) return null;
-  return { text: source.slice(start, end), at: start, end: i };
+  return { text: source.slice(start, end), at: start, end: i, named };
+}
+
+/** A value with spaces or dots is one id, so it is quoted. Numbers, `${...}`, and block strings stay as written. */
+function presentValue(text: string): string {
+  if (!text) return text;
+  if ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'"))) return text;
+  if (text.startsWith("|")) return text;
+  if (/^\$\{[^}]*\}$/.test(text)) return text;
+  if (/^[A-Za-z_][A-Za-z0-9_-]*$/.test(text)) return text;
+  if (/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(text)) return text;
+  return `"${text.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 }
 
 function reindent(piece: Piece, indent: string): Piece {
@@ -637,7 +745,21 @@ function walkVars(
   const end = matchBrace(source, open);
   while (i < end - 1) {
     i = skipNoise(source, i);
-    if (i >= end - 1 || source[i] === "}") break;
+    if (i >= end - 1) break;
+    const block = endBlockString(source, i);
+    if (block > i) {
+      i = block;
+      continue;
+    }
+    if (source[i] === '"' || source[i] === "'") {
+      i = endQuote(source, i);
+      continue;
+    }
+    if (source.startsWith("${", i)) {
+      i = skipSubstitution(source, i);
+      continue;
+    }
+    if (source[i] === "}") break;
     const key = readIdentAt(source, i);
     if (!key) {
       i++;
@@ -801,6 +923,28 @@ function skipHspace(source: string, i: number): number {
   return i;
 }
 
+function skipSubstitution(source: string, i: number): number {
+  if (!source.startsWith("${", i)) return i;
+  let depth = 1;
+  i += 2;
+  while (i < source.length && depth > 0) {
+    if (source[i] === '"' || source[i] === "'") {
+      i = endQuote(source, i);
+      continue;
+    }
+    const block = endBlockString(source, i);
+    if (block > i) {
+      i = block;
+      continue;
+    }
+    if (source[i] === "{") depth++;
+    else if (source[i] === "}") depth--;
+    if (depth === 0) return i + 1;
+    i++;
+  }
+  return i;
+}
+
 function readIdentAt(source: string, i: number): { name: string; end: number } | null {
   const m = IDENT.exec(source.slice(i));
   if (!m || m.index !== 0) return null;
@@ -846,6 +990,12 @@ function endBlockString(source: string, i: number): number {
   if (source[p] !== "\n") {
     const at = inlineBlockCloser(source, p, closer);
     if (at >= 0) return at + closer.length;
+    // An inline `|calc` with no closer must not swallow the next line's `|`.
+    if (source.slice(j, k) === "calc") {
+      let lineEnd = p;
+      while (lineEnd < source.length && source[lineEnd] !== "\n") lineEnd++;
+      return lineEnd;
+    }
   } else p++;
   while (p < source.length) {
     let q = p;
@@ -873,7 +1023,7 @@ function inlineBlockCloser(source: string, from: number, closer: string): number
     let q = at + closer.length;
     while (source[q] === " " || source[q] === "\t") q++;
     const after = source[q] ?? "";
-    if (!after || after === "\n" || after === "#" || after === "{" || after === "}" || after === ";") return at;
+    if (!after || after === "\n" || after === "#" || after === "{" || after === "}" || after === ";" || after === ":") return at;
     p = at + 1;
   }
   return -1;
@@ -1013,8 +1163,8 @@ export function templateCallSpans(source: string): TemplateCallSpan[] {
           spans.push({
             name: call.name,
             nameAt: call.nameAt,
-            args: (call.args ?? []).map((arg, index) => ({
-              index: index + 1,
+            args: (call.args ?? []).map((arg) => ({
+              index: arg.index,
               at: arg.at,
               end: arg.at + arg.text.length,
             })),
