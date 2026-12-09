@@ -87,7 +87,7 @@ Imports may read any open workspace folder, so a multi-root workspace can share 
 
 ## Variables and calculations
 
-In `vars`, a `|calc ...|` block becomes a literal when the file compiles. `${name}` works inside that block. Outside it, `${name}` is left for D2, so `style.fill: ${fill}` reads the var d2 already knows. A missing name is empty. Use `||calc ...||` when the expression itself contains `|`.
+A `|calc ...|` block becomes a literal when the file compiles, in `vars` or on a field. Arguments are filled first, then vars, then the expression. `${name}` works inside that block. Outside it, `${name}` is left for D2, so `style.fill: ${fill}` reads the var d2 already knows. A missing name is empty. Use `||calc ...||` when the expression itself contains `|`. `round(x)`, `floor(x)`, and `ceil(x)` take an optional step; a half snaps away from zero.
 
 ![darken, contrast, and lighten set the fills and the stroke. A missing name defaults the API width to 200.](../../docs/images/calcs.png)
 

@@ -45,14 +45,15 @@ A template in this file wins over an imported one. A file that is only templates
 
 ## Variables and calc
 
-In `vars`, `|calc ...|` becomes a literal when the file compiles. Use `||calc ...||` when the expression contains `|`. `${name}` reads a var inside `calc`. Elsewhere `${name}` is left for D2. A missing name is empty.
+`|calc ...|` becomes a literal when the file compiles, on a field or in `vars`. Arguments fill first, then vars (in any order, including a calc var), then the expression runs. Use `||calc ...||` when the expression contains `|`. `${name}` reads a var inside `calc`. Elsewhere `${name}` is left for D2. A missing name is empty.
 
 | Write | Result |
 | --- | --- |
 | `+ - * /` and `( )` | Numbers. `4 / 2` is `2`. |
 | `== != < > <= >=` | Strict. `1 == "1"` is false. |
 | `!` `&` `\|` `? :` | Not, and, or, if. |
-| `darken(c, n)` `lighten(c, n)` | Move lightness by `n` points. |
+| `round(x)` `floor(x)` `ceil(x)` | Number. Optional step. Half away from zero: `round(-1.5)` is `-2`. |
+| `darken(c, n)` `lighten(c, n)` | Move lightness by `n` points. A nested call is an argument. |
 | `rgb(r, g, b)` `hsl(h, s, l)` | A color, written `"#rrggbb"`. |
 | `rgba(r, g, b, 1)` | Alpha must be 1. Use `style.opacity`. |
 | `contrast(bg, fg)` | A color that passes WCAG. A third argument `true` is for large text. |

@@ -291,7 +291,12 @@ export function formatCalcValue(value: CalcValue | undefined): string {
   if (value === undefined) return '""';
   if (typeof value === "number") return formatNumber(value);
   if (typeof value === "boolean") return value ? "true" : "false";
-  if (typeof value === "string") return quoteD2(value);
+  if (typeof value === "string") {
+    if (value.length > MAX_CALC_CHARS) {
+      throw new CalcError(`result exceeds ${MAX_CALC_CHARS} characters`);
+    }
+    return quoteD2(value);
+  }
   if (value.type === "duration") return `${formatNumber(value.amount)}${value.unit}`;
   if (value.type === "rate") return `${formatNumber(value.amount)}/s`;
   return quoteD2(value.hex);
@@ -989,10 +994,52 @@ function needArgs(ast: Extract<Ast, { type: "call" }>, src: string, count: numbe
 
 function evalCall(ast: Extract<Ast, { type: "call" }>, scope: CalcScope, src: string): CalcValue | undefined {
   const name = ast.name;
+  if (name === "round" || name === "floor" || name === "ceil") return evalRoundFn(ast, scope, src);
   if (name === "rgb" || name === "rgba" || name === "hsl" || name === "lighten" || name === "darken" || name === "contrast") {
     return evalColorFn(ast, scope, src);
   }
   throw problem(src, ast.pos, `unknown function "${name}"`, name.length);
+}
+
+/**
+ * `round` snaps half away from zero (`round(-1.5)` is `-2`). JS `Math.round` is
+ * half toward +∞, so negatives are handled here and not passed to it.
+ * `floor` and `ceil` use the same step. Durations and rates are rejected.
+ */
+function evalRoundFn(ast: Extract<Ast, { type: "call" }>, scope: CalcScope, src: string): CalcValue | undefined {
+  const name = ast.name;
+  if (ast.args.length < 1 || ast.args.length > 2) {
+    throw problem(src, ast.pos, `${name}() expects 1 or 2 arguments`, name.length);
+  }
+  const raw = evalAst(ast.args[0] as Ast, scope, src);
+  if (raw === undefined) return undefined;
+  const value = asPlainNumber(raw, src, ast.args[0]?.pos ?? ast.pos, `${name}()`);
+  let step = 1;
+  if (ast.args.length === 2) {
+    const rawStep = evalAst(ast.args[1] as Ast, scope, src);
+    if (rawStep === undefined) return undefined;
+    const at = ast.args[1]?.pos ?? ast.pos;
+    step = asPlainNumber(rawStep, src, at, `${name}() step`);
+    if (!Number.isFinite(step) || step <= 0) {
+      throw problem(src, at, `${name}() step must be a finite number greater than 0`);
+    }
+  }
+  const quotient = value / step;
+  const snapped =
+    name === "floor" ? Math.floor(quotient) : name === "ceil" ? Math.ceil(quotient) : roundHalfAway(quotient);
+  return clean(snapped * step);
+}
+
+function roundHalfAway(quotient: number): number {
+  const negative = quotient < 0 || Object.is(quotient, -0);
+  const magnitude = Math.floor(Math.abs(quotient) + 0.5);
+  return negative ? -magnitude : magnitude;
+}
+
+function asPlainNumber(value: CalcValue, src: string, pos: number, what: string): number {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  const kind = typeof value === "number" ? "non-finite number" : kindOf(value);
+  throw problem(src, pos, `${what} expects a number, not a ${kind}`);
 }
 
 function evalColorFn(ast: Extract<Ast, { type: "call" }>, scope: CalcScope, src: string): CalcValue | undefined {

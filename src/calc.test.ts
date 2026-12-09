@@ -88,14 +88,14 @@ test("a missing name stays empty, zero defaults with |, and integral numbers hav
   assert.match(resolved("vars: {\n  u: |calc 200ms + 1s|\n  r: |calc 1\/s + 1\/s|\n}\n"), /u: 1200ms[\s\S]*r: 2\/s/);
 });
 
-test("multiline calc is evaluated and calc outside vars is left untouched", () => {
+test("multiline calc is evaluated, including a field outside vars", () => {
   assert.match(
     resolved("vars: {\n  a: |calc\n    1 +\n    2\n  |\n}\n"),
     /a: 3/,
   );
   const outside = resolved("x: |calc 1 + 1|\nclasses: {\n  box: {\n    style.fill: |calc \"#ffffff\"|\n  }\n}\n");
-  assert.match(outside, /\|calc 1 \+ 1\|/);
-  assert.match(outside, /\|calc "#ffffff"\|/);
+  assert.match(outside, /x: 2/);
+  assert.match(outside, /style\.fill: "#ffffff"/);
   assert.match(resolved('vars: {\n  note: |calc "see # not a comment"|\n}\n'), /note: "see # not a comment"/);
 });
 
@@ -130,7 +130,7 @@ test("compile reports calc failures and still emits a calc label that is not in 
 
   const label = compile("note,: |calc 1 + 1|\n");
   assert.equal(label.ok, true, JSON.stringify(label.diagnostics));
-  assert.match(label.d2, /\|calc 1 \+ 1\|/);
+  assert.match(label.d2, /note: 2\n/);
   assert.equal(label.passthrough, false);
 });
 
@@ -254,4 +254,164 @@ test("a bare # in a calc expression is an invalid hex color", { timeout: 3000 },
   const messages = out.diagnostics.map((item) => item.message).join("\n");
   assert.match(messages, /invalid hex color/);
   assert.doesNotMatch(messages, /unterminated/);
+});
+
+test("round, floor, and ceil snap numbers and reject the rest", () => {
+  const out = resolved(`vars: {
+  a: |calc round(1.5)|
+  b: |calc round(-1.5)|
+  c: |calc round(5, 2)|
+  d: |calc floor(5, 2)|
+  e: |calc ceil(5, 2)|
+  f: |calc floor(-1.1)|
+  g: |calc ceil(-1.1)|
+}
+`);
+  assert.match(out, /a: 2\n/);
+  assert.match(out, /b: -2\n/);
+  assert.match(out, /c: 6\n/);
+  assert.match(out, /d: 4\n/);
+  assert.match(out, /e: 6\n/);
+  assert.match(out, /f: -2\n/);
+  assert.match(out, /g: -1\n/);
+
+  const arity = compile("vars: { a: |calc round()| }\n", { banner: false });
+  assert.ok(arity.diagnostics.some((d) => d.message.includes("round() expects 1 or 2")));
+  const step = compile("vars: { a: |calc round(1, 0)| }\n", { banner: false });
+  assert.ok(step.diagnostics.some((d) => d.message.includes("step must be a finite number greater than 0")));
+  const duration = compile("vars: { a: |calc round(1s)| }\n", { banner: false });
+  assert.ok(duration.diagnostics.some((d) => d.message.includes("expects a number, not a duration")));
+  const nested = resolved(`vars: {
+  ink: "#888888"
+  w: 10
+  n: |calc round(ceil(\${w} / 3) * 3 + 10, 25)|
+  c: |calc lighten(darken(\${ink}, 20), 20)|
+}
+`);
+  assert.match(nested, /n: 25\n/);
+  assert.match(nested, /c: "#[0-9a-f]{6}"/);
+  const deep = "round(".repeat(33) + "1" + ")".repeat(33);
+  const capped = compile(`vars: { a: |calc ${deep}| }\n`, { banner: false });
+  assert.ok(capped.diagnostics.some((d) => d.message.includes("nesting exceeds 32")));
+});
+
+test("template arguments are filled, then vars, then calc, before or after templates", () => {
+  const body = `templates: {
+    step-slot: {
+      [[1]] -> [[2]]
+      [[2]]: {
+        left: |calc round(\${slotWidth} * [[3]])|
+      }
+    }
+  }`;
+  const call = "[[step-slot,a,b,${slotsAcross},${rowIdx}]]\n";
+  const before = `vars: {
+  slotWidth: 200
+  rowIdx: 0
+  slotsAcross: |calc 6 / 4|
+  ${body}
+}
+${call}`;
+  const after = `vars: {
+  slotWidth: 200
+  rowIdx: 0
+  ${body}
+  slotsAcross: |calc 6 / 4|
+}
+${call}`;
+  for (const src of [before, after]) {
+    const out = compile(src, { banner: false });
+    assert.equal(out.ok, true, JSON.stringify(out.diagnostics) + out.d2);
+    assert.match(out.d2, /slotsAcross: 1\.5/);
+    assert.match(out.d2, /left: 300\n/);
+    assert.doesNotMatch(out.d2, /\[\[3\]\]/);
+  }
+  const cycle = compile("vars: {\n  a: |calc ${b} + 1|\n  b: |calc ${a}|\n}\n", { banner: false });
+  assert.ok(cycle.diagnostics.some((d) => d.message.includes("Calc cycle")));
+});
+
+test("calc is a field value anywhere, and is refused as a key, an import path, or inside md", () => {
+  const out = compile(`vars: { n: 2 }
+box: {
+  tooltip: |calc "hi"|
+  near: |calc "center"|
+  label: |calc "L"|
+}
+a -> b: |calc "go"|
+layers: { L: { p: { grid-rows: |calc 1 + 1| } } }
+scenarios: { S: { p: { grid-gap: |calc 2| } } }
+steps: { 1: { p: { vertical-gap: |calc 3| } } }
+*: { style.opacity: |calc \${n} / 10| }
+`, { banner: false });
+  assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
+  assert.match(out.d2, /tooltip: "hi"/);
+  assert.match(out.d2, /near: "center"/);
+  assert.match(out.d2, /a -> b: "go"/);
+  assert.match(out.d2, /grid-rows: 2/);
+  assert.match(out.d2, /grid-gap: 2/);
+  assert.match(out.d2, /vertical-gap: 3/);
+  assert.match(out.d2, /style\.opacity: 0\.2/);
+
+  const fractional = compile("box: { left: |calc 1.5| }\n", { banner: false });
+  assert.ok(fractional.diagnostics.some((d) => d.message.includes("`left` must be an integer; use round()")));
+  assert.match(fractional.d2, /left: 1\.5/);
+
+  const key = compile('|calc "box"|: Hello\n', { banner: false });
+  assert.ok(key.diagnostics.some((d) => d.message.includes("cannot be a key")));
+  const md = compile("box: { label: |md hello |calc 1 + 1| there | }\n", { banner: false });
+  assert.ok(md.diagnostics.some((d) => d.message.includes("not evaluated inside a md string")));
+  assert.match(md.d2, /\|calc 1 \+ 1\|/);
+  const imported = compile('...@|calc "a.d2"|\n', { banner: false });
+  assert.ok(imported.diagnostics.some((d) => d.message.includes("cannot be an import path")));
+  assert.match(imported.d2, /\|calc "a\.d2"\|/);
+
+  const open = compile("box: {\n  left: |calc ${n} * 2\n}\n", { banner: false });
+  const openDiag = open.diagnostics.find((d) => d.message.includes("Unterminated |calc"));
+  assert.ok(openDiag, JSON.stringify(open.diagnostics));
+  assert.equal(openDiag.line, 2);
+});
+
+test("a calc template argument closes before a comma or ]]", () => {
+  const out = compile(`vars: {
+  slotWidth: 200
+  templates: {
+    step: {
+      [[1]]: {
+        label: [[2]]
+        left: [[3]]
+        top: [[4]]
+      }
+    }
+    t: {
+      n: [[1]]
+    }
+  }
+}
+[[step,1:qa.test some new thing,2:cyber.review some new thing,3:|calc \${slotWidth} * 2|,4:0]]
+[[t,|calc round(5, 2)|]]
+[[t,|calc 1 + 1|]]
+`, { banner: false });
+  assert.equal(out.ok, true, JSON.stringify(out.diagnostics) + out.d2);
+  assert.doesNotMatch(out.diagnostics.map((d) => d.message).join("\n"), /Unterminated/);
+  assert.match(out.d2, /left: 400\n/);
+  assert.match(out.d2, /top: 0\n/);
+  assert.match(out.d2, /qa\.test some new thing/);
+  assert.match(out.d2, /cyber\.review some new thing/);
+  assert.match(out.d2, /n: 6\n/);
+  assert.match(out.d2, /n: 2\n/);
+  const kept = resolved("vars: { n: |calc 0 | 10| }\n");
+  assert.match(kept, /n: 10/);
+});
+
+test("a calc string result is capped and the error names the var", () => {
+  const seed = "a".repeat(600);
+  const out = compile(`vars: {\n  seed: "${seed}"\n  v1: |calc \${seed} + \${seed}|\n}\n`, { banner: false });
+  assert.equal(out.ok, false);
+  assert.ok(
+    out.diagnostics.some((d) => d.message.includes("`v1`") && d.message.includes("exceeds 1000")),
+    JSON.stringify(out.diagnostics),
+  );
+  const small = compile('vars: { v: |calc "ab" + "cd"| }\n', { banner: false });
+  assert.equal(small.ok, true, JSON.stringify(small.diagnostics));
+  assert.match(small.d2, /v: "abcd"/);
 });
