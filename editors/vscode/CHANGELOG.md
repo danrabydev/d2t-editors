@@ -37,6 +37,18 @@
 - docs: styles and calculations guides
 - docs: demo GIF of templates, styles, and calculations
 
+## 1.0.0
+
+- Release 0.3.10 (#39)
+- feat: open the preview board you click (#40)
+- ci: run web tests and the WASM parity check (#41)
+- fix: corpus triage for D2 v0.10.1 expected failures (#43)
+- fix: nested boards, preview errors, and font names (#44)
+- fix: fall back from TALA in the bundled renderer (#45)
+- fix: pin minimatch 11.0.12 in the extension toolchain (#46)
+- fix: drop the Marketplace preview flag for 1.0.0 (#47)
+- docs: update the Marketplace listing for 1.0 (#48)
+
 ## 0.3.10
 
 - Release 0.3.9 (#34)
