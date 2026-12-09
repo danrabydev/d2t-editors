@@ -1,7 +1,7 @@
 import { blockStringEnd } from "./block-closer.ts";
-import { calcBlockExpr, rootCalcScope } from "./calc.ts";
+import { calcBlockExpr, prepareCalcScopes, rootCalcScope, type CalcProgram } from "./calc.ts";
 import type { Diagnostic } from "./compiler.ts";
-import { evaluate, formatCalcValue, type CalcScope } from "./evaluate.ts";
+import { CalcError, MAX_CALC_CHARS, evaluate, formatCalcValue, isTruthy, parseLiteral, type CalcScope, type CalcValue } from "./evaluate.ts";
 import {
   MAX_LOOP_BYTES,
   MAX_LOOP_EXPANSIONS,
@@ -9,12 +9,14 @@ import {
   MAX_LOOP_NEST,
   bindingsAt,
   collectArrayVars,
-  endKeywordEnd,
-  isEndKeyword,
   isForKeyword,
+  isIfKeyword,
   lookupArray,
+  readIf,
   readLoop,
+  strayControl,
   type ArrayVar,
+  type IfBranch,
   type LoopForm,
 } from "./loops.ts";
 
@@ -99,6 +101,8 @@ interface ExpandBudget {
   byteError: boolean;
   expansionError: boolean;
   nestError: boolean;
+  /** `${offset}\\0${message}` so a loop does not repeat one condition error. */
+  seen: Set<string>;
 }
 
 interface ExpandState {
@@ -106,14 +110,19 @@ interface ExpandState {
   loops: LoopBinding[];
   loopDepth: number;
   arrays: ArrayVar[];
+  /** Call site in the compiling file while a template body expands. Null in the file itself. */
+  varsAt: number | null;
+  scopes: CalcProgram | null;
 }
 
 function freshState(source: string): ExpandState {
   return {
-    budget: { expansions: 0, bytes: 0, byteError: false, expansionError: false, nestError: false },
+    budget: { expansions: 0, bytes: 0, byteError: false, expansionError: false, nestError: false, seen: new Set() },
     loops: [],
     loopDepth: 0,
     arrays: collectArrayVars(source),
+    varsAt: null,
+    scopes: prepareCalcScopes(source),
   };
 }
 
@@ -246,9 +255,29 @@ export function expandTemplates(source: string, foreign: ForeignTemplate[] = [])
       i = loop ? loop.end : i + 5;
       continue;
     }
-    if (isEndKeyword(source, i)) {
-      diagnostics.push(errorAt(source, i, endKeywordEnd(source, i) - i, "Stray [[end]]"));
-      i = endKeywordEnd(source, i);
+    if (isIfKeyword(source, i)) {
+      const piece = expandIf(source, i, (n) => n, {
+        file: source,
+        text: source,
+        templates: found.templates,
+        diagnostics,
+        stack: [],
+        depth: 0,
+        params: [],
+        enclosing: null,
+        evalExpr,
+        state,
+        reindentCalls: true,
+      });
+      pushPiece(piece, i);
+      const form = readIf(source, i);
+      i = form ? form.end : i + 4;
+      continue;
+    }
+    const stray = strayControl(source, i);
+    if (stray) {
+      diagnostics.push(errorAt(source, i, Math.max(1, stray.end - i), stray.message));
+      i = stray.end;
       continue;
     }
     if (source.startsWith("[[", i)) {
@@ -319,6 +348,9 @@ function render(
     }
     return { text: "", origin: [] };
   }
+  const prevVars = state.varsAt;
+  if (state.varsAt === null) state.varsAt = at;
+  try {
   const body = tpl.text;
   const map = (index: number) => tpl.origin[index] ?? tpl.at;
   const out: string[] = [];
@@ -388,10 +420,48 @@ function render(
       i = loop ? loop.end : i + 5;
       continue;
     }
-    if (isEndKeyword(body, i)) {
+    if (isIfKeyword(body, i)) {
+      const env: WalkEnv = {
+        file: source,
+        text: body,
+        templates,
+        diagnostics,
+        stack,
+        depth,
+        params,
+        enclosing: tpl.params,
+        evalExpr,
+        state,
+        reindentCalls: false,
+      };
+      const piece = expandIf(body, i, map, env);
+      pushPiece(piece, map(i));
+      const form = readIf(body, i);
+      i = form ? form.end : i + 4;
+      continue;
+    }
+    const stray = strayControl(body, i);
+    if (stray) {
       const atEnd = map(i);
-      diagnostics.push(errorAt(source, atEnd < 0 ? 0 : atEnd, endKeywordEnd(body, i) - i, "Stray [[end]]"));
-      i = endKeywordEnd(body, i);
+      reportOnce(
+        {
+          file: source,
+          text: body,
+          templates,
+          diagnostics,
+          stack,
+          depth,
+          params,
+          enclosing: tpl.params,
+          evalExpr,
+          state,
+          reindentCalls: false,
+        },
+        atEnd < 0 ? 0 : atEnd,
+        Math.max(1, stray.end - i),
+        stray.message,
+      );
+      i = stray.end;
       continue;
     }
     if (body.startsWith("[[", i)) {
@@ -416,6 +486,9 @@ function render(
     i++;
   }
   return { text: out.join(""), origin };
+  } finally {
+    state.varsAt = prevVars;
+  }
 }
 
 function applyCall(
@@ -500,6 +573,97 @@ interface WalkEnv {
   evalExpr: EvalExpr;
   state: ExpandState;
   reindentCalls: boolean;
+}
+
+function reportOnce(env: WalkEnv, offset: number, length: number, message: string) {
+  const key = `${offset}\0${message}`;
+  if (env.state.budget.seen.has(key)) return;
+  env.state.budget.seen.add(key);
+  env.diagnostics.push(errorAt(env.file, offset, length, message));
+}
+
+function expandIf(text: string, at: number, map: (index: number) => number, env: WalkEnv): Piece {
+  const form = readIf(text, at);
+  const where = map(at);
+  const reportAt = where < 0 ? 0 : where;
+  if (!form) {
+    reportOnce(env, reportAt, 4, "Unclosed [[if]]");
+    return { text: "", origin: [] };
+  }
+  for (const err of form.errors) {
+    const atErr = map(err.at);
+    reportOnce(env, atErr < 0 ? 0 : atErr, err.length, err.message);
+  }
+  if (env.depth + 1 > MAX_DEPTH) {
+    reportOnce(env, reportAt, 4, `Template and loop nesting exceeds ${MAX_DEPTH}`);
+    return { text: "", origin: [] };
+  }
+  if (env.state.budget.expansions >= MAX_LOOP_EXPANSIONS) {
+    if (!env.state.budget.expansionError) {
+      env.state.budget.expansionError = true;
+      reportOnce(env, reportAt, 4, `Expansions exceed ${MAX_LOOP_EXPANSIONS}`);
+    }
+    return { text: "", origin: [] };
+  }
+  env.state.budget.expansions++;
+  let chosen: IfBranch | null = null;
+  for (const branch of form.branches) {
+    if (!branch.live) continue;
+    if (branch.cond === null || conditionTrue(branch, env, map)) {
+      chosen = branch;
+      break;
+    }
+  }
+  if (!chosen || chosen.bodyStart >= chosen.bodyEnd) return { text: "", origin: [] };
+  return walkRange(text, chosen.bodyStart, chosen.bodyEnd, map, { ...env, depth: env.depth + 1 });
+}
+
+function conditionTrue(branch: IfBranch, env: WalkEnv, map: (index: number) => number): boolean {
+  const cond = branch.cond ?? "";
+  const at = map(branch.at);
+  const reportAt = at < 0 ? 0 : at;
+  if (!cond) {
+    reportOnce(env, reportAt, 4, "Bad condition: empty expression");
+    return false;
+  }
+  if (cond.length > MAX_CALC_CHARS) {
+    reportOnce(env, reportAt, cond.length, `Bad condition: expression exceeds ${MAX_CALC_CHARS} characters`);
+    return false;
+  }
+  try {
+    return isTruthy(evaluate(cond, conditionScope(env, map(branch.at)), "scope"));
+  } catch (err) {
+    if (!(err instanceof CalcError)) throw err;
+    const pos = map(branch.at + err.offset);
+    reportOnce(env, pos < 0 ? 0 : pos, err.length, `Bad condition: ${err.message}`);
+    return false;
+  }
+}
+
+function conditionScope(env: WalkEnv, at: number): CalcScope {
+  const varsAt = env.state.varsAt ?? (at < 0 ? 0 : at);
+  const vars = env.state.scopes?.scopeAt(varsAt < 0 ? 0 : varsAt) ?? null;
+  return {
+    get(name: string): CalcValue | undefined {
+      try {
+        const loop = loopValue(name, env.state.loops);
+        if (loop) return parseLiteral(loop.text);
+        if (env.enclosing) {
+          const hole = holeOf(name, env.enclosing);
+          if (hole && hole !== "unknown") {
+            const given = env.params[hole.index - 1];
+            if (given) return parseLiteral(given.text);
+            if (hole.defaultText !== undefined) return parseLiteral(presentValue(hole.defaultText));
+            return undefined;
+          }
+        }
+        return vars?.get(name);
+      } catch (err) {
+        if (err instanceof CalcError) throw new CalcError(err.message);
+        throw err;
+      }
+    },
+  };
 }
 
 function expandFor(text: string, at: number, map: (index: number) => number, env: WalkEnv): Piece {
@@ -647,10 +811,18 @@ function walkRange(text: string, from: number, to: number, map: (index: number) 
       i = loop && loop.end <= to ? loop.end : i + 5;
       continue;
     }
-    if (isEndKeyword(text, i)) {
+    if (isIfKeyword(text, i)) {
+      const piece = expandIf(text, i, map, env);
+      pushPiece(piece, map(i));
+      const form = readIf(text, i);
+      i = form && form.end <= to ? form.end : i + 4;
+      continue;
+    }
+    const stray = strayControl(text, i);
+    if (stray && stray.end <= to) {
       const atEnd = map(i);
-      env.diagnostics.push(errorAt(env.file, atEnd < 0 ? 0 : atEnd, endKeywordEnd(text, i) - i, "Stray [[end]]"));
-      i = endKeywordEnd(text, i);
+      reportOnce(env, atEnd < 0 ? 0 : atEnd, Math.max(1, stray.end - i), stray.message);
+      i = stray.end;
       continue;
     }
     if (text.startsWith("[[", i)) {

@@ -107,6 +107,150 @@ export function isEndKeyword(source: string, at: number): boolean {
   return source.startsWith("]]", i);
 }
 
+export function isIfKeyword(source: string, at: number): boolean {
+  return source.startsWith("[[if", at) && !identChar(source[at + 4] ?? "");
+}
+
+export function isElsifKeyword(source: string, at: number): boolean {
+  return source.startsWith("[[elsif", at) && !identChar(source[at + 7] ?? "");
+}
+
+export function isElseKeyword(source: string, at: number): boolean {
+  return source.startsWith("[[else", at) && !identChar(source[at + 6] ?? "");
+}
+
+export interface IfBranch {
+  /** Null on an `[[else]]` branch. */
+  cond: string | null;
+  /** Offset of the trimmed condition, or of the `[[else]]` keyword. */
+  at: number;
+  bodyStart: number;
+  bodyEnd: number;
+  /** False when this branch is a duplicate else or an elsif after else. */
+  live: boolean;
+}
+
+export interface IfForm {
+  at: number;
+  branches: IfBranch[];
+  end: number;
+  errors: { at: number; length: number; message: string }[];
+}
+
+/** `[[if cond]]` through its matching `[[end]]`. Null when the header or the end is missing. */
+export function readIf(source: string, at: number): IfForm | null {
+  if (!isIfKeyword(source, at)) return null;
+  const header = readBracketExpr(source, skipHspace(source, at + 4));
+  if (!header) return null;
+  const branches: IfBranch[] = [];
+  const errors: IfForm["errors"] = [];
+  let cond: string | null = header.expr;
+  let condAt = header.exprAt;
+  let bodyStart = header.end;
+  let branchLive = true;
+  let sawElse = false;
+  let depth = 1;
+  let j = bodyStart;
+  const pushBranch = (bodyEnd: number) => {
+    branches.push({ cond, at: condAt, bodyStart, bodyEnd, live: branchLive });
+  };
+  while (j < source.length) {
+    if (source[j] === "#") {
+      while (j < source.length && source[j] !== "\n") j++;
+      continue;
+    }
+    if (source[j] === '"' || source[j] === "'") {
+      j = endQuote(source, j);
+      continue;
+    }
+    if (source[j] === "|") {
+      const block = blockStringEnd(source, j);
+      if (block > j) {
+        j = block;
+        continue;
+      }
+    }
+    if (isIfKeyword(source, j) || isForKeyword(source, j)) {
+      depth++;
+      j += isIfKeyword(source, j) ? 4 : 5;
+      continue;
+    }
+    if (depth === 1 && isElsifKeyword(source, j)) {
+      pushBranch(j);
+      if (sawElse) errors.push({ at: j, length: 7, message: "[[elsif]] after [[else]]" });
+      const next = readBracketExpr(source, skipHspace(source, j + 7));
+      if (!next) return null;
+      cond = next.expr;
+      condAt = next.exprAt;
+      bodyStart = next.end;
+      branchLive = !sawElse;
+      j = next.end;
+      continue;
+    }
+    if (depth === 1 && isElseKeyword(source, j)) {
+      pushBranch(j);
+      const close = closeBare(source, j, 6);
+      if (close < 0) return null;
+      if (sawElse) errors.push({ at: j, length: close - j, message: "duplicate [[else]]" });
+      branchLive = !sawElse;
+      sawElse = true;
+      cond = null;
+      condAt = j;
+      bodyStart = close;
+      j = close;
+      continue;
+    }
+    if (isEndKeyword(source, j)) {
+      depth--;
+      const end = endKeywordEnd(source, j);
+      if (depth === 0) {
+        pushBranch(j);
+        return { at, branches, end, errors };
+      }
+      j = end;
+      continue;
+    }
+    j++;
+  }
+  return null;
+}
+
+/** A marker that is not the closer of the `[[if]]` or `[[for]]` currently being expanded. */
+export function strayControl(source: string, at: number): { message: string; end: number } | null {
+  if (isElsifKeyword(source, at)) {
+    const expr = readBracketExpr(source, skipHspace(source, at + 7));
+    return { message: "Stray [[elsif]]", end: expr ? expr.end : at + 7 };
+  }
+  if (isElseKeyword(source, at)) {
+    const end = closeBare(source, at, 6);
+    return { message: "Stray [[else]]", end: end < 0 ? at + 6 : end };
+  }
+  if (isEndKeyword(source, at)) return { message: "Stray [[end]]", end: endKeywordEnd(source, at) };
+  return null;
+}
+
+function readBracketExpr(source: string, i: number): { expr: string; exprAt: number; end: number } | null {
+  const start = i;
+  while (i < source.length) {
+    if (source[i] === '"' || source[i] === "'") {
+      i = endQuote(source, i);
+      continue;
+    }
+    if (source.startsWith("]]", i)) {
+      const raw = source.slice(start, i);
+      const lead = raw.length - raw.trimStart().length;
+      return { expr: raw.trim(), exprAt: start + lead, end: i + 2 };
+    }
+    i++;
+  }
+  return null;
+}
+
+function closeBare(source: string, at: number, word: number): number {
+  const i = skipHspace(source, at + word);
+  return source.startsWith("]]", i) ? i + 2 : -1;
+}
+
 export function endKeywordEnd(source: string, at: number): number {
   const i = skipHspace(source, at + 5);
   return source.startsWith("]]", i) ? i + 2 : at;
@@ -312,9 +456,9 @@ function findEnd(source: string, from: number): { body: number; end: number } | 
         continue;
       }
     }
-    if (isForKeyword(source, i)) {
+    if (isIfKeyword(source, i) || isForKeyword(source, i)) {
       depth++;
-      i += 5;
+      i += isIfKeyword(source, i) ? 4 : 5;
       continue;
     }
     if (isEndKeyword(source, i)) {

@@ -24,6 +24,8 @@ interface Container {
   parent: Container | null;
   vars: Map<string, Decl>;
   children: Container[];
+  start: number;
+  end: number;
 }
 
 interface Decl {
@@ -338,11 +340,13 @@ class Cursor {
         continue;
       }
       if (c === "{" && paren === 0 && bracket === 0) {
+        const start = this.i;
         this.i++;
-        const child = makeContainer(container);
+        const child = makeContainer(container, start);
         container.children.push(child);
         this.parseDiagram(child);
         if (this.s[this.i] === "}") this.i++;
+        child.end = this.i;
         return;
       }
       if ((c === "\n" || c === ";" || c === "}") && paren === 0 && bracket === 0) return;
@@ -451,10 +455,12 @@ class Cursor {
       if (this.s[this.i] === "}") this.i++;
       return;
     }
-    const child = makeContainer(container);
+    const start = this.i - 1;
+    const child = makeContainer(container, start);
     container.children.push(child);
     this.parseDiagram(child);
     if (this.s[this.i] === "}") this.i++;
+    child.end = this.i;
   }
 
   parseVars(container: Container, prefix: string) {
@@ -590,8 +596,8 @@ class Cursor {
   }
 }
 
-function makeContainer(parent: Container | null): Container {
-  return { parent, vars: new Map(), children: [] };
+function makeContainer(parent: Container | null, start = 0): Container {
+  return { parent, vars: new Map(), children: [], start, end: start };
 }
 
 function lookup(container: Container | null, name: string): Decl | undefined {
@@ -737,6 +743,40 @@ export function calcBlockExpr(text: string): string | null {
   if (!block || !block.closed || block.tag !== "calc" || block.end !== text.length) return null;
   const expr = text.slice(block.contentStart, block.contentEnd).trim();
   return expr || null;
+}
+
+export interface CalcProgram {
+  /** The vars block that contains `offset`, including vars inherited from outer blocks. */
+  scopeAt(offset: number): CalcScope;
+}
+
+/** Parse `source` once so a condition can read the vars in scope at an offset. */
+export function prepareCalcScopes(source: string): CalcProgram | null {
+  try {
+    const cursor = new Cursor(source);
+    const root = makeContainer(null, 0);
+    cursor.parseDiagram(root);
+    root.end = source.length;
+    const stack: Decl[] = [];
+    return {
+      scopeAt(offset: number) {
+        const container = containerAt(root, offset) ?? root;
+        return scopeFor(source, stack, container);
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
+function containerAt(container: Container, offset: number): Container | null {
+  for (let i = container.children.length - 1; i >= 0; i--) {
+    const child = container.children[i];
+    if (!child || offset < child.start || offset >= child.end) continue;
+    return containerAt(child, offset) ?? child;
+  }
+  if (offset >= container.start && offset < container.end) return container;
+  return null;
 }
 
 /** Vars in `source`, after their own calc bindings have been forced. Throws `CalcError`. */

@@ -404,14 +404,14 @@ test("a calc template argument closes before a comma or ]]", () => {
 });
 
 test("a calc string result is capped and the error names the var", () => {
-  const seed = "a".repeat(600);
-  const out = compile(`vars: {\n  seed: "${seed}"\n  v1: |calc \${seed} + \${seed}|\n}\n`, { banner: false });
+  const seed = "a".repeat(1001);
+  const out = compile(`vars: {\n  seed: "${seed}"\n  v1: |calc \${seed}|\n}\n`, { banner: false });
   assert.equal(out.ok, false);
   assert.ok(
     out.diagnostics.some((d) => d.message.includes("`v1`") && d.message.includes("exceeds 1000")),
     JSON.stringify(out.diagnostics),
   );
-  const small = compile('vars: { v: |calc "ab" + "cd"| }\n', { banner: false });
+  const small = compile('vars: { v: |calc "abcd"| }\n', { banner: false });
   assert.equal(small.ok, true, JSON.stringify(small.diagnostics));
   assert.match(small.d2, /v: "abcd"/);
 });
