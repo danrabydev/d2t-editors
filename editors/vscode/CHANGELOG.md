@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- docs: the Marketplace listing describes templates, stable ids, the live preview, and VS Code for the Web
 - The extension listing is no longer marked preview, ready for 1.0.0
 - fix: pin minimatch to 11.0.12 so the extension toolchain is outside the vulnerable 10.x range
 - fix: when a diagram asks for TALA, the bundled renderer says so once and draws with dagre
