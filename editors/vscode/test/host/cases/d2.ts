@@ -111,10 +111,13 @@ test("format keeps [[...]] calls and colors exact", async () => {
 test("without d2 compile works, format uses the bundled renderer, and the check command offers Install d2", async () => {
   write("n1.d2t", "app,:App\n");
   await d2Of("n1.d2t", "app: App");
-  await openDoc("n1.d2t");
-  const edits = await format("n1.d2t");
-  assert.ok(edits && edits.length > 0, "format falls back to the bundled renderer");
-  assert.match(edits.map((edit) => edit.newText).join("\n"), /app,: App/);
+  const editor = await openDoc("n1.d2t");
+  const edits = (await format("n1.d2t")) ?? [];
+  assert.ok(edits.length > 0, "format falls back to the bundled renderer");
+  const apply = new vscode.WorkspaceEdit();
+  for (const edit of edits) apply.replace(uriOf("n1.d2t"), edit.range, edit.newText);
+  await vscode.workspace.applyEdit(apply);
+  assert.match(editor.document.getText(), /app,: App/);
   const result = await vscode.commands.executeCommand<{ ok: boolean; actions?: string[] }>("d2t.checkD2");
   assert.equal(result?.ok, false);
   assert.deepEqual(result?.actions, ["Install d2", "Set d2 path"]);
