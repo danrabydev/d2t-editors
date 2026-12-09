@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { bundleBrowser } from "../../pack.mjs";
+import { stageD2 } from "../../scripts/stage-d2.mjs";
 
 const require = createRequire(import.meta.url);
 const dir = dirname(fileURLToPath(import.meta.url));
@@ -18,6 +19,7 @@ const esbuild = require("esbuild");
 const { runTests } = require("@vscode/test-web");
 
 await bundleBrowser();
+stageD2();
 await esbuild.build({
   entryPoints: [join(dir, "suite.ts")],
   bundle: true,

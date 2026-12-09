@@ -117,6 +117,11 @@ export async function bundleBrowser() {
       {
         name: "browser-import-path",
         setup(build) {
+          build.onResolve({ filter: /^node:path$/ }, () => ({ path: join(repoSrc, "browser-path.ts") }));
+          build.onResolve({ filter: /render-binary\.ts$/ }, (args) => {
+            if (args.path.endsWith("render-binary.browser.ts")) return undefined;
+            return { path: join(dir, "src", "render-binary.browser.ts") };
+          });
           build.onResolve({ filter: /^(?:node:|(?:fs|path|child_process|worker_threads|os|crypto|url|module)(?:\/|$))/ }, (args) => {
             return { errors: [{ text: `browser bundle cannot import ${args.path}` }] };
           });

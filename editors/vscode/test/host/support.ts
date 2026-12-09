@@ -22,7 +22,27 @@ export function write(rel: string, text: string) {
 }
 
 export function remove(rel: string) {
-  fs.rmSync(abs(rel), { recursive: true, force: true });
+  const target = abs(rel);
+  const opts = { recursive: true, force: true, maxRetries: 20, retryDelay: 100 } as const;
+  try {
+    fs.rmSync(target, opts);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code !== "EBUSY" && code !== "EPERM" && code !== "ENOTEMPTY") throw err;
+    // Windows can refuse to delete a folder the preview still has open, and
+    // still allow a rename. Moving it aside frees the fixture path.
+    const aside = `${target}.gone-${process.pid}-${Date.now()}`;
+    try {
+      fs.renameSync(target, aside);
+    } catch {
+      throw err;
+    }
+    try {
+      fs.rmSync(aside, opts);
+    } catch {
+      /* the renamed folder is outside the fixture name */
+    }
+  }
 }
 
 export const settings = () => vscode.workspace.getConfiguration("d2t");

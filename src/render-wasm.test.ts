@@ -237,8 +237,25 @@ test("the WASM renderer source does not touch the filesystem itself", () => {
   assert.doesNotMatch(src, /import\(["']node:fs/);
   assert.equal(src.includes(WASM_D2_VERSION), true);
   const extension = readFileSync(new URL("../editors/vscode/src/extension.ts", import.meta.url), "utf8");
-  assert.equal(extension.includes("loadBundledD2()"), false);
+  // Passed into the renderer chain, and called only when format or validate falls back because d2 did not start.
+  assert.equal((extension.match(/loadBundledD2\(\)/g) ?? []).length, 2);
   assert.ok(extension.includes("loadWasm: loadBundledD2"));
+});
+
+test("the desktop wasm fallback inlines a PNG from the original bytes", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "d2t-icon-"));
+  const png = Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff);
+  writeFileSync(path.join(dir, "a.png"), png);
+  const seen = { calls: 0, input: undefined as unknown };
+  const host = hostAt(dir, {
+    resolveBinary: async () => ({ bin: null, detail: "missing" }),
+    load: fakeEngine(seen),
+  });
+  const drawn = await renderWith(host, { format: "svg", source: "box: { icon: ./a.png }\n", cwd: dir });
+  assert.equal(drawn.ok, true);
+  const input = seen.input as { fs: Record<string, string> };
+  const encoded = /base64,([A-Za-z0-9+/=]+)/.exec(Object.values(input.fs).join("\n"))?.[1] ?? "";
+  assert.deepEqual(Uint8Array.from(Buffer.from(encoded, "base64")), png);
 });
 
 test("info does not call the loader, and a second renderer reuses it", async () => {

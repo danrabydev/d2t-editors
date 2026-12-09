@@ -108,12 +108,16 @@ test("format keeps [[...]] calls and colors exact", async () => {
   assert.match(text, /\[\[box,\s*"#c4552a"\]\]/);
 }, { only: ["trusted"], skip: !realD2 });
 
-test("without d2 compile works, format does nothing, and the check command offers Install d2", async () => {
-  write("n1.d2t", "app,: App\n");
+test("without d2 compile works, format uses the bundled renderer, and the check command offers Install d2", async () => {
+  write("n1.d2t", "app,:App\n");
   await d2Of("n1.d2t", "app: App");
-  await openDoc("n1.d2t");
-  const edits = await format("n1.d2t");
-  assert.ok(!edits || edits.length === 0);
+  const editor = await openDoc("n1.d2t");
+  const edits = (await format("n1.d2t")) ?? [];
+  assert.ok(edits.length > 0, "format falls back to the bundled renderer");
+  const apply = new vscode.WorkspaceEdit();
+  for (const edit of edits) apply.replace(uriOf("n1.d2t"), edit.range, edit.newText);
+  await vscode.workspace.applyEdit(apply);
+  assert.match(editor.document.getText(), /app,: App/);
   const result = await vscode.commands.executeCommand<{ ok: boolean; actions?: string[] }>("d2t.checkD2");
   assert.equal(result?.ok, false);
   assert.deepEqual(result?.actions, ["Install d2", "Set d2 path"]);
@@ -122,11 +126,11 @@ test("without d2 compile works, format does nothing, and the check command offer
 test("Restricted Mode compiles but never spawns d2", async () => {
   assert.equal(vscode.workspace.isTrusted, false);
   resetSpy();
-  write("u1.d2t", "app,: App\n");
+  write("u1.d2t", "app,:App\n");
   await d2Of("u1.d2t", "app: App");
   await openDoc("u1.d2t");
   const edits = await format("u1.d2t");
-  assert.ok(!edits || edits.length === 0);
+  assert.ok(!edits || edits.length === 0, "Restricted Mode does not load the bundled renderer");
   await vscode.commands.executeCommand("d2t.checkD2");
   await sleep(600);
   assert.deepEqual(spyCalls(), [], "d2 must not be spawned in Restricted Mode");

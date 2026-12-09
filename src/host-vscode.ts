@@ -11,7 +11,7 @@
  * otherwise reports that this host cannot read the file.
  */
 
-import { insideRoot, readConfinedFile } from "./confine.ts";
+import { insideRoot, readConfinedBytes, readConfinedFile } from "./confine.ts";
 import { fsHostPath, toFs } from "./fs-resource.ts";
 import type { Host, HostPath, HostRoot, LogLevel, ReadResult, SettingInspect } from "./host.ts";
 import { sharedRootsFromInspect } from "./host.ts";
@@ -117,6 +117,13 @@ export function createVsCodeHost(options: VsCodeHostOptions): Host {
     if (file) return { ok: false, reason: "unavailable" };
     return readUriResource(resource, roots(), options.openText);
   };
+  const readBytes = (resource: string) => {
+    if (!options.canRead() || !options.fileAccess()) return { ok: false as const };
+    const file = toFs(resource);
+    if (!file) return { ok: false as const };
+    const got = readConfinedBytes(file, roots().map((root) => toFs(root.uri) ?? root.uri));
+    return got.ok ? { ok: true as const, bytes: got.bytes } : { ok: false as const };
+  };
   return {
     roots,
     canRead: () => options.canRead(),
@@ -130,6 +137,7 @@ export function createVsCodeHost(options: VsCodeHostOptions): Host {
         loadWasm: options.loadWasm,
         log: options.log,
         read,
+        readBytes,
         path: vscodePath,
         roots,
         canRead: () => options.canRead(),

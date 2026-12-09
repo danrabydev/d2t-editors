@@ -7,6 +7,7 @@
  */
 
 import { scanD2Imports } from "./d2-imports.ts";
+import { inlineLocalIcons } from "./icon-inline.ts";
 import { readResolved, withinRoots, type Host, type LogLevel, type Renderer, type RendererInfo, type RenderRequest, type RenderResult } from "./host.ts";
 import { escapesRoot } from "./resource-path.ts";
 
@@ -30,8 +31,24 @@ export interface WasmCompileInput {
   options?: WasmCompileOptions;
 }
 
+export interface WasmValidationDiagnostic {
+  severity?: string;
+  message?: string;
+  line?: number;
+  column?: number;
+  file?: string;
+}
+
+export interface WasmValidationReport {
+  valid?: boolean;
+  diagnostics?: WasmValidationDiagnostic[];
+}
+
 export interface WasmD2 {
   renderSVG(input: string | WasmCompileInput, options?: WasmCompileOptions): Promise<string>;
+  /** Present on `@d2lang/d2`. Optional so a render-only test double still typechecks. */
+  format?(source: string): Promise<string>;
+  validate?(input: string | WasmCompileInput, options?: WasmCompileOptions): Promise<WasmValidationReport>;
   dispose(): Promise<void>;
 }
 
@@ -43,6 +60,8 @@ export interface WasmFiles {
   roots: Host["roots"];
   canRead: Host["canRead"];
   log: Host["log"];
+  /** Raw bytes for PNG, JPEG, GIF, and WebP. Same confinement and size cap as `read`. */
+  readBytes?: (resource: string) => { ok: true; bytes: Uint8Array } | { ok: false };
 }
 
 const loads = new WeakMap<WasmLoader, Promise<WasmD2>>();
@@ -200,7 +219,10 @@ export function createWasmRenderer(load: WasmLoader, files: WasmFiles): Renderer
       }
       if (request.signal?.aborted) return { ok: false, aborted: true, renderer: "wasm", message: "cancelled" };
       try {
-        const diagram = diagramFiles(files, request.source ?? "", request.cwd);
+        const from = request.cwd ? `${request.cwd.replace(/[\\/]+$/, "")}/index.d2` : "index.d2";
+        const host = fileHost(files);
+        const source = inlineLocalIcons(request.source ?? "", from, host, undefined, files.readBytes);
+        const diagram = diagramFiles(files, source, request.cwd);
         const options = compileOptions(request);
         const svg = await engine.renderSVG({ fs: diagram.fs, inputPath: diagram.inputPath, options });
         if (request.signal?.aborted) return { ok: false, aborted: true, renderer: "wasm", message: "cancelled" };

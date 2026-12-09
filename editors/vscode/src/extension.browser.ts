@@ -14,10 +14,12 @@ import { collectSymbols, formatDiagnostic, MAX_SOURCE_BYTES, renameAt } from "..
 import { compileFilled, withFilledReads } from "../../../src/compile-async.ts";
 import { createCompileRuns } from "../../../src/compile-runs.ts";
 import { suggest } from "../../../src/complete.ts";
-import { insideAnyRoot, type Host } from "../../../src/host.ts";
-import { createWorkspaceHost, FS_SYMLINK, MAX_READ_BYTES, readWorkspaceHost, walkWorkspacePath, type PathWalk, type WorkspaceReader } from "../../../src/host-workspace.ts";
+import type { Host } from "../../../src/host.ts";
+import { FS_SYMLINK, MAX_READ_BYTES, walkWorkspacePath, type PathWalk } from "../../../src/host-workspace.ts";
 import { linkImports } from "../../../src/imports.ts";
-import { escapesRoot, normalizeUri, relativeUri } from "../../../src/resource-path.ts";
+import { escapesRoot, relativeUri, normalizeUri } from "../../../src/resource-path.ts";
+import { formatOnWeb, validateOnWeb, WebPreview, type WebPreviewSnapshot } from "./preview-browser.ts";
+import { extensionHost, readThrough, resourceId, setWorkspaceLog, statWorkspace } from "./web-host.ts";
 import { templateCallSpans, templateSites, type ForeignTemplate } from "../../../src/templates.ts";
 import { formatD2css, utf8ByteLength } from "./format-d2css.ts";
 import { d2tForStylesheet, isD2cssFile, isD2tFile, parseCompileOn, shouldCompile, siblingName, type Trigger } from "./policy.ts";
@@ -30,21 +32,18 @@ const encoder = new TextEncoder();
 
 let output: vscode.LogOutputChannel;
 let status: vscode.StatusBarItem;
+let extensionContext: vscode.ExtensionContext;
 
 const settings = () => vscode.workspace.getConfiguration("d2t");
 
-const reader: WorkspaceReader = {
-  async stat(uri) {
-    const stat = await vscode.workspace.fs.stat(vscode.Uri.parse(uri));
-    return { type: stat.type, size: stat.size };
-  },
-  readFile(uri) {
-    return Promise.resolve(vscode.workspace.fs.readFile(vscode.Uri.parse(uri)));
-  },
-};
-
 export function activate(context: vscode.ExtensionContext) {
+  extensionContext = context;
   output = vscode.window.createOutputChannel("d2t", { log: true });
+  setWorkspaceLog((level, message) => {
+    if (level === "error") output.error(message);
+    else if (level === "warn") output.warn(message);
+    else output.info(message);
+  });
   const diagnostics = vscode.languages.createDiagnosticCollection("d2t");
   status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 0);
   status.command = "d2t.checkD2";
@@ -171,9 +170,15 @@ export function activate(context: vscode.ExtensionContext) {
   void compileAll("startup");
 
   const d2tSelector = [{ language: "d2t" }];
-  const notOnWeb = () => {
-    void vscode.window.showInformationMessage(`d2t: ${WEB_D2_STATUS}`);
-  };
+  const preview = new WebPreview(context);
+  context.subscriptions.push(
+    vscode.workspace.onDidChangeTextDocument((event) => {
+      if (event.contentChanges.length === 0) return;
+      preview.touched(event.document.uri);
+    }),
+    vscode.workspace.onDidSaveTextDocument((document) => preview.touched(document.uri)),
+  );
+  const uriArg = (arg?: unknown): vscode.Uri | undefined => (arg instanceof vscode.Uri ? arg : typeof arg === "string" ? vscode.Uri.parse(arg) : undefined);
   context.subscriptions.push(
     vscode.languages.registerRenameProvider(d2tSelector, new SymbolRenamer()),
     vscode.languages.registerDocumentHighlightProvider(d2tSelector, new SymbolHighlighter()),
@@ -195,13 +200,14 @@ export function activate(context: vscode.ExtensionContext) {
       return { ok: false, reason: "web", message: WEB_D2_STATUS, detail: WEB_D2_DETAIL };
     }),
     vscode.commands.registerCommand("d2t.showOutput", () => output.show(true)),
-    vscode.commands.registerCommand("d2t.openPreview", notOnWeb),
-    vscode.commands.registerCommand("d2t.refreshPreview", notOnWeb),
-    vscode.commands.registerCommand("d2t.saveSvg", notOnWeb),
-    vscode.commands.registerCommand("d2t.previewZoomIn", notOnWeb),
-    vscode.commands.registerCommand("d2t.previewZoomOut", notOnWeb),
-    vscode.commands.registerCommand("d2t.previewZoomActual", notOnWeb),
-    vscode.commands.registerCommand("d2t.previewZoomFit", notOnWeb),
+    vscode.commands.registerCommand("d2t.openPreview", () => preview.open(vscode.window.activeTextEditor?.document)),
+    vscode.commands.registerCommand("d2t.refreshPreview", (arg?: unknown) => preview.refresh(uriArg(arg))),
+    vscode.commands.registerCommand("d2t.saveSvg", (arg?: unknown) => preview.save(uriArg(arg))),
+    vscode.commands.registerCommand("d2t.previewZoomIn", (arg?: unknown) => preview.zoom("in", uriArg(arg))),
+    vscode.commands.registerCommand("d2t.previewZoomOut", (arg?: unknown) => preview.zoom("out", uriArg(arg))),
+    vscode.commands.registerCommand("d2t.previewZoomActual", (arg?: unknown) => preview.zoom("actual", uriArg(arg))),
+    vscode.commands.registerCommand("d2t.previewZoomFit", (arg?: unknown) => preview.zoom("fit", uriArg(arg))),
+    vscode.commands.registerCommand("d2t._previewState", (file: string) => preview.snapshot(file) satisfies WebPreviewSnapshot),
     vscode.commands.registerCommand("d2t.compileFile", () => {
       const doc = vscode.window.activeTextEditor?.document;
       if (!doc || doc.languageId !== "d2t") {
@@ -266,40 +272,6 @@ export function activate(context: vscode.ExtensionContext) {
   );
 }
 
-function extensionHost(): Host {
-  return createWorkspaceHost({
-    folders: () => (vscode.workspace.workspaceFolders ?? []).map((folder) => ({ uri: folder.uri.toString() })),
-    trusted: () => vscode.workspace.isTrusted,
-    inspectSharedRoots: () => vscode.workspace.getConfiguration("d2t").inspect<string[]>("sharedRoots"),
-    canRead: () => true,
-    log: (level, message) => {
-      if (level === "error") output.error(message);
-      else if (level === "warn") output.warn(message);
-      else output.info(message);
-    },
-  });
-}
-
-function textFor(resource: string, overlay?: { uri: string; text: string }): string | undefined {
-  const want = normalizeUri(resource);
-  if (overlay && normalizeUri(overlay.uri) === want) return overlay.text;
-  const doc = vscode.workspace.textDocuments.find((item) => normalizeUri(item.uri.toString()) === want);
-  return doc?.getText();
-}
-
-async function readThrough(host: Host, resource: string, overlay?: { uri: string; text: string }) {
-  const open = textFor(resource, overlay);
-  const got = await readWorkspaceHost(host, reader, resource);
-  if (open === undefined) return got;
-  if (got.ok || (!got.ok && got.reason === "missing" && insideAnyRoot(host, host.path.normalize(resource)))) return { ok: true as const, text: open };
-  if (!got.ok && got.reason === "missing") return { ok: false as const, reason: "outside" as const };
-  return got;
-}
-
-function resourceId(uri: vscode.Uri): string {
-  return uri.toString();
-}
-
 async function withDocument<T>(document: vscode.TextDocument, run: (host: Host) => T): Promise<T> {
   const overlay = { uri: resourceId(document.uri), text: document.getText() };
   const host = extensionHost();
@@ -350,8 +322,22 @@ async function writeDiagram(uri: vscode.Uri, diagnostics: vscode.DiagnosticColle
     diagnostics.set(uri, [...diags, note(uri, "d2t only writes a sibling .d2 inside the open workspace")]);
     return result.dependencies;
   }
+  let blocked = !result.ok;
+  if (result.ok && settings().get<boolean>("validate", true) && vscode.workspace.isTrusted) {
+    try {
+      const items = await validateOnWeb(extensionContext, result.d2, id, host, (resource) => readThrough(host, resource, overlay));
+      if (signal.aborted) return;
+      for (const item of items) {
+        diags.push(toDiagnostic(item));
+        if (item.severity === "error") blocked = true;
+      }
+    } catch (err) {
+      output.warn(err instanceof Error ? err.message : String(err));
+    }
+  }
+  if (signal.aborted) return;
   if (!writing || !dest) {
-    if (settings().get<boolean>("validate", true)) showStatus();
+    showStatus();
     diagnostics.set(uri, diags);
     return result.dependencies;
   }
@@ -366,6 +352,10 @@ async function writeDiagram(uri: vscode.Uri, diagnostics: vscode.DiagnosticColle
   // A writing compile still owns the Problems list. Publish before any
   // return, including a failed compile that keeps the last sibling.
   diagnostics.set(uri, diags);
+  if (blocked) {
+    output.info(`${name}: kept the last .d2`);
+    return result.dependencies;
+  }
   if (result.templateOnly && result.ok) {
     if (signal.aborted) return;
     if (destState === "file") await deleteIfPresent(dest);
@@ -405,7 +395,7 @@ type SourceState = "missing" | "link" | { size: number };
 
 async function sourceFileState(uri: vscode.Uri, folder: vscode.WorkspaceFolder | undefined): Promise<SourceState> {
   if (folder) {
-    const walk = await walkWorkspacePath(folder.uri.toString(), uri.toString(), (item) => reader.stat(item));
+    const walk = await walkWorkspacePath(folder.uri.toString(), uri.toString(), (item) => statWorkspace(item));
     if (!walk.ok && (walk.reason === "symlink" || walk.reason === "outside")) return "link";
     if (!walk.ok) return "missing";
     if (walk.stat.type & FS_SYMLINK) return "link";
@@ -424,7 +414,7 @@ type DestState = "absent" | "file" | "oversize" | "refuse";
 
 async function destinationState(folder: vscode.WorkspaceFolder | undefined, dest: vscode.Uri): Promise<DestState> {
   if (!folder) return "refuse";
-  const walk = await walkWorkspacePath(folder.uri.toString(), dest.toString(), (item) => reader.stat(item));
+  const walk = await walkWorkspacePath(folder.uri.toString(), dest.toString(), (item) => statWorkspace(item));
   return classifyDestination(walk);
 }
 
@@ -662,9 +652,23 @@ class D2cssFormatter implements vscode.DocumentFormattingEditProvider {
 }
 
 class WebD2Formatter implements vscode.DocumentFormattingEditProvider {
-  provideDocumentFormattingEdits(): vscode.TextEdit[] {
-    void vscode.window.showInformationMessage(`d2t: ${WEB_D2_STATUS}`);
-    return [];
+  async provideDocumentFormattingEdits(document: vscode.TextDocument, _options: vscode.FormattingOptions, token: vscode.CancellationToken): Promise<vscode.TextEdit[]> {
+    if (!vscode.workspace.isTrusted) {
+      void vscode.window.showWarningMessage("d2t: Format needs the bundled renderer, and d2t does not load it in Restricted Mode.");
+      return [];
+    }
+    const version = document.version;
+    const before = document.getText();
+    const normalized = before.replace(/\r\n/g, "\n");
+    const formatted = await formatOnWeb(extensionContext, normalized);
+    if (token.isCancellationRequested || document.isClosed || document.version !== version) return [];
+    if (!formatted.ok) {
+      output.error(formatted.error);
+      void vscode.window.showErrorMessage(`d2t: ${formatted.error}`);
+      return [];
+    }
+    if (formatted.text === normalized) return [];
+    return [vscode.TextEdit.replace(new vscode.Range(new vscode.Position(0, 0), document.positionAt(before.length)), formatted.text)];
   }
 }
 
@@ -676,6 +680,7 @@ function showStatus() {
       : `Compiles on ${mode === "save" ? "save" : "change"}${settings().get<boolean>("watch", true) ? ", watching .d2t files" : ", open files only"}.`;
   status.text = "d2t";
   status.tooltip = `${WEB_D2_STATUS} ${what}`;
+  // PNG and PDF stay on the desktop binary. The status line is the notice.
 }
 
 export function deactivate() {}

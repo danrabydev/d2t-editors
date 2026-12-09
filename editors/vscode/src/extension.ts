@@ -8,6 +8,7 @@ import { suggest } from "../../../src/complete.ts";
 import { linkImports } from "../../../src/imports.ts";
 import { escapesRoot } from "../../../src/confine.ts";
 import type { Host } from "../../../src/host.ts";
+import { diagnosticsFromReport, engineFiles, formatWithEngine } from "../../../src/d2-text.ts";
 import { formatWithD2Async, lintGeneratedAsync } from "../../../src/lint.ts";
 import { templateCallSpans, templateSites, type ForeignTemplate } from "../../../src/templates.ts";
 import { d2tForStylesheet, isD2cssFile, isD2tFile, parseCompileOn, shouldCompile, siblingName, type Trigger } from "./policy.ts";
@@ -397,6 +398,7 @@ async function writeDiagram(
     return result.dependencies;
   }
   let blocked = !result.ok;
+  let bundledAfterWrite: (() => Promise<void>) | undefined;
   if (result.ok && settings().get<boolean>("validate", true)) {
     const found = await locator.get();
     showStatus(found);
@@ -406,6 +408,23 @@ async function writeDiagram(
         diags.push(toDiagnostic(item));
         if (item.severity === "error") blocked = true;
       }
+    } else if (found.reason !== "untrusted") {
+      // The sibling is written first. Validating with the bundled renderer can
+      // be slow, and a missing import in its file map must not drop the .d2.
+      noteBundledRenderer();
+      bundledAfterWrite = async () => {
+        try {
+          const engine = await loadBundledD2();
+          if (!engine.validate || signal.aborted) return;
+          const files = engineFiles({ read: host.read, path: host.path, roots: host.roots, canRead: host.canRead, log: host.log }, result.d2, path.dirname(dest));
+          const report = await engine.validate({ fs: files.fs, inputPath: files.inputPath });
+          if (signal.aborted) return;
+          const extra = diagnosticsFromReport(report).map((item) => toDiagnostic(item));
+          if (extra.length) diagnostics.set(uri, [...diags, ...extra]);
+        } catch (err) {
+          output.warn(err instanceof Error ? err.message : String(err));
+        }
+      };
     } else {
       reportUnavailable(found, false);
     }
@@ -422,6 +441,7 @@ async function writeDiagram(
     fs.writeFileSync(dest, next);
     output.info(`${name}: wrote ${path.basename(dest)}`);
   }
+  if (bundledAfterWrite) await bundledAfterWrite();
   return result.dependencies;
 }
 
@@ -644,15 +664,28 @@ class D2Formatter implements vscode.DocumentFormattingEditProvider {
     const name = path.basename(document.fileName);
     const found = await locator.get();
     showStatus(found);
-    if (!found.ok) {
-      reportUnavailable(found, true);
-      return [];
-    }
     const controller = new AbortController();
     token.onCancellationRequested(() => controller.abort());
     const version = document.version;
     const before = document.getText();
     const normalized = before.replace(/\r\n/g, "\n");
+    if (!found.ok) {
+      if (found.reason === "untrusted") {
+        reportUnavailable(found, true);
+        return [];
+      }
+      noteBundledRenderer();
+      const formatted = await formatWithEngine(await loadBundledD2(), normalized);
+      if (token.isCancellationRequested || document.isClosed || document.version !== version) return [];
+      if (!formatted.ok) {
+        output.error(`${name}: ${formatted.error}`);
+        return [];
+      }
+      if (formatted.text === normalized) return [];
+      output.info(`${name}: formatted with the bundled renderer`);
+      const end = document.positionAt(before.length);
+      return [vscode.TextEdit.replace(new vscode.Range(new vscode.Position(0, 0), end), formatted.text)];
+    }
     const formatted = await formatWithD2Async(normalized, found.bin, controller.signal);
     if (token.isCancellationRequested || document.isClosed || document.version !== version) return [];
     if (!formatted.ok) {
@@ -686,6 +719,16 @@ function showStatus(found?: D2Resolution) {
       : `Compiles on ${mode === "save" ? "save" : "change"}${settings().get<boolean>("watch", true) ? ", watching .d2t files" : ", open files only"}.`;
   status.text = "d2t";
   status.tooltip = found?.ok ? `d2 ${found.version} (${found.source}). ${what}` : `${what} Click to check the d2 installation.`;
+}
+
+let bundledNoteShown = false;
+
+/** One non-blocking note per session. Restricted Mode never reaches this. */
+function noteBundledRenderer() {
+  if (bundledNoteShown) return;
+  bundledNoteShown = true;
+  output.info("d2 was not found. Using the bundled renderer.");
+  void vscode.window.showInformationMessage("d2t: d2 was not found. Using the bundled renderer.");
 }
 
 function offerInstall(message: string, force: boolean) {

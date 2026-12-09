@@ -11,6 +11,12 @@ export const RENDER_TIMEOUT_MS = 30_000;
 export const MAX_SVG_BYTES = 8 * 1024 * 1024;
 export const REFRESH_DEBOUNCE_MS = 300;
 
+/** The same sentence the desktop preview shows when the SVG is over the cap. */
+export function oversizedSvgMessage(bytes: number): string | undefined {
+  if (bytes <= MAX_SVG_BYTES) return undefined;
+  return `The diagram is larger than ${MAX_SVG_BYTES / 1024 / 1024} MB, so it is not previewed`;
+}
+
 const MAX_D2_FILES = 100;
 const MAX_D2_DEPTH = 16;
 
@@ -87,9 +93,8 @@ export async function renderPreview(host: Host, d2: string, cwd: string, signal?
     env: previewEnv(process.env),
   });
   if (result.ok) {
-    if (Buffer.byteLength(result.output) > MAX_SVG_BYTES) {
-      return { ok: false, message: `The diagram is larger than ${MAX_SVG_BYTES / 1024 / 1024} MB, so it is not previewed`, issues: [] };
-    }
+    const tooBig = oversizedSvgMessage(Buffer.byteLength(result.output));
+    if (tooBig) return { ok: false, message: tooBig, issues: [] };
     return { ok: true, svg: result.output };
   }
   return {
@@ -705,6 +710,7 @@ const PAGE_JS = `
 /**
  * The page never contains diagram data. The SVG arrives by message and is shown as an img with a data: URI,
  * so script inside a diagram cannot run, and the CSP allows only this page's own nonce'd style and script.
+ * WebAssembly runs in the extension host's worker, not in this page, so the page does not allow wasm-unsafe-eval or worker-src.
  * Messages carry text that is set with textContent, never as HTML. The page cannot write files: Save SVG
  * and Refresh are requests to the extension.
  */
