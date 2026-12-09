@@ -21,7 +21,7 @@ const bin = join(root, "bin", "d2t.mjs");
 
 /** SHA-256 of each example's compiled D2 before these passes existed. */
 const EXAMPLE_SHA256: Record<string, string> = {
-  "block-strings.d2t": "900e6b602d78e1ca525116448befe32a330fb5871dc23c0626871b315ae8f0e1",
+  "block-strings.d2t": "135ac3c600c79755f9da965213f0f20c96be0b09c672d768907ec75a54b408ed",
   "calc.d2t": "b427f9c82d5d395b196727f1aad7f2568c318bd00dfd110cdbf796e6db434ba6",
   "classes.d2t": "e9608ae0f799c6429ca013f97c717adf69d497b3afffaf460f474dd7a1433834",
   "compose.d2t": "8874508de301ed5c9f85e7da4cbecbc6d27b1b73747c9b0b08732611b1b42083",

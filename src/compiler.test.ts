@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -10,6 +10,34 @@ import { suggest } from "./complete.ts";
 import { REQUIRE_D2, TEST_D2 } from "./d2-bin.test-util.ts";
 import { formatWithD2 } from "./lint.ts";
 import { templateCallSpans, templateSites } from "./templates.ts";
+
+/** d2 v0.10.1 SVG with the default dagre layout. Null when d2 writes no file. */
+function dagreSvg(source: string): string | null {
+  const bin = TEST_D2;
+  if (!bin) {
+    assert.ok(!REQUIRE_D2, "D2T_REQUIRE_D2=1 but no runnable d2 was found");
+    return null;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "d2t-svg-"));
+  const file = join(dir, "in.d2");
+  writeFileSync(file, source.endsWith("\n") ? source : `${source}\n`);
+  const svg = join(dir, "out.svg");
+  const run = spawnSync(bin, [file, svg, "--pad", "0", "--theme", "0"], { encoding: "utf8" });
+  if (run.status !== 0) return null;
+  try {
+    return readFileSync(svg, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+function assertSameSvg(folded: string, unfolded: string): void {
+  const left = dagreSvg(folded);
+  const right = dagreSvg(unfolded);
+  if (!TEST_D2) return;
+  assert.equal(typeof left, "string");
+  assert.equal(left, right);
+}
 
 function validD2(source: string, name: string, render = true) {
   const bin = TEST_D2;
@@ -543,12 +571,9 @@ border <- external
   assert.match(out.d2, /style\.multiple: true/);
   assert.match(out.d2, /border: Border/);
   assert.match(out.d2, /shape: hexagon/);
-  assert.match(out.d2, /a: Second/);
-  assert.match(out.d2, /a: First/);
-  assert.match(out.d2, /style\.opacity: 0\.4/);
+  assert.match(out.d2, /a: First\na: Second \{\n  style\.opacity: 0\.4\n\}/);
   assert.match(out.d2, /external -> external\.border/);
   assert.match(out.d2, /external\.border <- external/);
-  assert.match(out.d2, /a: First\na: Second/);
   validD2(out.d2, "cascade");
 });
 
@@ -663,7 +688,7 @@ alice: {
 [[node,solo]]
 `, { banner: false });
   assert.equal(block.ok, true, JSON.stringify(block.diagnostics));
-  assert.match(block.d2, /alice \{\n  a: A\n  b: B\n\}\nalice \{\n  kid: Kid\n\}/);
+  assert.match(block.d2, /alice: \{\n  a: A\n  b: B\n  kid: Kid\n\}/);
   assert.match(block.d2, /ann: "Ann" \{\n  shape: person\n  buddy: Buddy\n\}/);
   assert.match(block.d2, /^solo\n/m);
   const paths = block.objects.map((obj) => obj.path).sort();
@@ -683,8 +708,228 @@ alice: {
   assert.ok(child);
   const renamed = renameAt(childSrc, child.offset, "alpha");
   assert.equal(renamed.ok, true);
-  if (renamed.ok) assert.match(compile(renamed.source, { banner: false }).d2, /alice \{\n  alpha: A\n\}/);
+  if (renamed.ok) assert.match(compile(renamed.source, { banner: false }).d2, /alice: \{\n  alpha: A\n\}/);
   validD2(block.d2, "template-explicit-block");
+});
+
+test("a null or a label ends a fold, and the next block is its own statement", () => {
+  const src = `a: {
+  x: 1
+}
+a: null
+a: {
+  y: 2
+}
+`;
+  const out = compile(src, { banner: false });
+  assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
+  assert.equal(out.d2, src);
+  assert.equal(out.d2.includes("null {"), false);
+  const swallowed = `a: {
+  x: 1
+}
+a: null {
+  y: 2
+}
+`;
+  assertSameSvg(out.d2, src);
+  if (TEST_D2) assert.equal(dagreSvg(swallowed), null);
+
+  const labeled = compile(`a: {\n  x: 1\n}\na: hello\na: {\n  y: 2\n}\n`, { banner: false });
+  assert.equal(labeled.d2, `a: {\n  x: 1\n}\na: hello\na: {\n  y: 2\n}\n`);
+  assertSameSvg(labeled.d2, `a: {\n  x: 1\n}\na: hello\na: {\n  y: 2\n}\n`);
+});
+
+test("a block is not folded across an edge, a comment, or another shape", () => {
+  const edge = `a: {
+  x: 1
+}
+a -> b: mid
+a: {
+  y: 2
+}
+`;
+  const out = compile(edge, { banner: false });
+  assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
+  assert.equal(out.d2, edge);
+  const moved = `a: {
+  x: 1
+  y: 2
+}
+a -> b: mid
+`;
+  assertSameSvg(out.d2, edge);
+  if (TEST_D2) assert.notEqual(dagreSvg(moved), dagreSvg(edge));
+
+  const noted = compile(`a: {\n  x: 1\n}\n# note\na: {\n  y: 2\n}\n`, { banner: false });
+  assert.equal(noted.d2, `a: {\n  x: 1\n}\n# note\na: {\n  y: 2\n}\n`);
+
+  const between = `a: {
+  x: 1
+}
+b: {
+  z: 9
+}
+a: {
+  y: 2
+}
+`;
+  const other = compile(between, { banner: false });
+  assert.equal(other.d2, between);
+  const pulled = `a: {
+  x: 1
+  y: 2
+}
+b: {
+  z: 9
+}
+`;
+  assertSameSvg(other.d2, between);
+  if (TEST_D2) assert.notEqual(dagreSvg(pulled), dagreSvg(between));
+});
+
+test("repeated template blocks keep a colon and fold only consecutive blocks", () => {
+  const src = `vars: {
+  templates: {
+    week: {
+      week[[1]]: Week [[1]] {
+        class: [week,week[[1]]]
+      }
+    }
+    sprint: {
+      sprint[[1]],: Sprint [[1]] {
+        class: [sprint; sprint[[1]]]
+        [[week,1]]
+        [[week,2]]
+        [[week,3]]
+        [[week,4]]
+      }
+    }
+    worktype: {
+      sprint[[2]],: {
+        week[[3]]: {
+          [[1]]: {class: [worktype; [[1]]]}
+        }
+      }
+    }
+  }
+}
+grid-rows: 2
+grid-gap: 0
+sprints: {
+  width: 400
+  style.stroke: transparent
+}
+[[sprint,1]]
+[[sprint,2]]
+[[worktype,dev,1,1]]
+[[worktype,dev,1,2]]
+[[worktype, qa,1,3]]
+[[worktype, qa,1,4]]
+[[worktype, planning,2,3]]
+[[worktype, planning,2,4]]
+[[worktype, cyberreview,2,2]]
+[[worktype, cyberreview,2,1]]
+`;
+  const out = compile(src, { banner: false });
+  assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
+  // sprint2 is written between the sprint shell and the worktypes, so each
+  // sprint stays two blocks. One block would walk cyberreview before planning.
+  assert.equal(out.d2.match(/^sprint1:/gm)?.length, 2);
+  assert.equal(out.d2.match(/^sprint2:/gm)?.length, 2);
+  assert.equal(out.d2.includes("sprint1 {"), false);
+  assert.equal(out.d2.includes("week1 {"), false);
+  const shell1 = out.d2.indexOf("sprint1: Sprint 1");
+  const shell2 = out.d2.indexOf("sprint2: Sprint 2");
+  const dev = out.d2.indexOf("\n    dev:");
+  assert.ok(shell1 >= 0 && shell1 < shell2 && shell2 < dev);
+  assert.match(out.d2, /week1: Week 1 \{\n    class: \[week,week1\]\n  \}/);
+  assert.match(out.d2, /sprint1: \{\n  week1: \{\n    dev: \{\n      class: \[worktype; dev\]\n    \}\n  \}\n  week2: \{\n    dev: \{\n      class: \[worktype; dev\]\n    \}\n  \}/);
+  assert.match(out.d2, /sprint2: \{\n  week3: \{\n    planning: \{\n      class: \[worktype; planning\]\n    \}\n  \}/);
+  const paths = out.objects.map((obj) => obj.path);
+  assert.equal(new Set(paths).size, paths.length);
+  assert.equal(paths.filter((path) => path === "sprint1").length, 1);
+  assert.equal(paths.filter((path) => path === "sprint1.week1").length, 1);
+  assert.ok(paths.includes("sprint1.week1.dev"));
+  assert.ok(paths.includes("sprint2.week1.cyberreview"));
+
+  const shell = (n: number) => {
+    const weeks = [1, 2, 3, 4]
+      .map((week) => `  week${week}: Week ${week} {\n    class: [week,week${week}]\n  }`)
+      .join("\n");
+    return `sprint${n}: Sprint ${n} {\n  class: [sprint; sprint${n}]\n${weeks}\n}\n`;
+  };
+  const call = (sprint: number, week: number, name: string) =>
+    `sprint${sprint}: {\n  week${week}: {\n    ${name}: {\n      class: [worktype; ${name}]\n    }\n  }\n}\n`;
+  const head = `grid-rows: 2
+grid-gap: 0
+sprints: {
+  width: 400
+  style.stroke: transparent
+}
+`;
+  const unfolded = head + shell(1) + shell(2) +
+    call(1, 1, "dev") + call(1, 2, "dev") + call(1, 3, "qa") + call(1, 4, "qa") +
+    call(2, 3, "planning") + call(2, 4, "planning") + call(2, 2, "cyberreview") + call(2, 1, "cyberreview");
+  assertSameSvg(out.d2, unfolded);
+  const merged = head +
+    `sprint1: Sprint 1 {
+  class: [sprint; sprint1]
+  week1: Week 1 {
+    class: [week,week1]
+    dev: {
+      class: [worktype; dev]
+    }
+  }
+  week2: Week 2 {
+    class: [week,week2]
+    dev: {
+      class: [worktype; dev]
+    }
+  }
+  week3: Week 3 {
+    class: [week,week3]
+    qa: {
+      class: [worktype; qa]
+    }
+  }
+  week4: Week 4 {
+    class: [week,week4]
+    qa: {
+      class: [worktype; qa]
+    }
+  }
+}
+sprint2: Sprint 2 {
+  class: [sprint; sprint2]
+  week1: Week 1 {
+    class: [week,week1]
+    cyberreview: {
+      class: [worktype; cyberreview]
+    }
+  }
+  week2: Week 2 {
+    class: [week,week2]
+    cyberreview: {
+      class: [worktype; cyberreview]
+    }
+  }
+  week3: Week 3 {
+    class: [week,week3]
+    planning: {
+      class: [worktype; planning]
+    }
+  }
+  week4: Week 4 {
+    class: [week,week4]
+    planning: {
+      class: [worktype; planning]
+    }
+  }
+}
+`;
+  if (TEST_D2) assert.notEqual(dagreSvg(merged), dagreSvg(unfolded));
+  validD2(out.d2, "calctest-sprints");
 });
 
 test("flat templates stay flat, including a vars id and two sibling shapes", () => {
@@ -1024,13 +1269,13 @@ test("a sequence branch keeps its own message", () => {
   const src = "shape: sequence-diagram\nf: {shape: edge-group {branched: true}; yes: {a -> b: Yes}; no: {a -> b: No}}\n";
   const out = compile(src);
   assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
-  assert.match(out.d2, /yes \{\n\s+a -> b: Yes\n\s+\}/);
-  assert.match(out.d2, /no \{\n\s+a -> b: No\n\s+\}/);
+  assert.match(out.d2, /yes: \{\n\s+a -> b: Yes\n\s+\}/);
+  assert.match(out.d2, /no: \{\n\s+a -> b: No\n\s+\}/);
   const yesAt = out.d2.indexOf("a -> b: Yes");
   const noAt = out.d2.indexOf("a -> b: No");
   assert.ok(yesAt >= 0 && noAt > yesAt);
-  assert.ok(out.d2.indexOf("no {") < noAt);
-  assert.ok(out.d2.indexOf("no {") > yesAt);
+  assert.ok(out.d2.indexOf("no: {") < noAt);
+  assert.ok(out.d2.indexOf("no: {") > yesAt);
   assert.equal(out.d2.includes("yes.a"), false);
   assert.equal(out.d2.includes("f.yes"), false);
   assert.equal(out.objects.find((o) => o.id === "a")?.parent, "");
@@ -1093,7 +1338,7 @@ test("a nested child with its parent's leaf is a distinct shape", () => {
   assert.equal(out.objects.find((o) => o.id === "red")?.path, "red");
   assert.equal(out.objects.find((o) => o.id === "red.red")?.path, "red.red");
   assert.equal(out.objects.find((o) => o.id === "red.red")?.parent, "red");
-  assert.match(out.d2, /red \{\n  red \{\n    shape: circle\n    label: nested\n  \}\n\}/);
+  assert.match(out.d2, /red: \{\n  red: \{\n    shape: circle\n    label: nested\n  \}\n\}/);
   assert.doesNotMatch(out.d2, /label: nested\n\}/);
   validD2(out.d2, "same-name-child");
 });
@@ -1111,7 +1356,7 @@ test("the same leaf in another container is not rewritten as an absolute path", 
   assert.equal(out.diagnostics.some((d) => d.message.includes("absolute path")), false);
   assert.equal(out.objects.find((o) => o.id === "red")?.path, "inner.red");
   assert.equal(out.objects.find((o) => o.id === "inner.inner-inner.red")?.path, "inner.inner-inner.red");
-  assert.match(out.d2, /inner-inner \{\n    red \{\n      shape: square\n    \}\n  \}/);
+  assert.match(out.d2, /inner-inner: \{\n    red: \{\n      shape: square\n    \}\n  \}/);
   assert.doesNotMatch(out.d2, /inner\.red/);
   validD2(out.d2, "scoped-leaf");
 });
@@ -1131,7 +1376,7 @@ a -> b: top
 `;
   const out = compile(src);
   assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
-  assert.match(out.d2, /inner-inner \{\n    a: A2\n    b: B2\n    a -> b: deep\n  \}/);
+  assert.match(out.d2, /inner-inner: \{\n    a: A2\n    b: B2\n    a -> b: deep\n  \}/);
   assert.match(out.d2, /a -> b: mid/);
   assert.match(out.d2, /inner\.a -> inner\.b: top/);
   assert.equal(out.d2.match(/a -> b: deep/g)?.length, 1);
@@ -1197,7 +1442,7 @@ red: { shape: square }
   assert.equal(out.objects.find((o) => o.id === "red")?.path, "inner.red");
   assert.equal(out.objects.some((o) => o.path === "red"), false);
   assert.match(out.d2, /red: circle/);
-  assert.match(out.d2, /inner\.red \{\n  shape: square\n\}/);
+  assert.match(out.d2, /inner\.red: \{\n  shape: square\n\}/);
   validD2(out.d2, "reopen-nested");
 });
 
@@ -1242,7 +1487,7 @@ f: {
 `;
   const out = compile(src);
   assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
-  assert.match(out.d2, /no \{\n\s+a -> b: No\n\s+\}/);
+  assert.match(out.d2, /no: \{\n\s+a -> b: No\n\s+\}/);
   assert.equal(out.d2.includes("f.yes"), false);
   assert.equal(out.d2.includes("yes.a"), false);
   validD2(out.d2, "seq-shape-branched");
@@ -1274,7 +1519,7 @@ seq.f.shape.branched: true
 `;
   const out = compile(seq);
   assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
-  assert.match(out.d2, /no \{\n\s+a -> b: No\n\s+\}/);
+  assert.match(out.d2, /no: \{\n\s+a -> b: No\n\s+\}/);
   assert.equal(out.d2.includes("f.yes"), false);
   validD2(out.d2, "seq-ancestor-branched");
 
@@ -1292,7 +1537,7 @@ board.seq.f.shape.branched: true
 `;
   const nested = compile(board);
   assert.equal(nested.ok, true, JSON.stringify(nested.diagnostics));
-  assert.match(nested.d2, /no \{\n\s+a -> b: No\n\s+\}/);
+  assert.match(nested.d2, /no: \{\n\s+a -> b: No\n\s+\}/);
   assert.equal(nested.d2.includes("board.seq.f.yes"), false);
   assert.equal(nested.d2.includes("f.yes"), false);
   validD2(nested.d2, "board-ancestor-branched");
@@ -1311,7 +1556,7 @@ test("a nested sequence diagram honors shape.branched", () => {
 `;
   const out = compile(src);
   assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
-  assert.match(out.d2, /no \{\n\s+a -> b: No\n\s+\}/);
+  assert.match(out.d2, /no: \{\n\s+a -> b: No\n\s+\}/);
   assert.equal(out.d2.includes("board.f.yes"), false);
   assert.equal(out.d2.includes("yes.a"), false);
   assert.equal(out.objects.find((o) => o.id === "a")?.parent, "board");

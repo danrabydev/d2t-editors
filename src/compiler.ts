@@ -11,9 +11,11 @@
  * container is a new shape whose id is its path, so `red` inside `red` is
  * `red.red`. A root key whose leaf already exists reopens that shape.
  * Connections use an existing id when one matches, and otherwise create the
- * missing shape. The compiler emits each declaration where it was written.
- * It does not fold shapes into one nested tree: declaration order is part of
- * the diagram for globs and for layout engines such as Tala.
+ * missing shape. Each shape is emitted where it was written. A later block of
+ * that same shape joins the one just before it only when no statement sits
+ * between them. A null, a label, an edge, or any other statement ends that
+ * run, and the next block is its own statement. Distinct shapes stay in the
+ * order they were written, which globs and layout engines such as Tala use.
  */
 
 import { CalcError, resolveCalc } from "./calc.ts";
@@ -2125,7 +2127,69 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
     return { text: rendered, place: escape && container.length && !seq ? "root" : "here" };
   }
 
+  const keywordLeaf = new Set([
+    "stylesheet",
+    "classes",
+    "class",
+    "style",
+    "shape",
+    "vars",
+    "layers",
+    "scenarios",
+    "steps",
+    "direction",
+    "label",
+    "icon",
+    "tooltip",
+    "link",
+    "near",
+    "width",
+    "height",
+    "constraint",
+    "grid-rows",
+    "grid-columns",
+    "grid-gap",
+  ]);
+
+  /**
+   * Join two blocks of one shape only when they are the next statement of each
+   * other. d2 walks keys in source order, so folding across an edge, a null, a
+   * label, another shape, or a keyword map moves children and can change the
+   * diagram. A comment between the blocks stays between them. A non-block
+   * (`a: null`, `a: hello`, a bare `a`) ends the run: the next block is a new
+   * statement and is not folded into the null.
+   */
+  function coalesceDecls(list: Item[]): Item[] {
+    const out: Item[] = [];
+    let open: { id: string; decl: Extract<Item, { type: "decl" }> } | null = null;
+    for (const it of list) {
+      if (it.type !== "decl") {
+        out.push(it.type === "nested" ? { ...it, items: coalesceDecls(it.items) } : it);
+        open = null;
+        continue;
+      }
+      const nested = coalesceDecls(it.items);
+      const obj = build.index.get(it.id);
+      const shapeBlock = !!obj && !keywordLeaf.has(obj.leaf) && it.items.length > 0;
+      // A leading comment is text written between the two blocks. Leave it there.
+      if (shapeBlock && open && open.id === it.id && !it.comments.trim()) {
+        if (it.hasLabel) {
+          open.decl.hasLabel = true;
+          open.decl.labelRaw = it.labelRaw;
+          open.decl.labelColumn = it.labelColumn;
+        }
+        open.decl.items = coalesceDecls([...open.decl.items, ...nested]);
+        continue;
+      }
+      const copy: Extract<Item, { type: "decl" }> = { ...it, items: nested };
+      out.push(copy);
+      open = shapeBlock ? { id: it.id, decl: copy } : null;
+    }
+    return out;
+  }
+
   function emitItems(items: Item[], indent: string, container: string[]): string[] {
+    items = coalesceDecls(items);
     const chunks: string[] = [];
     for (const it of items) {
       if (it.type === "comment") {
@@ -2190,8 +2254,13 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
     const key = (rel ?? scope).map(quoteId).join(".");
     const chunks: string[] = [];
     if (decl.comments) chunks.push(projectBlock(decl.comments, 1, indent));
+    const inner = emitItems(decl.items, `${indent}  `, scope).filter((s) => s.trim().length > 0);
     let head: string;
-    if (!decl.hasLabel) head = `${indent}${key}`;
+    // A shape block with no label is `id: { ... }`. A bare id stays `id`.
+    // Keyword maps such as `stylesheet` keep `name { ... }`, which the style pass recognizes.
+    const shape = build.index.get(decl.id);
+    const colonBlock = inner.length > 0 && !!shape && !keywordLeaf.has(shape.leaf);
+    if (!decl.hasLabel) head = colonBlock ? `${indent}${key}:` : `${indent}${key}`;
     else if (!decl.labelRaw.includes("\n")) head = `${indent}${key}: ${decl.labelRaw}`;
     else {
       const lines = decl.labelRaw.split("\n");
@@ -2204,7 +2273,6 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
       });
       head = [`${indent}${key}: ${lines[0]}`, ...rest].join("\n");
     }
-    const inner = emitItems(decl.items, `${indent}  `, scope).filter((s) => s.trim().length > 0);
     if (!inner.length) chunks.push(head);
     else chunks.push(`${head} {\n${inner.join("\n")}\n${indent}}`);
     return chunks.join("\n");
