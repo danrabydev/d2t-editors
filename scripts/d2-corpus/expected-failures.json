@@ -152,16 +152,6 @@
     "upstream": true
   },
   {
-    "id": "d2ir/board_glob_test.go:895#TestBoardGlobs/once/dotted-nested-scenario",
-    "phase": "board",
-    "reason": "Scenario `s2` is opened with the dotted key `steps.s1.scenarios`. d2 renders `steps.s1.scenarios.s2`. The board tree does not record that board."
-  },
-  {
-    "id": "d2ir/board_glob_test.go:906#TestBoardGlobs/once/dotted-nested-step",
-    "phase": "board",
-    "reason": "Step `s3` is opened with the dotted key `steps.s1.steps`. d2 renders `steps.s1.steps.s3`. The board tree does not record that board."
-  },
-  {
     "id": "d2ir/compile_test.go:235#testCompileFields/null",
     "phase": "passthrough",
     "reason": "d2t rewrites the diagram. Both renders exit without an SVG, so the bytes cannot be compared.",

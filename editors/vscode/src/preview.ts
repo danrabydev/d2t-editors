@@ -2,13 +2,13 @@ import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
-import { acceptRender, chooseBoard, emptyBoardNav, goBack, settleBoard, type BoardNavState } from "./board-nav.ts";
+import { acceptRender, chooseBoard, emptyBoardNav, goBack, navAfterTreeFailure, settleBoard, type BoardNavState } from "./board-nav.ts";
 import { boardView, parseBoardTree } from "../../../src/board-tree.ts";
 import { compile, MAX_SOURCE_BYTES } from "../../../src/compiler.ts";
 import { siblingD2css } from "../../../src/style-rules.ts";
 import type { Host } from "../../../src/host.ts";
 import { styledResult } from "../../../src/styles.ts";
-import { type D2Locator, type D2Resolution, noticeFor } from "./d2.ts";
+import { previewCannotRender, type D2Locator, type D2Resolution } from "./d2.ts";
 import {
   applyColorScheme,
   collectD2Deps,
@@ -286,13 +286,13 @@ class Panel {
     this.publishBoards(result.d2);
     const target = this.nav.target;
     if (!vscode.workspace.isTrusted) {
-      this.post({ type: "error", text: "d2t never runs d2 in Restricted Mode. Trust this workspace to preview." });
+      this.post({ type: "error", text: "d2t: the preview cannot render. d2t never runs d2 in Restricted Mode. Trust this workspace to preview." });
       return;
     }
     const found = await this.host.locator.get();
     if (signal.aborted) return;
     if (!found.ok && found.reason !== "missing") {
-      this.post({ type: "error", text: noticeFor(found).message });
+      this.post({ type: "error", text: previewCannotRender(found) });
       return;
     }
     const cwd = path.dirname(this.file);
@@ -323,7 +323,12 @@ class Panel {
     try {
       this.boards = boardView(parseBoardTree(d2));
     } catch (err) {
-      this.host.output.info(`Preview board tree: ${(err as Error).message}`);
+      const detail = err instanceof Error ? err.message : String(err);
+      this.host.output.info(`Preview board tree: ${detail}`);
+      // The tree is unreadable, so the previous target is not kept. See navAfterTreeFailure.
+      this.boards = null;
+      this.nav = navAfterTreeFailure(this.nav);
+      this.post({ type: "boards", boards: null, board: this.nav.target, canBack: this.nav.history.length > 0 });
       return;
     }
     this.nav = settleBoard(this.nav, this.boards);
@@ -398,7 +403,7 @@ export class PreviewManager implements vscode.Disposable {
       return;
     }
     if (!vscode.workspace.isTrusted) {
-      void vscode.window.showWarningMessage("d2t: the preview needs d2, and d2t never runs d2 in Restricted Mode. Trust this workspace to enable it.");
+      void vscode.window.showWarningMessage("d2t: the preview cannot render. d2t never runs d2 in Restricted Mode. Trust this workspace to preview.");
       return;
     }
     if (document.uri.scheme !== "file") {

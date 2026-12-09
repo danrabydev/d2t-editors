@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { acceptRender, chooseBoard, emptyBoardNav, goBack, settleBoard, type BoardNavNode } from "../src/board-nav.ts";
+import { acceptRender, chooseBoard, emptyBoardNav, goBack, navAfterTreeFailure, settleBoard, type BoardNavNode } from "../src/board-nav.ts";
 
 const tree: BoardNavNode = {
   target: "",
@@ -27,6 +27,12 @@ test("choosing a board records history, and back walks it", () => {
   assert.deepEqual(back, { target: "layers.night", history: [""] });
   assert.deepEqual(goBack(back, tree), { target: "", history: [] });
   assert.deepEqual(goBack(emptyBoardNav(), tree), emptyBoardNav());
+});
+
+test("an unreadable board tree returns to the root instead of keeping the previous target", () => {
+  const failed = navAfterTreeFailure({ target: "layers.night", history: ["", "layers.day"] });
+  assert.deepEqual(failed, { target: "", history: [""] });
+  assert.deepEqual(navAfterTreeFailure(emptyBoardNav()), emptyBoardNav());
 });
 
 test("a board that disappeared falls back to the root without dropping a valid history", () => {
