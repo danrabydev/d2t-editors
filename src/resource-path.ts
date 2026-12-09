@@ -157,3 +157,32 @@ export function uriBasename(resource: string): string {
   const cut = uri.path.lastIndexOf("/");
   return uri.path.slice(cut + 1);
 }
+
+function encodePath(path: string): string {
+  return path
+    .split("/")
+    .map((segment) => encodeURIComponent(segment).replace(/%3A/gi, ":"))
+    .join("/");
+}
+
+/**
+ * `file://` URI for an absolute path, a UNC path, or a URI that is already one.
+ * A drive letter keeps its colon (`file:///C:/work`). Spaces are percent-encoded.
+ * This is the workspace host's form of a shared root. The desktop host still
+ * uses Node's `pathToFileURL`.
+ */
+export function fileUriFromPath(value: string): string {
+  if (isUri(value)) return value;
+  const raw = value.replace(/\\/g, "/");
+  if (raw.startsWith("//")) {
+    const body = raw.replace(/^\/+/, "");
+    const slash = body.indexOf("/");
+    const host = encodeURIComponent(slash < 0 ? body : body.slice(0, slash));
+    const rest = slash < 0 ? "/" : body.slice(slash);
+    return `file://${host}${encodePath(rest)}`;
+  }
+  let path = raw;
+  if (/^[A-Za-z]:\//.test(path)) path = `/${path}`;
+  if (!path.startsWith("/")) path = `/${path}`;
+  return `file://${encodePath(path)}`;
+}

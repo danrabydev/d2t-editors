@@ -1,4 +1,5 @@
 import type { CompileResult, Diagnostic } from "./compiler.ts";
+import { isReadSuspend } from "./read-suspend.ts";
 import { loadImports, parseD2, resolveImportPath, type Board, type BoardModel } from "./d2-board.ts";
 import { readReasonText, readResolved, withinRoots, type Host } from "./host.ts";
 import type { ReadFile } from "./imports.ts";
@@ -71,6 +72,7 @@ export function styledResult(result: CompileResult, input: StylePassInput = {}):
   try {
     out = runStylePass(result.d2, { ...input, imports: input.imports ?? result.imports });
   } catch (err) {
+    if (isReadSuspend(err)) throw err;
     const message = err instanceof Error ? err.message : String(err);
     return {
       ...result,

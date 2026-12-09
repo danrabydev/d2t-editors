@@ -109,7 +109,11 @@ test("activation events are not ones VS Code generates itself", () => {
 
 test("manifest declares remote, virtual workspace and settings behavior", () => {
   assert.deepEqual(manifest.extensionKind, ["workspace"]);
+  assert.equal(manifest.main, "./dist/extension.js");
+  assert.equal(manifest.browser, "./dist/extension.browser.js");
   assert.equal(manifest.capabilities.virtualWorkspaces.supported, "limited");
+  assert.match(manifest.capabilities.virtualWorkspaces.description, /VS Code for the Web/);
+  assert.match(manifest.capabilities.virtualWorkspaces.description, /not available in the browser yet/);
   const prop = manifest.contributes.configuration.properties["d2t.enableForD2Files"];
   assert.equal(prop.default, false);
   assert.equal(manifest.contributes.semanticTokenTypes[0].superType, "function");

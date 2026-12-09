@@ -6,6 +6,7 @@ pack.mjs
 tsconfig*.json
 .vscode-test/**
 dist-test/**
+dist/web-suite.js
 package-lock.json
 logo.png
 **/*.ts

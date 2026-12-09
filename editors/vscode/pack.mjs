@@ -1,8 +1,11 @@
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { stageD2 } from "./scripts/stage-d2.mjs";
+
+const require = createRequire(import.meta.url);
 
 const dir = dirname(fileURLToPath(import.meta.url));
 const version = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).version;
@@ -91,12 +94,57 @@ function packageVsix() {
   return code;
 }
 
-function main() {
+/** Import and require specifiers that must not appear in the browser bundle. */
+const NODE_BUILTIN = /(?:\bfrom\s*|\brequire\s*\(\s*|\bimport\s*\(\s*|\bimport\s+)["'](?:node:)?(?:fs|path|child_process|worker_threads|os|crypto|url|module)(?:\/[^"']*)?["']/g;
+
+export function nodeBuiltinsIn(source) {
+  return [...source.matchAll(NODE_BUILTIN)].map((match) => match[0]);
+}
+
+export async function bundleBrowser() {
+  const esbuild = require("esbuild");
+  const repoSrc = join(dir, "..", "..", "src");
+  const outfile = join(dir, "dist", "extension.browser.js");
+  await esbuild.build({
+    entryPoints: [join(dir, "src", "extension.browser.ts")],
+    bundle: true,
+    platform: "browser",
+    format: "cjs",
+    target: "es2022",
+    external: ["vscode"],
+    outfile,
+    plugins: [
+      {
+        name: "browser-import-path",
+        setup(build) {
+          build.onResolve({ filter: /^(?:node:|(?:fs|path|child_process|worker_threads|os|crypto|url|module)(?:\/|$))/ }, (args) => {
+            return { errors: [{ text: `browser bundle cannot import ${args.path}` }] };
+          });
+          build.onResolve({ filter: /import-path\.ts$/ }, (args) => {
+            if (args.path.endsWith("import-path.browser.ts")) return undefined;
+            return { path: join(repoSrc, "import-path.browser.ts") };
+          });
+        },
+      },
+    ],
+  });
+  const bundled = readFileSync(outfile, "utf8");
+  const hits = nodeBuiltinsIn(bundled);
+  if (hits.length) {
+    console.error(`browser bundle imports Node built-ins:\n${hits.join("\n")}`);
+    return 1;
+  }
+  console.log("browser bundle has no Node built-ins", outfile);
+  return 0;
+}
+
+async function main() {
   for (const file of ["LICENSE", "THIRD_PARTY_NOTICES.md"]) copyFileSync(join(dir, "..", "..", file), join(dir, file));
   if (process.env.D2T_PACK_FAIL === "1") return packageVsix();
 
   // Tools come from devDependencies (npm ci). --no-install refuses to fetch anything else.
   run("npx", ["--no-install", "esbuild", "src/extension.ts", "--bundle", "--platform=node", "--format=cjs", "--external:vscode", "--external:@d2lang/d2", "--outfile=dist/extension.js"]);
+  if ((await bundleBrowser()) !== 0) return 1;
   stageD2();
 
   const listed = run("npx", ["--no-install", "vsce", "ls", "--no-dependencies"], true)
@@ -120,4 +168,14 @@ function main() {
 }
 
 const entry = process.argv[1] ? pathToFileURL(resolve(process.argv[1])).href : "";
-if (import.meta.url === entry) process.exitCode = main();
+if (import.meta.url === entry) {
+  main().then(
+    (code) => {
+      process.exitCode = code ?? 0;
+    },
+    (err) => {
+      console.error(err instanceof Error ? err.message : err);
+      process.exitCode = 1;
+    },
+  );
+}

@@ -107,19 +107,20 @@ The extension is packaged with `--no-dependencies`. The Node build of `@d2lang/d
 
 ### npm packages
 
-`editors/vscode/package.json` pins seven development packages. Their licenses, as published on the npm registry (`https://registry.npmjs.org/<name>/<version>`):
+`editors/vscode/package.json` pins eight development packages. Their licenses, as published on the npm registry (`https://registry.npmjs.org/<name>/<version>`):
 
 | Package | Version | License |
 | --- | --- | --- |
 | @types/node | 22.20.7 | MIT |
 | @types/vscode | 1.85.0 | MIT |
 | @vscode/test-electron | 3.1.0 | MIT |
+| @vscode/test-web | 0.0.81 | MIT |
 | @vscode/vsce | 4.1.1 | MIT |
 | esbuild | 0.28.2 | MIT |
 | ovsx | 1.4.0 | EPL-2.0 |
 | typescript | 7.0.2 | Apache-2.0 |
 
-`editors/vscode/package-lock.json` records 279 packages besides the lockfile root. `@d2lang/d2` 0.3.0 (MPL-2.0) is the runtime dependency. The other 278 are development-only, with the same declared licenses as before: MIT (217), Apache-2.0 (22), ISC (12), SEE LICENSE IN LICENSE.txt (10), Artistic-2.0 (5), BSD-2-Clause (3), BlueOak-1.0.0 (3), BSD-3-Clause (2), MIT OR GPL-3.0-or-later (1, jszip), EPL-2.0 (1, ovsx), MIT AND Zlib (1, pako) and 0BSD (1). Apart from the seven development packages above and `@d2lang/d2`, these are the licenses the lockfile declares; they were not checked one by one.
+`editors/vscode/package-lock.json` records 379 packages besides the lockfile root. `@d2lang/d2` 0.3.0 (MPL-2.0) is the runtime dependency. The other 378 are development-only, with the same declared licenses as before: MIT (300), Apache-2.0 (34), ISC (17), SEE LICENSE IN LICENSE.txt (10), Artistic-2.0 (5), BSD-2-Clause (3), BlueOak-1.0.0 (3), BSD-3-Clause (2), MIT OR GPL-3.0-or-later (1, jszip), EPL-2.0 (1, ovsx), MIT AND Zlib (1, pako) and 0BSD (1). Apart from the eight development packages above and `@d2lang/d2`, these are the licenses the lockfile declares; they were not checked one by one.
 
 The ten SEE LICENSE packages are `@vscode/vsce-sign` and its platform builds, which `@vscode/vsce` installs. Their Microsoft Software License Terms allow use "only with Microsoft Visual Studio, Visual Studio for Mac, Visual Studio Code, Azure DevOps, Team Foundation Server, Code Spaces and successor Microsoft products and services ... to develop and test your applications", and forbid users to "share, publish, rent or lease the software" (`LICENSE.txt` in https://registry.npmjs.org/@vscode/vsce-sign/-/vsce-sign-2.1.1.tgz).
 

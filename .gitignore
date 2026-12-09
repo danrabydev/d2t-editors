@@ -9,6 +9,7 @@ editors/vscode/THIRD_PARTY_NOTICES.md
 .cache/
 dist-test/
 .vscode-test/
+.vscode-test-web/
 editors/vscode/dist/
 *.vsix
 editors/vscode/SHA256SUMS

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- feat: VS Code for the Web compiles through the workspace file system. Highlighting, completion, rename, hover, snippets, compiler diagnostics, and .d2css format work there. Validate, .d2t format, and the preview are not available on the web yet
 - fix: a block string ends on the fence that opened it, so text after the closer is not highlighted as a string
 - fix: `.d2css` format stays fast on long lines, and unquoted values keep `//` and words
 - feat: highlight `.d2css` selectors, properties, strings, colors, numbers, and comments
