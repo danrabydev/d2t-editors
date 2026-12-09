@@ -27,6 +27,13 @@
 - docs: styles and calculations guides
 - docs: demo GIF of templates, styles, and calculations
 
+## 0.3.10
+
+- Release 0.3.9 (#34)
+- Fix block-string highlighting so the closer matches the opening fence (#35)
+- feat: compile d2t in VS Code for the Web (#36)
+- feat: render SVG on the web with the bundled D2 worker (#37)
+
 ## 0.3.9
 
 - Release 0.3.8 (#31)
