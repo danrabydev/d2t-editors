@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- fix: block strings, a continued connection, and a UTF-16 LE diagram compile the way d2 accepts them
 - ci: install extension dependencies before the unit tests, and run the web extension tests
 - feat: the preview opens the board you click, keeps it while you edit, and Back returns to the previous board
 - fix: a worker that never becomes ready is dropped, and the desktop bundled renderer inlines PNG, JPEG, GIF, and WebP from their original bytes

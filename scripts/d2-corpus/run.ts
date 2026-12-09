@@ -35,6 +35,8 @@ interface ExpectedFailure {
   id: string;
   phase: "passthrough" | "board";
   reason: string;
+  /** The pinned d2 fails the same way. The entry is a D2 or layout-engine limit, not a d2t mismatch. */
+  upstream?: boolean;
 }
 
 interface SkipFile {
@@ -890,7 +892,15 @@ function renderSummary(input: {
   }
   lines.push("### Expected failures", "");
   if (!input.expectedHits.length) lines.push("None.");
-  for (const hit of input.expectedHits) lines.push(`- \`${hit.entry.phase}\` \`${hit.entry.id}\` — ${hit.entry.reason} (${hit.detail})`);
+  const upstreamHits = input.expectedHits.filter((hit) => hit.entry.upstream).length;
+  if (input.expectedHits.length) {
+    lines.push(`${upstreamHits} of these are D2 or layout-engine limitations (\`upstream\`). The rest are d2t mismatches that are not safe to rewrite.`);
+    lines.push("");
+  }
+  for (const hit of input.expectedHits) {
+    const kind = hit.entry.upstream ? "D2 limitation" : "d2t";
+    lines.push(`- \`${hit.entry.phase}\` \`${hit.entry.id}\` — ${kind}: ${hit.entry.reason} (${hit.detail})`);
+  }
   lines.push("");
   if (input.unexpected.length) {
     lines.push("### Unexpected failures", "");

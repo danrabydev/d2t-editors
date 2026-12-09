@@ -343,14 +343,36 @@ class Parser {
     if (allowBareLeft && s[i] === "<" && s[i + 1] !== "-" && s[i + 1] !== ">" && s[i + 1] !== "*") {
       return bareLeftArrow(s, i) ? "<" : null;
     }
+    // A backslash at the end of a line continues the arrow: `--\` then `->` is `-->`.
+    const continued = (j: number): number => {
+      if (s[j] !== "\\") return j;
+      let k = j + 1;
+      if (s[k] !== "\n" && s[k] !== "\r") return j;
+      if (s[k] === "\r") k++;
+      if (s[k] === "\n") k++;
+      while (s[k] === " " || s[k] === "\t") k++;
+      return k;
+    };
     let j = i;
     const startHead = s[j] === "<" || s[j] === "*";
     if (startHead) j++;
+    j = continued(j);
     if (s[j] !== "-") return null;
-    const dashes = j;
-    while (s[j] === "-") j++;
-    const hyphens = j - dashes;
-    const endHead = s[j] === ">" || s[j] === "*";
+    let hyphens = 0;
+    while (s[j] === "-") {
+      hyphens++;
+      j++;
+      const next = continued(j);
+      if (next !== j && s[next] === "-") j = next;
+    }
+    let endHead = s[j] === ">" || s[j] === "*";
+    if (!endHead) {
+      const next = continued(j);
+      if (next !== j && (s[next] === ">" || s[next] === "*")) {
+        j = next;
+        endHead = true;
+      }
+    }
     if (endHead) j++;
     if (hyphens < 1) return null;
     // A single "-" is part of a key (`a-b`), not an arrow. `--`, `->`, `<-`, `<->`, `*--` are arrows.
@@ -395,6 +417,11 @@ class Parser {
       fences += this.s[j];
       j++;
     }
+    // `|' ... '|` and `|" ... "|` are quoted block strings. The quote is part of the fence.
+    if (this.s[j] === "'" || this.s[j] === '"') {
+      fences = this.s[j] + fences;
+      j++;
+    }
     let k = j;
     while (/[A-Za-z0-9_+-]/.test(this.s[k] ?? "")) k++;
     const nxt = this.s[k] ?? "";
@@ -426,6 +453,20 @@ class Parser {
         if (!after || after === "\n" || after === "\r" || after === "#" || after === "{") {
           this.i = p + closer.length;
           return this.s.slice(start, this.i);
+        }
+      }
+      // `|| meow` ... `yes ||`: the closer ends the line when the opener already held text.
+      if (!broke) {
+        let end = this.i;
+        while (end < this.n && this.s[end] !== "\n" && this.s[end] !== "\r") end++;
+        let tail = end;
+        while (tail > this.i && (this.s[tail - 1] === " " || this.s[tail - 1] === "\t")) tail--;
+        if (tail - this.i >= closer.length && this.s.slice(tail - closer.length, tail) === closer) {
+          const before = tail - closer.length;
+          if (before === this.i || this.s[before - 1] === " " || this.s[before - 1] === "\t") {
+            this.i = tail;
+            return this.s.slice(start, this.i);
+          }
         }
       }
       while (this.i < this.n && this.ch() !== "\n") this.i++;
@@ -1637,7 +1678,18 @@ function withCalc(result: CompileResult): CompileResult {
   }
 }
 
+/** D2 accepts a UTF-16 LE diagram. The bytes arrive as a string that starts with U+00FF U+00FE. */
+function decodeUtf16Le(source: string): string {
+  if (source.length < 4 || source.charCodeAt(0) !== 0xff || source.charCodeAt(1) !== 0xfe) return source;
+  let out = "";
+  for (let i = 2; i + 1 < source.length; i += 2) {
+    out += String.fromCharCode(source.charCodeAt(i) | (source.charCodeAt(i + 1) << 8));
+  }
+  return out.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+}
+
 export function compile(source: string, options: CompileOptions = {}): CompileResult {
+  source = decodeUtf16Le(source);
   if (source.length > MAX_SOURCE_BYTES) {
     return {
       ok: false,

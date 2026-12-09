@@ -12,7 +12,8 @@
   {
     "id": "d2compiler/compile_test.go:2839#TestCompile/reserved_icon_near_style",
     "phase": "passthrough",
-    "reason": "d2t rewrites the diagram. dagre refuses near set to another object for both the original and the rewrite, so there is no SVG to compare."
+    "reason": "d2t rewrites the diagram. dagre refuses near set to another object for both the original and the rewrite, so there is no SVG to compare.",
+    "upstream": true
   },
   {
     "id": "d2compiler/compile_test.go:3063#TestCompile/table_style",
@@ -52,7 +53,8 @@
   {
     "id": "d2compiler/compile_test.go:3807#TestCompile/icon-near-composite-together",
     "phase": "passthrough",
-    "reason": "d2t rewrites the diagram. Both renders fail while fetching the same remote image, so there is no SVG to compare."
+    "reason": "d2t rewrites the diagram. Both renders fail while fetching the same remote image, so there is no SVG to compare.",
+    "upstream": true
   },
   {
     "id": "d2compiler/compile_test.go:4277#TestCompile/var_in_vars",
@@ -72,7 +74,8 @@
   {
     "id": "d2compiler/compile_test.go:5151#testNulls/shape",
     "phase": "passthrough",
-    "reason": "d2t rewrites the diagram. Both renders exit without an SVG, so the bytes cannot be compared."
+    "reason": "d2t rewrites the diagram. Both renders exit without an SVG, so the bytes cannot be compared.",
+    "upstream": true
   },
   {
     "id": "d2compiler/compile_test.go:5172#testNulls/nested-edge",
@@ -127,22 +130,26 @@
   {
     "id": "d2compiler/compile_test.go:6762#testGlobs/default-glob-filter/3",
     "phase": "passthrough",
-    "reason": "d2t rewrites the diagram. Both renders fail while fetching the same remote image, so there is no SVG to compare."
+    "reason": "d2t rewrites the diagram. Both renders fail while fetching the same remote image, so there is no SVG to compare.",
+    "upstream": true
   },
   {
     "id": "d2compiler/compile_test.go:6952#testGlobs/suspend-shape",
     "phase": "passthrough",
-    "reason": "d2t rewrites the diagram. Both renders exit without an SVG, so the bytes cannot be compared."
+    "reason": "d2t rewrites the diagram. Both renders exit without an SVG, so the bytes cannot be compared.",
+    "upstream": true
   },
   {
     "id": "d2compiler/compile_test.go:810#TestCompile/positions",
     "phase": "passthrough",
-    "reason": "d2t rewrites the diagram. dagre refuses locked top or left for both the original and the rewrite, so there is no SVG to compare."
+    "reason": "d2t rewrites the diagram. dagre refuses locked top or left for both the original and the rewrite, so there is no SVG to compare.",
+    "upstream": true
   },
   {
     "id": "d2compiler/compile_test.go:880#TestCompile/dimensions_on_containers",
     "phase": "passthrough",
-    "reason": "d2t rewrites the diagram. dagre refuses width or height on a container for both the original and the rewrite, so there is no SVG to compare."
+    "reason": "d2t rewrites the diagram. dagre refuses width or height on a container for both the original and the rewrite, so there is no SVG to compare.",
+    "upstream": true
   },
   {
     "id": "d2ir/board_glob_test.go:895#TestBoardGlobs/once/dotted-nested-scenario",
@@ -152,22 +159,25 @@
   {
     "id": "d2ir/board_glob_test.go:906#TestBoardGlobs/once/dotted-nested-step",
     "phase": "board",
-    "reason": "This key is a glob (`*`, `**`, or a pattern such as `a*`) written inside layers, scenarios, or steps. d2 spreads it across boards. It is not a board, but the board tree records it as one, so `d2 --target` cannot find it."
+    "reason": "Step `s3` is opened with the dotted key `steps.s1.steps`. d2 renders `steps.s1.steps.s3`. The board tree does not record that board."
   },
   {
     "id": "d2ir/compile_test.go:235#testCompileFields/null",
     "phase": "passthrough",
-    "reason": "d2t rewrites the diagram. Both renders exit without an SVG, so the bytes cannot be compared."
+    "reason": "d2t rewrites the diagram. Both renders exit without an SVG, so the bytes cannot be compared.",
+    "upstream": true
   },
   {
     "id": "d2layouts/d2sequence2/sequencediagram_test.go:742#TestFixedHeightActivationClearsLaterRows",
     "phase": "passthrough",
-    "reason": "d2t rewrites the diagram. dagre refuses a connection from a container to a descendant for both the original and the rewrite, so there is no SVG to compare."
+    "reason": "d2t rewrites the diagram. dagre refuses a connection from a container to a descendant for both the original and the rewrite, so there is no SVG to compare.",
+    "upstream": true
   },
   {
     "id": "d2oracle/edit_test.go:1111#TestSet/replace_position",
     "phase": "passthrough",
-    "reason": "d2t rewrites the diagram. dagre refuses locked top or left for both the original and the rewrite, so there is no SVG to compare."
+    "reason": "d2t rewrites the diagram. dagre refuses locked top or left for both the original and the rewrite, so there is no SVG to compare.",
+    "upstream": true
   },
   {
     "id": "d2oracle/edit_test.go:1395#TestSet/var-with-label",
@@ -182,12 +192,14 @@
   {
     "id": "d2oracle/edit_test.go:2647#TestSet/nested-edge-chained/1",
     "phase": "passthrough",
-    "reason": "d2t rewrites the diagram. dagre refuses a connection from a container to a descendant for both the original and the rewrite, so there is no SVG to compare."
+    "reason": "d2t rewrites the diagram. dagre refuses a connection from a container to a descendant for both the original and the rewrite, so there is no SVG to compare.",
+    "upstream": true
   },
   {
     "id": "d2oracle/edit_test.go:2670#TestSet/nested-edge-chained/2",
     "phase": "passthrough",
-    "reason": "d2t rewrites the diagram. dagre refuses a connection from a container to a descendant for both the original and the rewrite, so there is no SVG to compare."
+    "reason": "d2t rewrites the diagram. dagre refuses a connection from a container to a descendant for both the original and the rewrite, so there is no SVG to compare.",
+    "upstream": true
   },
   {
     "id": "d2oracle/edit_test.go:2895#TestEditSequenceShapeOption/from_variable",
@@ -202,7 +214,8 @@
   {
     "id": "d2oracle/edit_test.go:3501#TestRename/near",
     "phase": "passthrough",
-    "reason": "d2t rewrites the diagram. dagre refuses near set to another object for both the original and the rewrite, so there is no SVG to compare."
+    "reason": "d2t rewrites the diagram. dagre refuses near set to another object for both the original and the rewrite, so there is no SVG to compare.",
+    "upstream": true
   },
   {
     "id": "d2oracle/edit_test.go:3599#TestRename/edges",
@@ -237,17 +250,20 @@
   {
     "id": "d2oracle/edit_test.go:4710#TestMove/invalid-near",
     "phase": "passthrough",
-    "reason": "d2t rewrites the diagram. dagre refuses near set to another object for both the original and the rewrite, so there is no SVG to compare."
+    "reason": "d2t rewrites the diagram. dagre refuses near set to another object for both the original and the rewrite, so there is no SVG to compare.",
+    "upstream": true
   },
   {
     "id": "d2oracle/edit_test.go:4734#TestMove/near",
     "phase": "passthrough",
-    "reason": "d2t rewrites the diagram. dagre refuses near set to another object for both the original and the rewrite, so there is no SVG to compare."
+    "reason": "d2t rewrites the diagram. dagre refuses near set to another object for both the original and the rewrite, so there is no SVG to compare.",
+    "upstream": true
   },
   {
     "id": "d2oracle/edit_test.go:4770#TestMove/container_near",
     "phase": "passthrough",
-    "reason": "d2t rewrites the diagram. dagre refuses near set to another object for both the original and the rewrite, so there is no SVG to compare."
+    "reason": "d2t rewrites the diagram. dagre refuses near set to another object for both the original and the rewrite, so there is no SVG to compare.",
+    "upstream": true
   },
   {
     "id": "d2oracle/edit_test.go:5181#TestMove/move_container_conflict_children",
@@ -277,27 +293,32 @@
   {
     "id": "d2oracle/edit_test.go:6807#TestDelete/delete_near",
     "phase": "passthrough",
-    "reason": "d2t rewrites the diagram. dagre refuses near set to another object for both the original and the rewrite, so there is no SVG to compare."
+    "reason": "d2t rewrites the diagram. dagre refuses near set to another object for both the original and the rewrite, so there is no SVG to compare.",
+    "upstream": true
   },
   {
     "id": "d2oracle/edit_test.go:6821#TestDelete/delete_container_of_near",
     "phase": "passthrough",
-    "reason": "d2t rewrites the diagram. dagre refuses near on `game loop.no collision` set to another object for both the original and the rewrite, so there is no SVG to compare."
+    "reason": "d2t rewrites the diagram. dagre refuses near on `game loop.no collision` set to another object for both the original and the rewrite, so there is no SVG to compare.",
+    "upstream": true
   },
   {
     "id": "d2oracle/edit_test.go:6927#TestDelete/near",
     "phase": "passthrough",
-    "reason": "d2t rewrites the diagram. dagre refuses near set to another object for both the original and the rewrite, so there is no SVG to compare."
+    "reason": "d2t rewrites the diagram. dagre refuses near set to another object for both the original and the rewrite, so there is no SVG to compare.",
+    "upstream": true
   },
   {
     "id": "d2oracle/edit_test.go:6940#TestDelete/container_near",
     "phase": "passthrough",
-    "reason": "d2t rewrites the diagram. dagre refuses near set to another object for both the original and the rewrite, so there is no SVG to compare."
+    "reason": "d2t rewrites the diagram. dagre refuses near set to another object for both the original and the rewrite, so there is no SVG to compare.",
+    "upstream": true
   },
   {
     "id": "d2oracle/edit_test.go:6964#TestDelete/multi_near",
     "phase": "passthrough",
-    "reason": "d2t rewrites the diagram. dagre refuses near set to another object for both the original and the rewrite, so there is no SVG to compare."
+    "reason": "d2t rewrites the diagram. dagre refuses near set to another object for both the original and the rewrite, so there is no SVG to compare.",
+    "upstream": true
   },
   {
     "id": "d2oracle/edit_test.go:6991#TestDelete/children_nested_conflicts",
@@ -347,7 +368,8 @@
   {
     "id": "d2oracle/edit_test.go:7783#TestDelete/left",
     "phase": "passthrough",
-    "reason": "d2t rewrites the diagram. dagre refuses locked top or left for both the original and the rewrite, so there is no SVG to compare."
+    "reason": "d2t rewrites the diagram. dagre refuses locked top or left for both the original and the rewrite, so there is no SVG to compare.",
+    "upstream": true
   },
   {
     "id": "d2oracle/edit_test.go:7814#TestDelete/conflicts_generated_continued",
@@ -392,7 +414,8 @@
   {
     "id": "d2oracle/edit_test.go:9366#TestDeleteIDDeltas/nested-height",
     "phase": "passthrough",
-    "reason": "d2t rewrites the diagram. dagre refuses width or height on a container for both the original and the rewrite, so there is no SVG to compare."
+    "reason": "d2t rewrites the diagram. dagre refuses width or height on a container for both the original and the rewrite, so there is no SVG to compare.",
+    "upstream": true
   },
   {
     "id": "d2oracle/edit_test.go:9406#TestDeleteIDDeltas/delete_container_with_conflicts",
@@ -430,28 +453,13 @@
     "reason": "d2 renders this diagram. d2t rebuilds it into a line d2 rejects as an unquoted key."
   },
   {
-    "id": "d2parser/parse_test.go:266#TestParse/block_string",
-    "phase": "passthrough",
-    "reason": "d2 accepts this block string. d2t reports that the block string is unterminated."
-  },
-  {
-    "id": "d2parser/parse_test.go:364#TestParse/edge_line_continuation",
-    "phase": "passthrough",
-    "reason": "d2 accepts a connection continued onto the next line with a backslash. d2t reports that an endpoint is missing."
-  },
-  {
     "id": "d2parser/parse_test.go:378#TestParse/field_line_continuation",
     "phase": "passthrough",
     "reason": "d2t rewrites this diagram instead of copying it through, and the SVG is not byte-identical to native d2."
   },
   {
-    "id": "d2parser/parse_test.go:429#TestParse/single_quote_block_string",
-    "phase": "passthrough",
-    "reason": "d2 accepts a block string opened with |'. d2t rewrites it so d2 reports that the block is not terminated."
-  },
-  {
     "id": "d2parser/parse_test.go:482#TestParse/utf16-input",
     "phase": "passthrough",
-    "reason": "This fixture is UTF-16 text that d2 decodes as `x -> y`. d2t does not decode it the same way, and the SVG bytes differ."
+    "reason": "d2t decodes this UTF-16 LE diagram to `x -> y`. The SVG is still not byte-identical to the picture d2 writes from the original bytes."
   }
 ]
