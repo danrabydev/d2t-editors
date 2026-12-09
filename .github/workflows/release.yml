@@ -62,6 +62,12 @@ jobs:
       - name: Install d2
         shell: bash
         run: .github/scripts/install-d2.sh
+      # The WASM-vs-CLI parity test imports @d2lang/d2 from editors/vscode/node_modules.
+      # Install that package before the suite, or the test skips and never compares.
+      - name: Install extension dependencies
+        shell: bash
+        working-directory: editors/vscode
+        run: npm ci --ignore-scripts
       - name: Tests (d2 is required)
         shell: bash
         env:
@@ -71,9 +77,7 @@ jobs:
       - name: Typecheck
         shell: bash
         working-directory: editors/vscode
-        run: |
-          npm ci --ignore-scripts
-          npm run typecheck
+        run: npm run typecheck
       - name: Bundle, vsce ls check and readme image guard
         if: runner.os == 'Linux'
         run: node editors/vscode/pack.mjs
@@ -113,6 +117,31 @@ jobs:
           else
             npm run test:host
           fi
+
+  web:
+    name: web
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - name: Install extension dependencies
+        shell: bash
+        working-directory: editors/vscode
+        run: npm ci --ignore-scripts
+      # npm ci --ignore-scripts does not run the Playwright browser install.
+      - name: Install Playwright Chromium
+        shell: bash
+        working-directory: editors/vscode
+        run: node node_modules/@playwright/browser-chromium/install.js
+      - name: Web extension tests
+        shell: bash
+        working-directory: editors/vscode
+        run: xvfb-run -a npm run test:web
 
   package:
     name: package

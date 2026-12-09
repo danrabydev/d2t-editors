@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- ci: install extension dependencies before the unit tests, and run the web extension tests
 - feat: the preview opens the board you click, keeps it while you edit, and Back returns to the previous board
 - fix: a worker that never becomes ready is dropped, and the desktop bundled renderer inlines PNG, JPEG, GIF, and WebP from their original bytes
 - fix: web preview inlines PNG, JPEG, GIF, and WebP icons as the original bytes and skips an SVG over 8 MB. A format that returns after the file changed is dropped. When d2 is missing, the sibling .d2 is written before the bundled renderer validates, and the install dialog is not shown
