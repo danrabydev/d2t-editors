@@ -39,6 +39,11 @@
 - docs: styles and calculations guides
 - docs: demo GIF of templates, styles, and calculations
 
+## 1.0.2
+
+- Release 1.0.1 (#51)
+- docs: nest template fields only with an explicit block (#52)
+
 ## 1.0.1
 
 - Release 1.0.0 (#49)
