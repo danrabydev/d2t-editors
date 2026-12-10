@@ -206,7 +206,7 @@ A selector that is only classes (`.flow`, `.flow.hot`, compared without regard t
 
 ### What a rule can write
 
-Declarations are D2 property paths and D2 values, copied as written (`style.fill: "#ffcc00"`, `${brand}`). A rule cannot set `shape` or `class`, because those are what selectors match on.
+Declarations are D2 property paths and D2 values (`style.fill: "#ffcc00"`). A value may use `${name}` or `|calc ...|`. Those are resolved while the sheet is applied, not left for D2. The name is a var from the importing diagram, or a dotted field of one (`${team.lead.name}`), with the same rules as a template hole: a missing field is an error, and a map or array has to be read through a field. A `.d2css` file may declare defaults in a top-level `vars` block. This is the one reverse cascade: a style property from a later sheet overrides an earlier sheet, but a var does the opposite. The diagram's var replaces the sheet's default, and a later sheet's default replaces an earlier sheet's. A name that neither the diagram nor a sheet defines is an error, and the message names the var and the sheet file and line. A rule cannot set `shape` or `class`, because those are what selectors match on.
 
 An author value beats a rule. A rule beats a class value. An author glob beats a rule, so a field a glob sets is left alone.
 

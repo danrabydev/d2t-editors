@@ -618,6 +618,135 @@ test("d2 folds path case, and import or selector depth cannot overflow the stack
   assert.equal(parsed.ok, false);
 });
 
+test("a sheet var is a default and the diagram replaces it", () => {
+  const dir = mkdtempSync(join(tmpdir(), "d2t-sheet-var-"));
+  const filename = join(dir, "app.d2t");
+  const source = `vars: {
+  ink: red
+  gap: 3
+  team: {
+    lead: {
+      name: Ann
+    }
+  }
+  box: {
+    __proto__: safe
+  }
+}
+x: X { shape: circle }
+`;
+  writeFileSync(filename, source);
+  writeFileSync(
+    join(dir, "app.d2css"),
+    `vars: {
+  ink: blue
+  gap: 1
+  extra: 4
+}
+circle {
+  style.fill: \${ink}
+  style.stroke-width: |calc \${gap} * 2|
+  label: \${team.lead.name}
+  tooltip: \${box.__proto__}
+  link: \${extra}
+}
+`,
+  );
+  const compiled = compile(source, { banner: false, filename, readFile });
+  const styled = styledResult(compiled, { filename, source, readFile });
+  assert.equal(styled.ok, true, JSON.stringify(styled.diagnostics));
+  assertWrite(styled.d2, "x", "style.fill", "red");
+  assertWrite(styled.d2, "x", "style.stroke-width", "6");
+  assertWrite(styled.d2, "x", "label", "Ann");
+  assertWrite(styled.d2, "x", "tooltip", "safe");
+  assertWrite(styled.d2, "x", "link", "4");
+  assert.equal((Object.prototype as { polluted?: string }).polluted, undefined);
+
+  const omitted = `vars: {\n  gap: 3\n}\nx: X { shape: circle }\n`;
+  const omittedFile = join(dir, "omit.d2t");
+  writeFileSync(omittedFile, omitted);
+  writeFileSync(join(dir, "omit.d2css"), "vars: {\n  ink: blue\n}\ncircle {\n  style.fill: ${ink}\n}\n");
+  const omittedStyled = styledResult(compile(omitted, { banner: false, filename: omittedFile, readFile }), {
+    filename: omittedFile,
+    source: omitted,
+    readFile,
+  });
+  assert.equal(omittedStyled.ok, true, JSON.stringify(omittedStyled.diagnostics));
+  assertWrite(omittedStyled.d2, "x", "style.fill", "blue");
+});
+
+test("an unknown sheet var names the var and the sheet line", () => {
+  const dir = mkdtempSync(join(tmpdir(), "d2t-sheet-miss-"));
+  const filename = join(dir, "app.d2t");
+  const source = "x: X { shape: circle }\n";
+  writeFileSync(filename, source);
+  writeFileSync(join(dir, "app.d2css"), "circle {\n  style.fill: ${missing}\n}\n");
+  const styled = styledResult(compile(source, { banner: false, filename, readFile }), { filename, source, readFile });
+  assert.equal(styled.ok, false);
+  assert.ok(
+    styled.diagnostics.some(
+      (d) => d.message.includes('Unknown var "missing"') && d.message.includes("app.d2css") && d.message.includes(":2:"),
+    ),
+    JSON.stringify(styled.diagnostics),
+  );
+});
+
+test("later sheet defaults replace earlier ones, and the diagram still wins", () => {
+  const dir = mkdtempSync(join(tmpdir(), "d2t-sheet-order-"));
+  const filename = join(dir, "app.d2t");
+  writeFileSync(join(dir, "a.d2css"), "vars: {\n  gap: 1\n}\ncircle {\n  style.opacity: ${gap}\n}\n");
+  writeFileSync(join(dir, "b.d2css"), "vars: {\n  gap: 9\n}\ncircle {\n  style.stroke-width: ${gap}\n}\n");
+  const source = "stylesheet: @a.d2css\nstylesheet: @b.d2css\nx: X { shape: circle }\n";
+  writeFileSync(filename, source);
+  const styled = styledResult(compile(source, { banner: false, filename, readFile }), { filename, source, readFile });
+  assert.equal(styled.ok, true, JSON.stringify(styled.diagnostics));
+  assertWrite(styled.d2, "x", "style.opacity", "9");
+  assertWrite(styled.d2, "x", "style.stroke-width", "9");
+
+  const owned = "vars: {\n  gap: 4\n}\nstylesheet: @a.d2css\nstylesheet: @b.d2css\nx: X { shape: circle }\n";
+  const ownedFile = join(dir, "owned.d2t");
+  writeFileSync(ownedFile, owned);
+  const ownedStyled = styledResult(compile(owned, { banner: false, filename: ownedFile, readFile }), {
+    filename: ownedFile,
+    source: owned,
+    readFile,
+  });
+  assert.equal(ownedStyled.ok, true, JSON.stringify(ownedStyled.diagnostics));
+  assertWrite(ownedStyled.d2, "x", "style.opacity", "4");
+  assertWrite(ownedStyled.d2, "x", "style.stroke-width", "4");
+});
+
+test("a sheet calc that is too long names the sheet", () => {
+  const dir = mkdtempSync(join(tmpdir(), "d2t-sheet-cap-"));
+  const filename = join(dir, "app.d2t");
+  const source = "x: X { shape: circle }\n";
+  writeFileSync(filename, source);
+  const expr = `1${" + 1".repeat(400)}`;
+  writeFileSync(join(dir, "app.d2css"), `circle {\n  style.opacity: |calc ${expr}|\n}\n`);
+  const styled = styledResult(compile(source, { banner: false, filename, readFile }), { filename, source, readFile });
+  assert.equal(styled.ok, false);
+  assert.ok(
+    styled.diagnostics.some((d) => d.message.includes("exceeds 1000") && d.message.includes("app.d2css")),
+    JSON.stringify(styled.diagnostics),
+  );
+
+  const deep = `a${".b".repeat(40)}`;
+  writeFileSync(join(dir, "deep.d2css"), `circle {\n  label: \${${deep}}\n}\n`);
+  const deepFile = join(dir, "deep.d2t");
+  const deepSource = "x: X { shape: circle }\n";
+  writeFileSync(deepFile, deepSource);
+  const deepStyled = styledResult(compile(deepSource, { banner: false, filename: deepFile, readFile }), {
+    filename: deepFile,
+    source: deepSource,
+    readFile,
+  });
+  assert.equal(deepStyled.ok, false);
+  assert.ok(
+    deepStyled.diagnostics.some((d) => d.message.includes("exceeds 32") && d.message.includes("deep.d2css")),
+    JSON.stringify(deepStyled.diagnostics),
+  );
+});
+
 test("later rules replace earlier ones in one block", () => {
   const dir = mkdtempSync(join(tmpdir(), "d2t-last-"));
   writeFileSync(join(dir, "a.d2css"), "circle { style.fill: red }\ncircle { style.fill: blue }\n");

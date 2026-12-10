@@ -148,6 +148,8 @@ circle {
 
 In `.d2css`, `#` plus a space, or `#` at the end of a line, is a comment. `#id` is a selector. Quote a selector in a `stylesheet` block when it contains `#`, spaces, or an arrow.
 
+A sheet value may be `${name}` or `|calc ...|`. The name is a var from the importing diagram, including a dotted field such as `${team.lead.name}`. A top-level `vars` block in the sheet is only a default. This is the reverse of a style property: the diagram's var replaces the sheet, and a later sheet's default replaces an earlier one. A name nobody defined is an error that names the var and the sheet file and line.
+
 ### Selectors
 
 A shape word matches `shape:`. `sql_table` and `sql-table` are the same shape.
