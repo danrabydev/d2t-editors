@@ -308,11 +308,9 @@ export function formatCalcValue(value: CalcValue | undefined): string {
   }
   if (value.type === "duration") return `${formatNumber(value.amount)}${value.unit}`;
   if (value.type === "rate") return `${formatNumber(value.amount)}/s`;
-  if (value.type === "array" || value.type === "map") {
-    const article = value.type === "array" ? "an" : "a";
-    throw new CalcError(`[[${value.path}]] is ${article} ${value.type}; compare a field or use it alone`);
-  }
-  return quoteD2(value.hex);
+  if (value.type === "color") return quoteD2(value.hex);
+  const article = value.type === "array" ? "an" : "a";
+  throw new CalcError(`[[${value.path}]] is ${article} ${value.type}; compare a field or use it alone`);
 }
 
 export function tokenize(src: string): Token[] {
