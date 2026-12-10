@@ -25,25 +25,32 @@
 - Open the preview board you click (#40)
 
 ### Fixed
-- Board, preview, font, and TALA fallback fixes (#43, #44, #45)
+- Accept D2 block strings, continued arrows, and UTF-16 (#43)
+- Nested boards, preview errors, and font names, and a TALA fallback (#44, #45)
 - Pin minimatch 11.0.12 and drop the Marketplace preview flag (#46, #47)
 
 ## 0.3.10
 ### Added
-- Compile and render SVG in VS Code for the Web (#36, #37)
+- Compile d2t in VS Code for the Web and render SVG with the bundled worker (#36, #37)
 
-### Changed
-- Block-string highlighting closes on the fence that opened it (#35)
+### Fixed
+- End block-string highlighting on the matching fence (#35)
 
 ## 0.3.9
 ### Changed
 - Highlight and format .d2css, and add file icons (#32)
 
 ## 0.3.8
+### Added
+- Render SVG with bundled D2 when the d2 binary cannot start (#29)
+
+### Fixed
+- Scope repeated shape names and create missing endpoints (#25)
+
 ### Changed
-- Board tree, scoped names, missing endpoints, and SVG without d2 (#24, #25, #29)
-- Sequence edges stay on the diagram's actors (#28)
-- Corpus passthrough and board-tree mismatches (#30)
+- Show a board tree in the d2t preview (#24)
+- Keep sequence-diagram edges on the diagram's actors (#28)
+- Fix D2 corpus passthrough and board-tree mismatches (#30)
 
 ## 0.3.7
 ### Added
@@ -55,7 +62,7 @@
 
 ## 0.3.5
 ### Fixed
-- Style pass hang, relative #id, and $#id (#17)
+- Stop the style pass hanging on a stray } (#17)
 
 ## 0.3.4
 ### Added

@@ -31,27 +31,33 @@ releases:
       - kind: added
         text: "Open the preview board you click (#40)"
       - kind: fixed
-        text: "Board, preview, font, and TALA fallback fixes (#43, #44, #45)"
+        text: "Accept D2 block strings, continued arrows, and UTF-16 (#43)"
+      - kind: fixed
+        text: "Nested boards, preview errors, and font names, and a TALA fallback (#44, #45)"
       - kind: fixed
         text: "Pin minimatch 11.0.12 and drop the Marketplace preview flag (#46, #47)"
   - version: "0.3.10"
     changes:
       - kind: added
-        text: "Compile and render SVG in VS Code for the Web (#36, #37)"
-      - kind: changed
-        text: "Block-string highlighting closes on the fence that opened it (#35)"
+        text: "Compile d2t in VS Code for the Web and render SVG with the bundled worker (#36, #37)"
+      - kind: fixed
+        text: "End block-string highlighting on the matching fence (#35)"
   - version: "0.3.9"
     changes:
       - kind: changed
         text: "Highlight and format .d2css, and add file icons (#32)"
   - version: "0.3.8"
     changes:
+      - kind: added
+        text: "Render SVG with bundled D2 when the d2 binary cannot start (#29)"
+      - kind: fixed
+        text: "Scope repeated shape names and create missing endpoints (#25)"
       - kind: changed
-        text: "Board tree, scoped names, missing endpoints, and SVG without d2 (#24, #25, #29)"
+        text: "Show a board tree in the d2t preview (#24)"
       - kind: changed
-        text: "Sequence edges stay on the diagram's actors (#28)"
+        text: "Keep sequence-diagram edges on the diagram's actors (#28)"
       - kind: changed
-        text: "Corpus passthrough and board-tree mismatches (#30)"
+        text: "Fix D2 corpus passthrough and board-tree mismatches (#30)"
   - version: "0.3.7"
     changes:
       - kind: added
@@ -63,7 +69,7 @@ releases:
   - version: "0.3.5"
     changes:
       - kind: fixed
-        text: "Style pass hang, relative #id, and $#id (#17)"
+        text: "Stop the style pass hanging on a stray } (#17)"
   - version: "0.3.4"
     changes:
       - kind: added
