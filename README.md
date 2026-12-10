@@ -43,11 +43,33 @@ box: {
 
 Arguments follow the name. `[[link,api,db,"reads"]]` passes three positional arguments, which the template body uses as `[[1]]`, `[[2]]`, and `[[3]]`. A quoted argument keeps its quotes unless the hole itself is inside a string, so an edge label is written `"[[3]]"`. Placeholders are not expanded inside comments or block strings, except a `|calc` expression, which is filled in before it runs.
 
-A template can name those parameters: `step-slot(from, to, col, row=0): { ... [[from]] ... }`. The body accepts the name or the number (`[[1]]` is `from`). A call passes them in order, or as `from:a` when the template declares names. `row` is `0` when the call omits it. `Unknown parameter [[x]] in "step-slot"` means that name is not declared. `Missing parameter [[from]]` means a declared name has no argument and no default. A template without `(...)` is unchanged, so `[[t, from:a]]` still passes the text `from:a`.
+A template can name those parameters: `step-slot(from, to, col, row=0): { ... [[from]] ... }`. The body accepts the name or the number (`[[1]]` is `from`). A call passes them in order, or as `from:a` when the template declares names. `row` is `0` when the call omits it. A parameter may be a map or an array, passed as `[[t.lead]]`, and the body reads `[[lead.name]]` or loops over it. `Unknown parameter [[x]] in "step-slot"` means that name is not declared. `Missing parameter [[from]]` means a declared name has no argument and no default. A template without `(...)` is unchanged, so `[[t, from:a]]` still passes the text `from:a`.
 
-`[[for item, i in steps]]` repeats the block up to `[[end]]` once per value of an array in `vars` (`steps: [a; b; c]`). The index name is optional (`[[for item in steps]]`). `[[item]]` and `[[i]]` are those bindings; a loop name shadows a template parameter, and an inner loop shadows an outer one. `i` starts at 0. The array can be written in the header (`[[for item in [a; b; c]]]`). Inside `|md` or any other block string, `[[item]]` and `[[end]]` stay as text, the same way a template parameter stays text there. `|calc` is the exception: the item and the index are filled in before the expression runs. A loop can sit at the top of the file, inside a shape, or inside a template, and a template call can sit inside the loop. `left: |calc ${slotWidth} * [[i]]|` uses the index in a calc. A loop stops at 1000 values, nesting stops at 8, and the file stops at 10000 expansions or 1000000 bytes. `Unknown loop variable [[steps]]` means that name is not an array in `vars`. An unclosed `[[for]]` and a stray `[[end]]` name the line in the `.d2t` file.
+`[[for item, i in steps]]` repeats the block up to `[[end]]` once per value of an array in `vars` (`steps: [a; b; c]`). The index name is optional (`[[for item in steps]]`). `[[item]]` and `[[i]]` are those bindings; a loop name shadows a template parameter, and an inner loop shadows an outer one. `i` starts at 0. The array can be written in the header (`[[for item in [a; b; c]]]`). The array may hold maps. `[[item.name]]` reads a field, `[[for m in t.members]]` loops over a nested array, and an inner loop still sees the outer binding (`[[t.name]]` inside the `m` loop). `[[row.0]]` reads the first element of an array. A path is at most 32 names deep. Writing a map or an array itself, as `[[t.lead]]`, is an error on that line. `Unknown key [[item.nope]]` means that field is not there. Inside `|md` or any other block string, `[[item]]` and `[[end]]` stay as text, the same way a template parameter stays text there. `|calc` is the exception: the item and the index are filled in before the expression runs, including `[[m.age]]`. A loop can sit at the top of the file, inside a shape, or inside a template, and a template call can sit inside the loop. `left: |calc ${slotWidth} * [[i]]|` uses the index in a calc. A loop stops at 1000 values, nesting stops at 8, and the file stops at 10000 expansions or 1000000 bytes. `Unknown loop variable [[steps]]` means that name is not an array in `vars`. An unclosed `[[for]]` and a stray `[[end]]` name the line in the `.d2t` file.
 
-`[[if cond]]` keeps one branch, with optional `[[elsif cond]]` and `[[else]]`, closed by `[[end]]`. It works anywhere a loop works, including inside a loop and inside a template. A loop binding shadows a template parameter, which shadows a var. `cond` is a calc expression (`[[if i == 0]]`, `[[if "230" + 1 > 200]]`), so a bare name is that binding or var and not a color. Inside `|md` or any other block string, and inside a quoted string, `[[if]]`, `[[elsif]]`, `[[else]]`, `[[end]]`, and `[[for]]` stay as text. A template hole in that quoted string is still filled. An unclosed `[[if]]`, a stray `[[elsif]]` or `[[else]]`, an `[[elsif]]` after `[[else]]`, a second `[[else]]`, and a bad expression name the line in the `.d2t` file. An `[[if]]` counts toward the same depth, expansion, and byte caps as a template or a loop. The loop-only cap of 8 does not count `[[if]]`.
+<!-- example: nested-teams contains=Ann|Bo|go -->
+```d2t
+vars: {
+  teams: [{name: Core; lead: {name: Ann}; members: [{name: Bo; skills: [go; ts]}]}]
+  templates: {
+    who(lead): {
+      label: [[lead.name]]
+    }
+  }
+}
+[[for t in teams]]
+[[t.name]]: {
+  [[who, [[t.lead]]]]
+  [[for m in t.members]]
+  [[for s in m.skills]]
+  [[m.name]] -> skill: [[s]]
+  [[end]]
+  [[end]]
+}
+[[end]]
+```
+
+`[[if cond]]` keeps one branch, with optional `[[elsif cond]]` and `[[else]]`, closed by `[[end]]`. It works anywhere a loop works, including inside a loop and inside a template. A loop binding shadows a template parameter, which shadows a var. `cond` is a calc expression (`[[if i == 0]]`, `[[if t.lead.name == "Ann"]]`, `[[if "230" + 1 > 200]]`), so a bare name is that binding or var and not a color. A missing name, and a missing field on a map that does exist, are both falsy. Reading a field of a scalar, such as `t.name.foo` when `name` is text, is an error on that line. Inside `|md` or any other block string, and inside a quoted string, `[[if]]`, `[[elsif]]`, `[[else]]`, `[[end]]`, and `[[for]]` stay as text. A template hole in that quoted string is still filled. An unclosed `[[if]]`, a stray `[[elsif]]` or `[[else]]`, an `[[elsif]]` after `[[else]]`, a second `[[else]]`, and a bad expression name the line in the `.d2t` file. An `[[if]]` counts toward the same depth, expansion, and byte caps as a template or a loop. The loop-only cap of 8 does not count `[[if]]`.
 
 `[[me]]` is legal D2, so `d2 fmt` leaves it alone. `{{me}}` is not, because `{` opens a map.
 

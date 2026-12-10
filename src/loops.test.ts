@@ -98,13 +98,53 @@ test("loop errors name the variable and the line", () => {
   assert.equal(end?.line, 2);
 });
 
-test("a loop refuses an array of maps and stops at the iteration cap", () => {
-  const maps = compiled(`vars: {\n  steps: [{ a: 1 }; { b: 2 }]\n}\n[[for item in steps]]\n[[item]]\n[[end]]\n`);
-  assert.ok(maps.diagnostics.some((d) => d.message === "Loop variable [[steps]] is an array of maps"));
+test("a loop reads fields of maps, including three levels and an index", () => {
+  const out = compiled(`vars: {
+  teams: [{name: Core; lead: {name: Ann}; members: [{name: Bo; skills: [go; ts]}; {name: Cy; skills: [rs]}]}]
+}
+[[for t in teams]]
+[[for m in t.members]]
+[[for s in m.skills]]
+[[t.name]] [[m.name]] [[s]]
+[[end]]
+[[end]]
+[[t.lead.name]]
+[[end]]
+[[for row in [[a; b]; [c]]]]
+[[row.0]]
+[[end]]
+`);
+  assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
+  assert.match(out.d2, /Core Bo go/);
+  assert.match(out.d2, /Core Bo ts/);
+  assert.match(out.d2, /Core Cy rs/);
+  assert.match(out.d2, /Ann/);
+  assert.match(out.d2, /\na\n/);
+  assert.match(out.d2, /\nc\n/);
+});
 
+test("a map written as a value, an unknown key, and a non-array are errors", () => {
+  const maps = compiled(`vars: {\n  steps: [{ a: 1 }]\n}\n[[for item in steps]]\n[[item]]\n[[end]]\n`);
+  assert.ok(maps.diagnostics.some((d) => d.message === "[[item]] is a map" && d.line === 5));
+
+  const missing = compiled(`vars: {\n  steps: [{ a: 1 }]\n}\n[[for item in steps]]\n[[item.nope]]\n[[end]]\n`);
+  assert.ok(missing.diagnostics.some((d) => d.message === "Unknown key [[item.nope]]"));
+
+  const scalar = compiled(`vars: {\n  n: 1\n}\n[[for item in n]]\n[[item]]\n[[end]]\n`);
+  assert.ok(scalar.diagnostics.some((d) => d.message === "Loop variable [[n]] is not an array"));
+});
+
+test("a loop stops at the iteration cap", () => {
   const many = `vars: {\n  steps: [${Array.from({ length: 1001 }, (_, i) => `n${i}`).join("; ")}]\n}\n[[for item in steps]]\n[[item]]\n[[end]]\n`;
   const capped = compiled(many);
   assert.ok(capped.diagnostics.some((d) => d.message === "Loop exceeds 1000 iterations"));
+});
+
+test("__proto__ is an ordinary map key", () => {
+  const out = compiled(`[[for item in [{__proto__: {polluted: yes}; name: ok}]]]\n[[item.__proto__.polluted]] [[item.name]]\n[[end]]\n`);
+  assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
+  assert.match(out.d2, /yes ok/);
+  assert.equal(({} as { polluted?: string }).polluted, undefined);
 });
 
 test("loop nesting stops at 8 and is reported once", () => {

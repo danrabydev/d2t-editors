@@ -403,6 +403,18 @@ test("a calc template argument closes before a comma or ]]", () => {
   assert.match(kept, /n: 10/);
 });
 
+test("calc fills a dotted loop path", () => {
+  const out = compile(`vars: {
+  people: [{age: 4}]
+}
+[[for m in people]]
+n: |calc [[m.age]] * 2|
+[[end]]
+`, { banner: false });
+  assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
+  assert.match(out.d2, /n: 8/);
+});
+
 test("a calc string result is capped and the error names the var", () => {
   const seed = "a".repeat(1001);
   const out = compile(`vars: {\n  seed: "${seed}"\n  v1: |calc \${seed}|\n}\n`, { banner: false });

@@ -1,6 +1,7 @@
 import { blockStringEnd } from "./block-closer.ts";
+import { parseValueAt, readPath, scalarData, type DataValue } from "./data.ts";
 
-/** Loop syntax consumed while templates expand. Arrays of maps are refused. */
+/** Loop syntax consumed while templates expand. */
 
 export const MAX_LOOP_ITERS = 1000;
 export const MAX_LOOP_NEST = 8;
@@ -9,10 +10,9 @@ export const MAX_LOOP_BYTES = 1_000_000;
 
 const IDENT = /^[A-Za-z_][A-Za-z0-9_-]*/;
 
-export interface ArrayVar {
+export interface StoredVar {
   name: string;
-  /** Null when the value is an array of maps, which v1 does not iterate. */
-  items: string[] | null;
+  value: DataValue;
   /** Container that owns the vars block. The whole file for a root vars. */
   start: number;
   end: number;
@@ -21,26 +21,24 @@ export interface ArrayVar {
 export interface LoopForm {
   item: string;
   index: string | null;
-  /** Variable name, when the header is not a literal array. */
+  /** Variable or dotted path, when the header is not a literal array. */
   variable: string | null;
   /** Literal elements, when the header is `[a; b; c]`. */
-  literal: string[] | null;
-  /** The header array is an array of maps. */
-  literalMap: boolean;
+  literal: DataValue[] | null;
   headerAt: number;
   bodyStart: number;
   bodyEnd: number;
   end: number;
 }
 
-export function collectArrayVars(source: string): ArrayVar[] {
-  const out: ArrayVar[] = [];
+export function collectVars(source: string): StoredVar[] {
+  const out: StoredVar[] = [];
   walkContainers(source, 0, source.length, 0, source.length, out);
   return out;
 }
 
-export function lookupArray(vars: ArrayVar[], name: string, offset: number): ArrayVar | undefined {
-  let found: ArrayVar | undefined;
+export function lookupVar(vars: StoredVar[], name: string, offset: number): StoredVar | undefined {
+  let found: StoredVar | undefined;
   for (const item of vars) {
     if (item.name !== name || offset < item.start || offset >= item.end) continue;
     if (!found || item.end - item.start < found.end - found.start) found = item;
@@ -65,18 +63,16 @@ export function readLoop(source: string, at: number): LoopForm | null {
   if (!isKeyword(source, i, "in")) return null;
   i = skipHspace(source, i + 2);
   let variable: string | null = null;
-  let literal: string[] | null = null;
-  let literalMap = false;
+  let literal: DataValue[] | null = null;
   if (source[i] === "[") {
-    const list = parseList(source, i);
-    if (!list) return null;
-    literalMap = list.map;
-    literal = list.items;
+    const list = parseValueAt(source, i);
+    if (!list || list.value.type !== "array") return null;
+    literal = list.value.items;
     i = list.end;
   } else {
-    const name = readIdent(source, i);
+    const name = readPath(source, i);
     if (!name) return null;
-    variable = name.name;
+    variable = name.path;
     i = name.end;
   }
   i = skipHspace(source, i);
@@ -89,7 +85,6 @@ export function readLoop(source: string, at: number): LoopForm | null {
     index,
     variable,
     literal,
-    literalMap,
     headerAt: at,
     bodyStart,
     bodyEnd: close.body,
@@ -303,7 +298,7 @@ function walkContainers(
   to: number,
   containerStart: number,
   containerEnd: number,
-  out: ArrayVar[],
+  out: StoredVar[],
 ) {
   let i = from;
   while (i < to) {
@@ -334,7 +329,7 @@ function walkContainers(
   }
 }
 
-function readVarsArrays(source: string, open: number, containerStart: number, containerEnd: number, out: ArrayVar[]) {
+function readVarsArrays(source: string, open: number, containerStart: number, containerEnd: number, out: StoredVar[]) {
   const end = matchBrace(source, open);
   let i = open + 1;
   while (i < end - 1) {
@@ -362,79 +357,29 @@ function readVarsArrays(source: string, open: number, containerStart: number, co
     }
     i = skipHspace(source, key.end);
     if (source[i] === ":") i = skipHspace(source, i + 1);
-    if (source[i] === "[") {
-      const list = parseList(source, i);
-      if (list) {
-        out.push({
-          name: key.name,
-          items: list.map ? null : list.items,
-          start: containerStart,
-          end: containerEnd,
-        });
-        i = list.end;
-        continue;
-      }
-    }
-    if (source[i] === "{") {
-      readVarsArrays(source, i, containerStart, containerEnd, out);
-      i = matchBrace(source, i);
+    const nested = parseValueAt(source, i);
+    if (nested) {
+      out.push({ name: key.name, value: nested.value, start: containerStart, end: containerEnd });
+      i = nested.end;
       continue;
     }
-    i++;
+    const raw = readScalar(source, i);
+    if (raw.raw) out.push({ name: key.name, value: scalarData(raw.raw), start: containerStart, end: containerEnd });
+    i = raw.end > i ? raw.end : i + 1;
   }
 }
 
-function parseList(source: string, open: number): { items: string[]; map: boolean; end: number } | null {
-  if (source[open] !== "[") return null;
-  let i = open + 1;
-  let current = "";
-  const items: string[] = [];
-  let map = false;
-  const push = () => {
-    const text = current.trim();
-    current = "";
-    if (!text) return;
-    if (text.startsWith("{")) map = true;
-    items.push(text);
-  };
-  while (i < source.length) {
-    const c = source[i];
-    if (c === "#") {
-      push();
-      while (i < source.length && source[i] !== "\n") i++;
+function readScalar(source: string, i: number): { raw: string; end: number } {
+  const start = i;
+  while (i < source.length && source[i] !== "\n" && source[i] !== "\r" && source[i] !== ";" && source[i] !== "}") {
+    if (source[i] === '"' || source[i] === "'") {
+      i = endQuote(source, i);
       continue;
     }
-    if (c === '"' || c === "'") {
-      const end = endQuote(source, i);
-      current += source.slice(i, end);
-      i = end;
-      continue;
-    }
-    if (c === "[") {
-      const nested = matchPair(source, i, "[", "]");
-      current += source.slice(i, nested);
-      i = nested;
-      continue;
-    }
-    if (c === "{") {
-      const nested = matchPair(source, i, "{", "}");
-      current += source.slice(i, nested);
-      i = nested;
-      continue;
-    }
-    if (c === "]" ) {
-      push();
-      return { items, map, end: i + 1 };
-    }
-    if (c === ";" || c === "\n") {
-      push();
-      i++;
-      continue;
-    }
-    current += c;
+    if (source[i] === "#") break;
     i++;
   }
-  return null;
+  return { raw: source.slice(start, i).trim(), end: i };
 }
 
 function findEnd(source: string, from: number): { body: number; end: number } | null {

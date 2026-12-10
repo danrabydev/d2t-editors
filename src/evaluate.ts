@@ -409,8 +409,13 @@ export function tokenize(src: string): Token[] {
     if (isIdentStart(c)) {
       let j = i + 1;
       while (isIdentPart(src[j] ?? "")) j++;
+      while (src[j] === "." && (isIdentStart(src[j + 1] ?? "") || isDigit(src[j + 1] ?? ""))) {
+        j++;
+        if (isDigit(src[j] ?? "")) while (isDigit(src[j] ?? "")) j++;
+        else while (isIdentPart(src[j] ?? "")) j++;
+      }
       const text = src.slice(i, j);
-      if (text === "true" || text === "false") {
+      if (!text.includes(".") && (text === "true" || text === "false")) {
         tokens.push({ kind: "boolean", pos, end: j, text, bool: text === "true" });
       } else tokens.push({ kind: "name", pos, end: j, text });
       i = j;

@@ -144,6 +144,31 @@ box: {
   assert.equal(out.includes("quiet"), false);
 });
 
+test("a condition reads a dotted path and a missing key is falsy", () => {
+  const out = d2(`vars: {
+  teams: [{name: Core; lead: {name: Ann}; age: 4}]
+}
+[[for t in teams]]
+[[if t.lead.name == "Ann"]]
+yes
+[[elsif t.missing]]
+no
+[[end]]
+[[if t.age > 3]]
+older
+[[end]]
+[[end]]
+`);
+  assert.match(out, /yes/);
+  assert.match(out, /older/);
+  assert.equal(out.includes("no"), false);
+
+  const scalar = compiled(`vars: {\n  teams: [{name: Ann}]\n}\n[[for t in teams]]\n[[if t.name.foo]]\nx\n[[end]]\n[[end]]\n`);
+  const hit = scalar.diagnostics.find((d) => d.message === "Bad condition: [[t.name.foo]] is a scalar");
+  assert.ok(hit, JSON.stringify(scalar.diagnostics));
+  assert.equal(hit?.line, 5);
+});
+
 test("structural markers inside a quoted string stay text", () => {
   const out = d2(`vars: {
   templates: {
