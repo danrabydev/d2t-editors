@@ -99,6 +99,18 @@ test("a command that overflows its output buffer names that error", () => {
   });
   assert.match(message, /gh api repos\/danrabydev\/d2t-editors\/pulls failed/);
   assert.match(message, /ENOBUFS/);
+
+  const marker = "TAIL-MARKER";
+  const stream = `${"x".repeat(5000)}${marker}`;
+  const capped = commandFailure("gh", ["api", "repos/danrabydev/d2t-editors/pulls"], {
+    error: { code: "ENOBUFS", message: "spawnSync gh ENOBUFS" },
+    stdout: stream,
+    stderr: stream,
+  });
+  assert.match(capped, /ENOBUFS/);
+  assert.equal(capped.includes(marker), false);
+  assert.equal((capped.match(/truncated \d+ characters/g) ?? []).length, 2);
+  assert.ok(capped.length < 4096 * 2 + 400, String(capped.length));
 });
 
 test("version replacement touches only the root package version fields", () => {

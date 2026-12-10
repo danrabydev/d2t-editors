@@ -141,6 +141,14 @@ export function replaceRootVersion(text: string, from: string, to: string, times
 
 /** Larger than one page of pull requests, and larger than spawnSync's 1 MiB default. */
 const MAX_COMMAND_BUFFER = 64 * 1024 * 1024;
+/** How much of each stream is copied into a thrown error. The rest is not logged. */
+const FAILURE_DETAIL_CAP = 4096;
+
+function capDetail(text: string): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= FAILURE_DETAIL_CAP) return trimmed;
+  return `${trimmed.slice(0, FAILURE_DETAIL_CAP)}\n… truncated ${trimmed.length - FAILURE_DETAIL_CAP} characters`;
+}
 
 export function commandFailure(
   command: string,
@@ -149,7 +157,7 @@ export function commandFailure(
 ): string {
   const error = result.error;
   const named = error ? `${error.code || error.name || "Error"}: ${error.message ?? ""}`.trim() : "";
-  const detail = [named, result.stderr ?? "", result.stdout ?? ""].map((part) => part.trim()).filter(Boolean).join("\n");
+  const detail = [named, capDetail(result.stderr ?? ""), capDetail(result.stdout ?? "")].filter(Boolean).join("\n");
   return `${command} ${args.join(" ")} failed: ${detail || "unknown error"}`;
 }
 
