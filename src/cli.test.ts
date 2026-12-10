@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -107,10 +107,32 @@ test("watch picks up a new .d2t and a later edit", async () => {
   child.kill("SIGTERM");
 });
 
-test("layout other than dagre or elk is refused", () => {
-  const result = run(["compile", "--layout", "tala"]);
+test("layout other than dagre, elk, or tala is refused", () => {
+  const result = run(["compile", "--layout", "dot"]);
   assert.equal(result.status, 2);
-  assert.match(result.stderr, /dagre or elk/);
+  assert.match(result.stderr, /dagre, elk, or tala/);
+});
+
+test("--layout tala is accepted and passed to d2", { skip: process.platform === "win32" }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "d2t-tala-"));
+  const log = join(dir, "args");
+  const d2 = join(dir, "d2");
+  writeFileSync(
+    d2,
+    `#!/bin/sh
+printf '%s\\n' "$@" >> ${JSON.stringify(log)}
+case "$1" in
+  --version) echo v0.11.0 ;;
+  validate) exit 0 ;;
+esac
+exit 0
+`,
+  );
+  chmodSync(d2, 0o755);
+  writeFileSync(join(dir, "app.d2t"), "a -> b -> c\n");
+  const result = run(["compile", join(dir, "app.d2t"), "--no-banner", "--render", "--layout", "tala"], dir, { D2_BIN: d2 });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(readFileSync(log, "utf8"), /--layout\ntala\n/);
 });
 
 test("a file outside the input root is not written through --out", () => {

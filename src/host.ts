@@ -120,7 +120,7 @@ export interface RenderRequest {
   cwd?: string;
   /** Board `--target`. The empty string is the root board. */
   target?: string;
-  /** Offline layout (`dagre` or `elk`). The caller has already rejected other names. */
+  /** Offline layout (`dagre`, `elk`, or `tala`). The caller has already rejected other names. */
   layout?: string;
   /** `.d2` path on disk. Set together with `outputFile` for CLI `--render`. */
   inputFile?: string;

@@ -13,7 +13,7 @@
   "skip": [
     {
       "path": "d2layouts/d2talalayout/",
-      "reason": "TALA layout tests are excluded. d2 0.11.0 includes TALA, but d2t does not run it: the CLI rejects --layout tala, and the bundled renderer rewrites it to dagre."
+      "reason": "These are Go tests of TALA's layout internals. This corpus runs D2 language inputs through d2t, not that Go harness. TALA itself is in the d2 0.11.0 binary and in the bundled renderer."
     },
     {
       "path": "docs/",

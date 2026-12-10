@@ -17,7 +17,6 @@ import { PreviewManager } from "./preview.ts";
 import { renderPreview } from "./preview-core.ts";
 import { createVsCodeHost } from "../../../src/host-vscode.ts";
 import { loadSnippets, snippetBody, typedPrefix, type SnippetDef } from "./snippets.ts";
-import { TALA_FALLBACK_MESSAGE } from "../../../src/render-wasm.ts";
 import { D2Locator, INSTALL_ACTION, INSTALL_URL, MIN_TESTED, SET_PATH_ACTION, binaryRequiredNotice, noticeFor, previewCannotRender, type D2Notice, type D2Resolution } from "./d2.ts";
 import { loadBundledD2 } from "./d2-wasm.ts";
 import { formatD2css } from "./format-d2css.ts";
@@ -341,7 +340,6 @@ function extensionHost(overlay?: { path: string; text: string }): Host {
       else if (level === "warn") {
         output.warn(message);
         if (message.startsWith("Installed d2 is ")) showVersionMismatch(message);
-        if (message === TALA_FALLBACK_MESSAGE) noteTalaFallback();
       } else output.info(message);
     },
     resolveBinary: async () => {
@@ -786,15 +784,6 @@ function showVersionMismatch(message: string) {
   if (versionMismatchShown) return;
   versionMismatchShown = true;
   void vscode.window.showWarningMessage(`d2t: ${message}`);
-}
-
-let talaFallbackShown = false;
-
-/** One note per session. The renderer also logs this only once. */
-function noteTalaFallback() {
-  if (talaFallbackShown) return;
-  talaFallbackShown = true;
-  void vscode.window.showInformationMessage(`d2t: ${TALA_FALLBACK_MESSAGE}`);
 }
 
 function reportPreviewUnavailable(found: Extract<D2Resolution, { ok: false }>) {
