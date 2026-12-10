@@ -23,7 +23,13 @@ export interface CalcColor {
   readonly hex: string;
 }
 
-export type CalcValue = number | string | boolean | CalcDuration | CalcRate | CalcColor;
+/** A map or array seen by a condition. Truthy on its own; not a comparison or arithmetic operand. */
+export interface CalcAggregate {
+  readonly type: "array" | "map";
+  readonly path: string;
+}
+
+export type CalcValue = number | string | boolean | CalcDuration | CalcRate | CalcColor | CalcAggregate;
 
 /** `color` reads a bare name as a CSS color. `scope` looks that name up instead. */
 export type CalcNames = "color" | "scope";
@@ -302,7 +308,9 @@ export function formatCalcValue(value: CalcValue | undefined): string {
   }
   if (value.type === "duration") return `${formatNumber(value.amount)}${value.unit}`;
   if (value.type === "rate") return `${formatNumber(value.amount)}/s`;
-  return quoteD2(value.hex);
+  if (value.type === "color") return quoteD2(value.hex);
+  const article = value.type === "array" ? "an" : "a";
+  throw new CalcError(`[[${value.path}]] is ${article} ${value.type}; compare a field or use it alone`);
 }
 
 export function tokenize(src: string): Token[] {
@@ -409,8 +417,13 @@ export function tokenize(src: string): Token[] {
     if (isIdentStart(c)) {
       let j = i + 1;
       while (isIdentPart(src[j] ?? "")) j++;
+      while (src[j] === "." && (isIdentStart(src[j + 1] ?? "") || isDigit(src[j + 1] ?? ""))) {
+        j++;
+        if (isDigit(src[j] ?? "")) while (isDigit(src[j] ?? "")) j++;
+        else while (isIdentPart(src[j] ?? "")) j++;
+      }
       const text = src.slice(i, j);
-      if (text === "true" || text === "false") {
+      if (!text.includes(".") && (text === "true" || text === "false")) {
         tokens.push({ kind: "boolean", pos, end: j, text, bool: text === "true" });
       } else tokens.push({ kind: "name", pos, end: j, text });
       i = j;
@@ -731,6 +744,7 @@ export function isTruthy(value: CalcValue | undefined): boolean {
   if (typeof value === "string") return value.length > 0;
   if (typeof value === "boolean") return value;
   if (value.type === "duration" || value.type === "rate") return value.amount !== 0;
+  if (value.type === "array" || value.type === "map") return true;
   return true;
 }
 
@@ -926,10 +940,21 @@ function evalAst(ast: Ast, scope: CalcScope, src: string, names: CalcNames = "co
   }
 }
 
+function isAggregate(value: CalcValue | undefined): value is CalcAggregate {
+  return !!value && typeof value === "object" && (value.type === "array" || value.type === "map");
+}
+
+function rejectAggregate(value: CalcValue | undefined, src: string, pos: number): void {
+  if (!isAggregate(value)) return;
+  const article = value.type === "array" ? "an" : "a";
+  throw problem(src, pos, `[[${value.path}]] is ${article} ${value.type}; compare a field or use it alone`);
+}
+
 function evalUnary(ast: Extract<Ast, { type: "unary" }>, scope: CalcScope, src: string, names: CalcNames = "color"): CalcValue | undefined {
   const value = evalAst(ast.expr, scope, src, names);
   if (ast.op === "!") return !isTruthy(value);
   if (value === undefined) return undefined;
+  rejectAggregate(value, src, ast.pos);
   if (ast.op === "+") {
     if (typeof value === "number") return clean(value);
     if (isDuration(value) || isRate(value)) return value;
@@ -950,6 +975,8 @@ function evalBinary(ast: Extract<Ast, { type: "binary" }>, scope: CalcScope, src
   }
   const left = evalAst(ast.left, scope, src, names);
   const right = evalAst(ast.right, scope, src, names);
+  rejectAggregate(left, src, ast.left.pos);
+  rejectAggregate(right, src, ast.right.pos);
   if (ast.op === "===") return valuesIdentical(left, right);
   if (ast.op === "!==") return !valuesIdentical(left, right);
   if (ast.op === "==") return valuesEqual(left, right);

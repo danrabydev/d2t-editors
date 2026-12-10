@@ -173,6 +173,23 @@ test("a named hole inside quotes unwraps like a numeric hole", () => {
   assert.equal(validated.status, 0, `${out.d2}\n${validated.stdout}\n${validated.stderr}`);
 });
 
+test("a template parameter can be a sub-map", () => {
+  const out = compiled(`vars: {
+  teams: [{name: Core; lead: {name: Ann}}]
+  templates: {
+    card(lead): {
+      label: [[lead.name]]
+    }
+  }
+}
+[[for t in teams]]
+[[card, [[t.lead]]]]
+[[end]]
+`);
+  assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
+  assert.match(out.d2, /label: Ann/);
+});
+
 test("hover records the signature on the call", () => {
   const src = `${body}[[step-slot, qa, review, 1]]\n`;
   const site = templateSites(src).find((item) => item.name === "step-slot");
