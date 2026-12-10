@@ -105,7 +105,7 @@ box,: Box {
 }
 ```
 
-`+ - * /` follow the usual precedence. Comparisons are strict (`1 == "1"` is false). `darken` and `lighten` move lightness by a number of points. `rgb`, `hsl`, and `contrast` produce a quoted `"#rrggbb"`. `rgba` with alpha below 1 is an error, so use `style.opacity` for transparency. Durations are `ms` and `s`, and `2/s` is a rate.
+`+ - * / %` are numeric (`"230" + 1` is `231`; `"a" + 1` is an error). `==` follows JavaScript (`1 == "1"` is true) and `===` does not coerce. `darken` and `lighten` move lightness by a number of points. `rgb`, `hsl`, and `contrast` produce a quoted `"#rrggbb"`. `rgba` with alpha below 1 is an error, so use `style.opacity` for transparency. Durations are `ms` and `s`, and `2/s` is a rate.
 
 Quote a hex color (`"#336699"`). A `#` with a space after it is a comment, not part of the color.
 

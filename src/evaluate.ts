@@ -25,6 +25,9 @@ export interface CalcColor {
 
 export type CalcValue = number | string | boolean | CalcDuration | CalcRate | CalcColor;
 
+/** `color` reads a bare name as a CSS color. `scope` looks that name up instead. */
+export type CalcNames = "color" | "scope";
+
 export interface CalcScope {
   get(name: string): CalcValue | undefined;
 }
@@ -413,13 +416,19 @@ export function tokenize(src: string): Token[] {
       i = j;
       continue;
     }
+    const three = src.slice(i, i + 3);
+    if (three === "===" || three === "!==") {
+      tokens.push({ kind: "op", pos, end: i + 3, text: three });
+      i += 3;
+      continue;
+    }
     const two = src.slice(i, i + 2);
-    if (two === "==" || two === "!=" || two === "<=" || two === ">=") {
+    if (two === "&&" || two === "||" || two === "==" || two === "!=" || two === "<=" || two === ">=") {
       tokens.push({ kind: "op", pos, end: i + 2, text: two });
       i += 2;
       continue;
     }
-    if ("+-*/&|!?:(),<>".includes(c)) {
+    if ("+-*/%&|!?:(),<>".includes(c)) {
       tokens.push({ kind: "op", pos, end: i + 1, text: c });
       i++;
       continue;
@@ -535,7 +544,7 @@ class Parser {
 
   private parseOr(): Ast {
     let left = this.parseAnd();
-    while (this.at("|")) {
+    while (this.at("||") || this.at("|")) {
       const op = this.peek();
       this.i++;
       const right = this.parseAnd();
@@ -546,7 +555,7 @@ class Parser {
 
   private parseAnd(): Ast {
     let left = this.parseEq();
-    while (this.at("&")) {
+    while (this.at("&&") || this.at("&")) {
       const op = this.peek();
       this.i++;
       const right = this.parseEq();
@@ -557,7 +566,7 @@ class Parser {
 
   private parseEq(): Ast {
     let left = this.parseCmp();
-    while (this.at("==") || this.at("!=")) {
+    while (this.at("===") || this.at("!==") || this.at("==") || this.at("!=")) {
       const op = this.peek();
       this.i++;
       const right = this.parseCmp();
@@ -590,7 +599,7 @@ class Parser {
 
   private parseProduct(): Ast {
     let left = this.parseUnary();
-    while (this.at("*") || (this.at("/") && !this.rateSuffix())) {
+    while (this.at("*") || this.at("%") || (this.at("/") && !this.rateSuffix())) {
       const op = this.peek();
       this.i++;
       const right = this.parseUnary();
@@ -704,6 +713,18 @@ function kindOf(v: CalcValue): string {
   return v.type;
 }
 
+function isPlain(value: CalcValue): boolean {
+  return typeof value === "number" || typeof value === "string" || typeof value === "boolean";
+}
+
+/** JavaScript ToNumber for a number, boolean, or string. Anything else is NaN. */
+function jsToNumber(value: CalcValue): number {
+  if (typeof value === "number") return value;
+  if (typeof value === "boolean") return value ? 1 : 0;
+  if (typeof value === "string") return Number(value);
+  return Number.NaN;
+}
+
 export function isTruthy(value: CalcValue | undefined): boolean {
   if (value === undefined || value === false) return false;
   if (typeof value === "number") return value !== 0 && !Number.isNaN(value);
@@ -717,11 +738,29 @@ function toMs(value: CalcDuration): number {
   return value.unit === "s" ? value.amount * 1000 : value.amount;
 }
 
+/** `==`. Numbers and strings coerce the way JavaScript does. Durations compare in milliseconds. */
 function valuesEqual(left: CalcValue | undefined, right: CalcValue | undefined): boolean {
   if (left === undefined || right === undefined) return left === right;
-  if (typeof left !== typeof right) return false;
-  if (typeof left === "number" || typeof left === "string" || typeof left === "boolean") return left === right;
+  if (typeof left === "boolean") return valuesEqual(left ? 1 : 0, right);
+  if (typeof right === "boolean") return valuesEqual(left, right ? 1 : 0);
+  if (typeof left === "number" && typeof right === "number") return left === right;
+  if (typeof left === "string" && typeof right === "string") return left === right;
+  if (typeof left === "number" && typeof right === "string") return left === jsToNumber(right);
+  if (typeof left === "string" && typeof right === "number") return jsToNumber(left) === right;
   if (isDuration(left) && isDuration(right)) return toMs(left) === toMs(right);
+  if (isRate(left) && isRate(right)) return left.amount === right.amount;
+  if (isColor(left) && isColor(right)) return left.hex === right.hex;
+  return false;
+}
+
+/** `===`. Same kind and same value, with no coercion. `1s === 1000ms` is false. */
+function valuesIdentical(left: CalcValue | undefined, right: CalcValue | undefined): boolean {
+  if (left === undefined || right === undefined) return left === right;
+  if (typeof left !== typeof right) return false;
+  if (typeof left === "number" && typeof right === "number") return left === right;
+  if (typeof left === "string" && typeof right === "string") return left === right;
+  if (typeof left === "boolean" && typeof right === "boolean") return left === right;
+  if (isDuration(left) && isDuration(right)) return left.unit === right.unit && left.amount === right.amount;
   if (isRate(left) && isRate(right)) return left.amount === right.amount;
   if (isColor(left) && isColor(right)) return left.hex === right.hex;
   return false;
@@ -849,7 +888,7 @@ function asNumber(value: CalcValue, src: string, pos: number, what: string): num
   return value;
 }
 
-function evalAst(ast: Ast, scope: CalcScope, src: string): CalcValue | undefined {
+function evalAst(ast: Ast, scope: CalcScope, src: string, names: CalcNames = "color"): CalcValue | undefined {
   switch (ast.type) {
     case "number":
       return ast.value;
@@ -862,19 +901,22 @@ function evalAst(ast: Ast, scope: CalcScope, src: string): CalcValue | undefined
     case "color":
       return { type: "color", hex: ast.hex };
     case "name":
+      if (names === "scope") return scope.get(ast.name);
       return namedColor(ast.name, ast.pos, src);
     case "var":
       return scope.get(ast.name);
     case "unary":
-      return evalUnary(ast, scope, src);
+      return evalUnary(ast, scope, src, names);
     case "binary":
-      return evalBinary(ast, scope, src);
+      return evalBinary(ast, scope, src, names);
     case "ternary":
-      return isTruthy(evalAst(ast.test, scope, src)) ? evalAst(ast.then, scope, src) : evalAst(ast.else, scope, src);
+      return isTruthy(evalAst(ast.test, scope, src, names))
+        ? evalAst(ast.then, scope, src, names)
+        : evalAst(ast.else, scope, src, names);
     case "call":
-      return evalCall(ast, scope, src);
+      return evalCall(ast, scope, src, names);
     case "rate": {
-      const inner = evalAst(ast.expr, scope, src);
+      const inner = evalAst(ast.expr, scope, src, names);
       if (inner === undefined) return undefined;
       if (typeof inner !== "number") throw problem(src, ast.pos, "a rate (/s) needs a number");
       return { type: "rate", amount: clean(inner) };
@@ -884,8 +926,8 @@ function evalAst(ast: Ast, scope: CalcScope, src: string): CalcValue | undefined
   }
 }
 
-function evalUnary(ast: Extract<Ast, { type: "unary" }>, scope: CalcScope, src: string): CalcValue | undefined {
-  const value = evalAst(ast.expr, scope, src);
+function evalUnary(ast: Extract<Ast, { type: "unary" }>, scope: CalcScope, src: string, names: CalcNames = "color"): CalcValue | undefined {
+  const value = evalAst(ast.expr, scope, src, names);
   if (ast.op === "!") return !isTruthy(value);
   if (value === undefined) return undefined;
   if (ast.op === "+") {
@@ -899,14 +941,17 @@ function evalUnary(ast: Extract<Ast, { type: "unary" }>, scope: CalcScope, src: 
   throw problem(src, ast.pos, "unary minus expects a number, duration, or rate");
 }
 
-function evalBinary(ast: Extract<Ast, { type: "binary" }>, scope: CalcScope, src: string): CalcValue | undefined {
-  if (ast.op === "|" || ast.op === "&") {
-    const left = evalAst(ast.left, scope, src);
-    if (ast.op === "|" ? isTruthy(left) : !isTruthy(left)) return left;
-    return evalAst(ast.right, scope, src);
+function evalBinary(ast: Extract<Ast, { type: "binary" }>, scope: CalcScope, src: string, names: CalcNames = "color"): CalcValue | undefined {
+  if (ast.op === "|" || ast.op === "||" || ast.op === "&" || ast.op === "&&") {
+    const left = evalAst(ast.left, scope, src, names);
+    const or = ast.op === "|" || ast.op === "||";
+    if (or ? isTruthy(left) : !isTruthy(left)) return left;
+    return evalAst(ast.right, scope, src, names);
   }
-  const left = evalAst(ast.left, scope, src);
-  const right = evalAst(ast.right, scope, src);
+  const left = evalAst(ast.left, scope, src, names);
+  const right = evalAst(ast.right, scope, src, names);
+  if (ast.op === "===") return valuesIdentical(left, right);
+  if (ast.op === "!==") return !valuesIdentical(left, right);
   if (ast.op === "==") return valuesEqual(left, right);
   if (ast.op === "!=") return !valuesEqual(left, right);
   if (left === undefined || right === undefined) return undefined;
@@ -914,17 +959,27 @@ function evalBinary(ast: Extract<Ast, { type: "binary" }>, scope: CalcScope, src
   return arith(ast, left, right, src);
 }
 
-function compare(ast: Extract<Ast, { type: "binary" }>, left: CalcValue, right: CalcValue, src: string): boolean {
-  let delta: number;
-  if (typeof left === "number" && typeof right === "number") delta = left - right;
-  else if (typeof left === "string" && typeof right === "string") delta = left < right ? -1 : left > right ? 1 : 0;
-  else if (isDuration(left) && isDuration(right)) delta = toMs(left) - toMs(right);
-  else if (isRate(left) && isRate(right)) delta = left.amount - right.amount;
-  else throw problem(src, ast.pos, `cannot compare ${kindOf(left)} and ${kindOf(right)}`);
-  if (ast.op === "<") return delta < 0;
-  if (ast.op === ">") return delta > 0;
-  if (ast.op === "<=") return delta <= 0;
+function rel(op: string, delta: number): boolean {
+  if (op === "<") return delta < 0;
+  if (op === ">") return delta > 0;
+  if (op === "<=") return delta <= 0;
   return delta >= 0;
+}
+
+function compare(ast: Extract<Ast, { type: "binary" }>, left: CalcValue, right: CalcValue, src: string): boolean {
+  if (isDuration(left) && isDuration(right)) return rel(ast.op, toMs(left) - toMs(right));
+  if (isRate(left) && isRate(right)) return rel(ast.op, left.amount - right.amount);
+  if (isDuration(left) || isDuration(right) || isRate(left) || isRate(right) || isColor(left) || isColor(right)) {
+    throw problem(src, ast.pos, `cannot compare ${kindOf(left)} and ${kindOf(right)}`);
+  }
+  if (typeof left === "string" && typeof right === "string") {
+    const delta = left < right ? -1 : left > right ? 1 : 0;
+    return rel(ast.op, delta);
+  }
+  const l = jsToNumber(left);
+  const r = jsToNumber(right);
+  if (Number.isNaN(l) || Number.isNaN(r)) return false;
+  return rel(ast.op, l - r);
 }
 
 function mix(left: CalcValue, right: CalcValue, src: string, pos: number): void {
@@ -938,13 +993,21 @@ function mix(left: CalcValue, right: CalcValue, src: string, pos: number): void 
 function arith(ast: Extract<Ast, { type: "binary" }>, left: CalcValue, right: CalcValue, src: string): CalcValue {
   mix(left, right, src, ast.pos);
   const op = ast.op;
-  if (op === "+" && typeof left === "string" && typeof right === "string") return left + right;
-  if (typeof left === "number" && typeof right === "number") {
-    if (op === "+") return clean(left + right);
-    if (op === "-") return clean(left - right);
-    if (op === "*") return clean(left * right);
-    if (right === 0) throw problem(src, ast.pos, "division by zero");
-    return clean(left / right);
+  if (isPlain(left) && isPlain(right)) {
+    const l = jsToNumber(left);
+    const r = jsToNumber(right);
+    if (!Number.isFinite(l) || !Number.isFinite(r)) {
+      throw problem(src, ast.pos, `cannot ${op === "+" ? "add" : "use"} ${kindOf(left)} and ${kindOf(right)}`);
+    }
+    if (op === "+") return clean(l + r);
+    if (op === "-") return clean(l - r);
+    if (op === "*") return clean(l * r);
+    if (op === "%") {
+      if (r === 0) throw problem(src, ast.pos, "modulo by zero");
+      return clean(l % r);
+    }
+    if (r === 0) throw problem(src, ast.pos, "division by zero");
+    return clean(l / r);
   }
   if (isDuration(left) && isDuration(right) && (op === "+" || op === "-")) {
     const sign = op === "+" ? 1 : -1;
@@ -992,11 +1055,11 @@ function needArgs(ast: Extract<Ast, { type: "call" }>, src: string, count: numbe
   }
 }
 
-function evalCall(ast: Extract<Ast, { type: "call" }>, scope: CalcScope, src: string): CalcValue | undefined {
+function evalCall(ast: Extract<Ast, { type: "call" }>, scope: CalcScope, src: string, names: CalcNames = "color"): CalcValue | undefined {
   const name = ast.name;
-  if (name === "round" || name === "floor" || name === "ceil") return evalRoundFn(ast, scope, src);
+  if (name === "round" || name === "floor" || name === "ceil") return evalRoundFn(ast, scope, src, names);
   if (name === "rgb" || name === "rgba" || name === "hsl" || name === "lighten" || name === "darken" || name === "contrast") {
-    return evalColorFn(ast, scope, src);
+    return evalColorFn(ast, scope, src, names);
   }
   throw problem(src, ast.pos, `unknown function "${name}"`, name.length);
 }
@@ -1006,17 +1069,17 @@ function evalCall(ast: Extract<Ast, { type: "call" }>, scope: CalcScope, src: st
  * half toward +∞, so negatives are handled here and not passed to it.
  * `floor` and `ceil` use the same step. Durations and rates are rejected.
  */
-function evalRoundFn(ast: Extract<Ast, { type: "call" }>, scope: CalcScope, src: string): CalcValue | undefined {
+function evalRoundFn(ast: Extract<Ast, { type: "call" }>, scope: CalcScope, src: string, names: CalcNames = "color"): CalcValue | undefined {
   const name = ast.name;
   if (ast.args.length < 1 || ast.args.length > 2) {
     throw problem(src, ast.pos, `${name}() expects 1 or 2 arguments`, name.length);
   }
-  const raw = evalAst(ast.args[0] as Ast, scope, src);
+  const raw = evalAst(ast.args[0] as Ast, scope, src, names);
   if (raw === undefined) return undefined;
   const value = asPlainNumber(raw, src, ast.args[0]?.pos ?? ast.pos, `${name}()`);
   let step = 1;
   if (ast.args.length === 2) {
-    const rawStep = evalAst(ast.args[1] as Ast, scope, src);
+    const rawStep = evalAst(ast.args[1] as Ast, scope, src, names);
     if (rawStep === undefined) return undefined;
     const at = ast.args[1]?.pos ?? ast.pos;
     step = asPlainNumber(rawStep, src, at, `${name}() step`);
@@ -1042,17 +1105,17 @@ function asPlainNumber(value: CalcValue, src: string, pos: number, what: string)
   throw problem(src, pos, `${what} expects a number, not a ${kind}`);
 }
 
-function evalColorFn(ast: Extract<Ast, { type: "call" }>, scope: CalcScope, src: string): CalcValue | undefined {
+function evalColorFn(ast: Extract<Ast, { type: "call" }>, scope: CalcScope, src: string, names: CalcNames = "color"): CalcValue | undefined {
   if (ast.name === "rgb") {
     needArgs(ast, src, 3);
-    const args = ast.args.map((arg) => evalAst(arg, scope, src));
+    const args = ast.args.map((arg) => evalAst(arg, scope, src, names));
     if (args.some((value) => value === undefined)) return undefined;
     const [r, g, b] = args.map((value, index) => asNumber(value as CalcValue, src, ast.args[index]?.pos ?? ast.pos, "rgb() channel"));
     return { type: "color", hex: rgbToHex(r ?? 0, g ?? 0, b ?? 0) };
   }
   if (ast.name === "rgba") {
     needArgs(ast, src, 4);
-    const args = ast.args.map((arg) => evalAst(arg, scope, src));
+    const args = ast.args.map((arg) => evalAst(arg, scope, src, names));
     if (args.some((value) => value === undefined)) return undefined;
     const nums = args.map((value, index) => asNumber(value as CalcValue, src, ast.args[index]?.pos ?? ast.pos, "rgba() channel"));
     const alpha = nums[3] ?? 0;
@@ -1062,7 +1125,7 @@ function evalColorFn(ast: Extract<Ast, { type: "call" }>, scope: CalcScope, src:
   }
   if (ast.name === "hsl") {
     needArgs(ast, src, 3);
-    const args = ast.args.map((arg) => evalAst(arg, scope, src));
+    const args = ast.args.map((arg) => evalAst(arg, scope, src, names));
     if (args.some((value) => value === undefined)) return undefined;
     const [h, s, l] = args.map((value, index) => asNumber(value as CalcValue, src, ast.args[index]?.pos ?? ast.pos, "hsl() channel"));
     const rgb = hslToRgb(h ?? 0, s ?? 0, l ?? 0);
@@ -1070,8 +1133,8 @@ function evalColorFn(ast: Extract<Ast, { type: "call" }>, scope: CalcScope, src:
   }
   if (ast.name === "lighten" || ast.name === "darken") {
     needArgs(ast, src, 2);
-    const color = evalAst(ast.args[0] as Ast, scope, src);
-    const pct = evalAst(ast.args[1] as Ast, scope, src);
+    const color = evalAst(ast.args[0] as Ast, scope, src, names);
+    const pct = evalAst(ast.args[1] as Ast, scope, src, names);
     if (color === undefined || pct === undefined) return undefined;
     const amount = asNumber(pct, src, ast.args[1]?.pos ?? ast.pos, `${ast.name}() percent`);
     const hex = asColor(color, src, ast.args[0]?.pos ?? ast.pos);
@@ -1084,10 +1147,10 @@ function evalColorFn(ast: Extract<Ast, { type: "call" }>, scope: CalcScope, src:
   if (ast.args.length < 2 || ast.args.length > 3) {
     throw problem(src, ast.pos, "contrast() expects 2 or 3 arguments", ast.name.length);
   }
-  const bg = evalAst(ast.args[0] as Ast, scope, src);
-  const fg = evalAst(ast.args[1] as Ast, scope, src);
+  const bg = evalAst(ast.args[0] as Ast, scope, src, names);
+  const fg = evalAst(ast.args[1] as Ast, scope, src, names);
   if (bg === undefined || fg === undefined) return undefined;
-  const large = ast.args.length === 3 ? isTruthy(evalAst(ast.args[2] as Ast, scope, src)) : false;
+  const large = ast.args.length === 3 ? isTruthy(evalAst(ast.args[2] as Ast, scope, src, names)) : false;
   const bgHex = asColor(bg, src, ast.args[0]?.pos ?? ast.pos);
   const fgHex = asColor(fg, src, ast.args[1]?.pos ?? ast.pos);
   return { type: "color", hex: nearestContrast(bgHex, fgHex, large ? 3 : 4.5) };
@@ -1139,7 +1202,10 @@ export function parseLiteral(raw: string): CalcValue | undefined {
   return text;
 }
 
-/** Evaluates one calc expression. A missing variable is `undefined` (empty and falsy). */
-export function evaluate(expr: string, scope: CalcScope): CalcValue | undefined {
-  return evalAst(parse(expr), scope, expr);
+/**
+ * Evaluates one calc expression. A missing variable is `undefined` (empty and falsy).
+ * `names: "scope"` looks up a bare name instead of reading it as a CSS color.
+ */
+export function evaluate(expr: string, scope: CalcScope, names: CalcNames = "color"): CalcValue | undefined {
+  return evalAst(parse(expr), scope, expr, names);
 }

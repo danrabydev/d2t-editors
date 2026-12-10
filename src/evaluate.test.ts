@@ -80,6 +80,10 @@ test("tokenizer splits numbers, units, strings, colors, vars, and operators", ()
     ["==", "!=", "<=", ">=", "<", ">"],
   );
   assert.equal(tokenize("true")[0]?.bool, true);
+  assert.deepEqual(
+    tokenize("1 === 2 !== 3 && 4 || 5 % 6").filter((tok) => tok.kind === "op").map((tok) => tok.text),
+    ["===", "!==", "&&", "||", "%"],
+  );
   assert.equal(tokenize(".5")[0]?.num, 0.5);
   assert.throws(() => tokenize("${}"), /empty variable name/);
   assert.throws(() => tokenize('"unterminated'), /unterminated string/);
@@ -106,34 +110,52 @@ test("parser binds operators by precedence and associativity", () => {
   assert.equal(num("(2 + 3) * 4"), 20);
   assert.equal(num("2 * 3 + 4"), 10);
   assert.equal(evaluate("2 + 3 * 4 == 14", none), true);
-  assert.equal(evaluate("1 == 2 < 3", none), false);
+  assert.equal(evaluate("1 == 2 < 3", none), true);
+  assert.equal(evaluate("1 === 2 < 3", none), false);
   assert.equal(evaluate("1 | 0 & 0", none), 1);
   assert.equal(evaluate("0 & 5 | 1", none), 1);
 });
 
-test("arithmetic, unary minus, and strict comparisons", () => {
+test("arithmetic is numeric and comparisons follow JavaScript", () => {
   assert.equal(num("4 / 2"), 2);
   assert.equal(num("5 / 2"), 2.5);
   assert.equal(num("0.1 + 0.2"), 0.3);
   assert.equal(num("-3 + 4"), 1);
   assert.equal(num("2 * -3"), -6);
   assert.equal(num("+5"), 5);
-  assert.equal(evaluate('"a" + "b"', none), "ab");
+  assert.equal(num('"230" + 1'), 231);
+  assert.equal(num('"230" * 2'), 460);
+  assert.equal(num("true + 1"), 2);
+  assert.equal(num("false + 1"), 1);
+  assert.equal(num('"4" / "2"'), 2);
+  assert.equal(num("5 % 2"), 1);
   assert.equal(evaluate("1 == 1", none), true);
-  assert.equal(evaluate('1 == "1"', none), false);
-  assert.equal(evaluate("true == 1", none), false);
-  assert.equal(evaluate("false == 0", none), false);
+  assert.equal(evaluate('1 == "1"', none), true);
+  assert.equal(evaluate("true == 1", none), true);
+  assert.equal(evaluate("false == 0", none), true);
+  assert.equal(evaluate('"" == 0', none), true);
   assert.equal(evaluate("false == false", none), true);
+  assert.equal(evaluate('1 === "1"', none), false);
+  assert.equal(evaluate('1 !== "1"', none), true);
+  assert.equal(evaluate("1 === 1", none), true);
   assert.equal(evaluate("1 != 2", none), true);
   assert.equal(evaluate('"a" < "b"', none), true);
+  assert.equal(evaluate('"10" < "2"', none), true);
   assert.equal(evaluate("1 < 2", none), true);
+  assert.equal(evaluate('1 < "2"', none), true);
+  assert.equal(evaluate('"a" < 1', none), false);
   assert.equal(evaluate("2 <= 2", none), true);
   assert.equal(evaluate("3 > 4", none), false);
   assert.equal(evaluate("3 >= 3", none), true);
+  assert.equal(evaluate("true && 2", none), 2);
+  assert.equal(evaluate("0 || 4", none), 4);
+  assert.equal(evaluate("1s === 1000ms", none), false);
+  assert.throws(() => evaluate('"a" + "b"', none), /cannot add string and string/);
   assert.throws(() => evaluate('"a" + 1', none), /cannot add string and number/);
-  assert.throws(() => evaluate('1 < "2"', none), /cannot compare number and string/);
   assert.throws(() => evaluate("1 / 0", none), /division by zero/);
+  assert.throws(() => evaluate("1 % 0", none), /modulo by zero/);
   assert.throws(() => evaluate("1 / 0s", none), /cannot mix a number and a duration|division by zero|cannot use/);
+  assert.throws(() => evaluate('"a" + 1s', none), /cannot add string and duration/);
 });
 
 test("truthiness, defaults, and null propagation", () => {
@@ -161,6 +183,9 @@ test("truthiness, defaults, and null propagation", () => {
   assert.equal(evaluate("${a} == ${b}", none), true);
   assert.equal(evaluate("${a} != ${b}", none), false);
   assert.equal(evaluate("${a} < 1", none), undefined);
+  assert.equal(evaluate("red", none, "scope"), undefined);
+  assert.equal(evaluate("n + 1", withVars({ n: "230" }), "scope"), 231);
+  assert.throws(() => evaluate("notacolor", none), /unknown name/);
   assert.equal(evaluate("rgb(${a}, 0, 0)", none), undefined);
   assert.equal(evaluate("lighten(${a}, 10)", none), undefined);
   const zero = withVars({ n: 0, s: "" });

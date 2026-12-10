@@ -49,9 +49,11 @@ A template in this file wins over an imported one. A file that is only templates
 
 | Write | Result |
 | --- | --- |
-| `+ - * /` and `( )` | Numbers. `4 / 2` is `2`. |
-| `== != < > <= >=` | Strict. `1 == "1"` is false. |
-| `!` `&` `\|` `? :` | Not, and, or, if. |
+| `+ - * / %` and `( )` | Numbers. `"230" + 1` is `231`. `"a" + 1` is an error. |
+| `== !=` | JavaScript. `1 == "1"` and `0 == false` are true. |
+| `=== !==` | No coercion. `1 === "1"` is false. |
+| `< > <= >=` | Two strings as text, otherwise numbers. |
+| `!` `&` `&&` `\|` `\|\|` `? :` | Not, and, or, if. |
 | `round(x)` `floor(x)` `ceil(x)` | Number. Optional step. Half away from zero: `round(-1.5)` is `-2`. |
 | `darken(c, n)` `lighten(c, n)` | Move lightness by `n` points. A nested call is an argument. |
 | `rgb(r, g, b)` `hsl(h, s, l)` | A color, written `"#rrggbb"`. |
