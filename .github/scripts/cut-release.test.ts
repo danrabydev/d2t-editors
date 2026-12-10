@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { changelogEntries, closedPullsPath, previousRelease, releaseConflict, replaceRootVersion, resolveVersion, assertPreviewCompatible, type MergedPull, type ReleasePoint } from "./cut-release.ts";
+import { changelogEntries, closedPullsArgs, commandFailure, previousRelease, releaseConflict, replaceRootVersion, resolveVersion, assertPreviewCompatible, type MergedPull, type ReleasePoint } from "./cut-release.ts";
 
 test("bump and an exact version", () => {
   assert.equal(resolveVersion("0.3.2", "patch", ""), "0.3.3");
@@ -83,10 +83,22 @@ test("changelog entries group user-facing titles and drop noise", () => {
 });
 
 test("closed pull requests are listed without a base=main filter", () => {
-  const path = closedPullsPath("danrabydev/d2t-editors", 2);
+  const args = closedPullsArgs("danrabydev/d2t-editors", 2);
+  assert.deepEqual(args.slice(0, 3), ["api", "--jq", "map({number, title, merged_at, merge_commit_sha})"]);
+  const path = args[3] ?? "";
   assert.match(path, /state=closed/);
   assert.match(path, /page=2/);
   assert.equal(path.includes("base="), false);
+});
+
+test("a command that overflows its output buffer names that error", () => {
+  const message = commandFailure("gh", ["api", "repos/danrabydev/d2t-editors/pulls"], {
+    error: { code: "ENOBUFS", message: "spawnSync gh ENOBUFS" },
+    stdout: "",
+    stderr: "",
+  });
+  assert.match(message, /gh api repos\/danrabydev\/d2t-editors\/pulls failed/);
+  assert.match(message, /ENOBUFS/);
 });
 
 test("version replacement touches only the root package version fields", () => {

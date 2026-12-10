@@ -75,6 +75,13 @@ export function closedPullsPath(repo: string, page: number): string {
   return `repos/${repo}/pulls?state=closed&per_page=100&page=${page}`;
 }
 
+/** Fields the release notes read. The full pull payload is larger than spawnSync's default buffer. */
+export const PULLS_JQ = "map({number, title, merged_at, merge_commit_sha})";
+
+export function closedPullsArgs(repo: string, page: number): string[] {
+  return ["api", "--jq", PULLS_JQ, closedPullsPath(repo, page)];
+}
+
 const SKIPPED_TYPES = new Set(["ci", "test", "docs", "chore", "build", "style", "refactor"]);
 const KIND_ORDER: Record<ChangeKind, number> = { added: 0, fixed: 1, changed: 2, security: 3 };
 
@@ -132,12 +139,26 @@ export function replaceRootVersion(text: string, from: string, to: string, times
   return out + text.slice(start);
 }
 
+/** Larger than one page of pull requests, and larger than spawnSync's 1 MiB default. */
+const MAX_COMMAND_BUFFER = 64 * 1024 * 1024;
+
+export function commandFailure(
+  command: string,
+  args: string[],
+  result: { error?: { code?: string; name?: string; message?: string } | null; stdout?: string | null; stderr?: string | null },
+): string {
+  const error = result.error;
+  const named = error ? `${error.code || error.name || "Error"}: ${error.message ?? ""}`.trim() : "";
+  const detail = [named, result.stderr ?? "", result.stdout ?? ""].map((part) => part.trim()).filter(Boolean).join("\n");
+  return `${command} ${args.join(" ")} failed: ${detail || "unknown error"}`;
+}
+
 function run(command: string, args: string[], allowFail = false): { status: number; stdout: string; stderr: string } {
-  const result = spawnSync(command, args, { encoding: "utf8" });
+  const result = spawnSync(command, args, { encoding: "utf8", maxBuffer: MAX_COMMAND_BUFFER });
   const stdout = result.stdout ?? "";
   const stderr = result.stderr ?? "";
   if ((result.status ?? 1) !== 0 && !allowFail) {
-    throw new Error(`${command} ${args.join(" ")} failed: ${stderr || stdout}`);
+    throw new Error(commandFailure(command, args, { error: result.error, stdout, stderr }));
   }
   return { status: result.status ?? 1, stdout, stderr };
 }
@@ -179,7 +200,7 @@ function mergedPulls(): MergedPull[] {
   if (!repo) throw new Error("GITHUB_REPOSITORY is required");
   const pulls: MergedPull[] = [];
   for (let page = 1; page <= 30; page++) {
-    const batch = JSON.parse(run("gh", ["api", closedPullsPath(repo, page)]).stdout) as Array<{
+    const batch = JSON.parse(run("gh", closedPullsArgs(repo, page)).stdout) as Array<{
       number: number;
       title: string;
       merged_at: string | null;
