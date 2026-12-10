@@ -46,6 +46,17 @@
 - docs: styles and calculations guides
 - docs: demo GIF of templates, styles, and calculations
 
+## 1.1.0
+
+- Release 1.0.2 (#53)
+- fix: emit id: { ... } and merge only consecutive shape blocks (#54)
+- fix: evaluate calc on any field after arguments and vars (#55)
+- feat: settings to turn CodeLens down without a reload (#56)
+- fix: keep an unquoted ${var} as a D2 substitution (#57)
+- feat: name template parameters in the signature (#58)
+- feat: repeat a block with [[for item in steps]] (#60)
+- feat: [[if]] branches and numeric calc arithmetic (#61)
+
 ## 1.0.2
 
 - Release 1.0.1 (#51)
