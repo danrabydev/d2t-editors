@@ -4,7 +4,7 @@
  *
  *   node docs/images/generate.mjs
  *
- * Renders with this repo's compiler and d2 0.10.1 (D2_BIN, .tools/d2, or d2
+ * Renders with this repo's compiler and d2 0.11.0 (D2_BIN, .tools/d2, or d2
  * on PATH). Screenshots use Chrome (D2T_CHROME or google-chrome). pngquant
  * is optional. Sources live in docs/images/src. Demo frames are extracted
  * from docs/d2t-demo.gif. The file-icon image reads the SVGs in
@@ -893,8 +893,8 @@ async function shootAll(pages) {
 }
 
 const version = spawnSync(d2bin, ["--version"], { encoding: "utf8" });
-if (version.status !== 0 || !version.stdout.includes("0.10.1")) {
-  throw new Error(`d2 0.10.1 is required, got ${(version.stdout || version.stderr || "missing").trim()}`);
+if (version.status !== 0 || !version.stdout.includes("0.11.0")) {
+  throw new Error(`d2 0.11.0 is required, got ${(version.stdout || version.stderr || "missing").trim()}`);
 }
 
 extractDemo();

@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   corpus:
-    name: d2 v0.10.1 corpus
+    name: d2 v0.11.0 corpus
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -30,7 +30,7 @@ jobs:
       - uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: .cache/d2-corpus
-          key: d2-v0.10.1-${{ runner.os }}-${{ runner.arch }}
+          key: d2-v0.11.0-${{ runner.os }}-${{ runner.arch }}
       - name: Extractor
         run: node --experimental-strip-types --test scripts/d2-corpus/extract.test.ts
       - name: Corpus

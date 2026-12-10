@@ -102,7 +102,7 @@ Colors can be hex, a CSS color name, `rgb()`, `rgba()`, `hsl()`, `lighten(c, pct
 
 Durations are `ms` and `s`, and the result keeps the left operand's unit (`1s + 200ms` is `1.2s`). `/s` is a rate (`2/s`), and a rate and a duration cannot be mixed.
 
-An expression can be at most 1000 characters and 32 levels deep. Division by zero is an error. A whole number is written as an integer (`4 / 2` is `2`, not `2.0`). [examples/calc.d2t](examples/calc.d2t) compiles to a diagram D2 0.10.1 accepts, including `icon.style.animated` values `2/s` and `1200ms`.
+An expression can be at most 1000 characters and 32 levels deep. Division by zero is an error. A whole number is written as an integer (`4 / 2` is `2`, not `2.0`). [examples/calc.d2t](examples/calc.d2t) compiles to a diagram D2 0.11.0 accepts, including `icon.style.animated` values `2/s` and `1200ms`.
 
 ## JSON vars
 

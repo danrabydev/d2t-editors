@@ -2,7 +2,7 @@
 
 This document describes what the preprocessor and the VS Code extension are allowed to do.
 
-The CLI has no npm dependencies and no install script. The VS Code extension bundles `@d2lang/d2` 0.3.0 (D2 v0.10.1, SVG only) and does not download it. Neither phones home. A diagram that names an `icon:` URL is still fetched by the renderer that draws it, the same way `d2` does today.
+The CLI has no npm dependencies and no install script. The VS Code extension bundles `@d2lang/d2` 0.4.0 (D2 v0.11.0, SVG only) and does not download it. Neither phones home. A diagram that names an `icon:` URL is still fetched by the renderer that draws it, the same way `d2` does today.
 
 What it is allowed to do:
 

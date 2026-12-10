@@ -1,5 +1,5 @@
 /**
- * The object and connection set each board would see, following D2 0.10.
+ * The object and connection set each board would see, following D2 0.11.0.
  *
  * Scenarios and steps inherit the parent board's shapes and connections.
  * A step continues the previous step. Layers start with no shapes and no

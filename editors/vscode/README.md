@@ -353,7 +353,7 @@ A child names its parent after that comma. Declare the parent first.
 
 ## Preview
 
-The preview compiles the open `.d2t` in memory and renders it. Nothing is written. It uses the installed `d2` when that program can be started, and otherwise the bundled SVG renderer (D2 v0.10.1). It refreshes as you type, when an imported `.d2t` or `.d2` changes, and when a sibling or imported `.d2css` changes. Saving that `.d2css` refreshes the preview. You do not have to edit the `.d2t` first.
+The preview compiles the open `.d2t` in memory and renders it. Nothing is written. It uses the installed `d2` when that program can be started, and otherwise the bundled SVG renderer (D2 v0.11.0). It refreshes as you type, when an imported `.d2t` or `.d2` changes, and when a sibling or imported `.d2css` changes. Saving that `.d2css` refreshes the preview. You do not have to edit the `.d2t` first.
 
 ![The VS Code preview shows Fit, zoom, Refresh, and Save SVG beside the source and the rendered diagram.](../../docs/images/editor-preview.png)
 

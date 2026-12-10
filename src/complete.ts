@@ -33,6 +33,7 @@ const SHAPES = [
   "sql_table",
   "image",
   "sequence_diagram",
+  "hierarchy",
 ];
 
 const DIRECTIONS = ["up", "down", "left", "right"];
@@ -47,6 +48,7 @@ const STYLE_KEYS = [
   "stroke-width",
   "stroke-dash",
   "fill-pattern",
+  "fill-pattern.color",
   "border-radius",
   "font",
   "font-size",
@@ -104,7 +106,7 @@ export function suggest(source: string, offset: number, options: CompileOptions 
   if (pattern) return values(offset, pattern[1] ?? "", PATTERNS, "fill-pattern");
   const flag = /style\.([A-Za-z0-9_-]+):\s*([A-Za-z_]*)$/.exec(head);
   if (flag && BOOL_STYLES.has(flag[1])) return values(offset, flag[2] ?? "", BOOLS, flag[1]);
-  const style = /style\.([A-Za-z0-9_-]*)$/.exec(head);
+  const style = /style\.([A-Za-z0-9_.-]*)$/.exec(head);
   if (style) return values(offset, style[1] ?? "", STYLE_KEYS, "style");
 
   if (/[:>]|->|<-|--/.test(head)) return [];

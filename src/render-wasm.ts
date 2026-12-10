@@ -11,11 +11,11 @@ import { inlineLocalIcons } from "./icon-inline.ts";
 import { readResolved, withinRoots, type Host, type LogLevel, type Renderer, type RendererInfo, type RenderRequest, type RenderResult } from "./host.ts";
 import { escapesRoot } from "./resource-path.ts";
 
-/** D2 version wrapped by `@d2lang/d2` 0.3.0. `info` reports this without loading the module. */
-export const WASM_D2_VERSION = "0.10.1";
+/** D2 version wrapped by `@d2lang/d2` 0.4.0. `info` reports this without loading the module. */
+export const WASM_D2_VERSION = "0.11.0";
 
 export const WASM_PACKAGE = "@d2lang/d2";
-export const WASM_PACKAGE_VERSION = "0.3.0";
+export const WASM_PACKAGE_VERSION = "0.4.0";
 
 const MAX_IMPORTS = 100;
 const MAX_IMPORT_BYTES = 1_000_000;

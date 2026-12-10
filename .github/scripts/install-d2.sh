@@ -12,7 +12,7 @@ case "${RUNNER_OS:?}-${RUNNER_ARCH:?}" in
   *) echo "unsupported runner ${RUNNER_OS}-${RUNNER_ARCH}" >&2; exit 1 ;;
 esac
 
-base="https://github.com/terrastruct/d2/releases/download/v${version}"
+base="https://github.com/d2lang/d2/releases/download/v${version}"
 tarball="d2-v${version}-${asset}.tar.gz"
 work="${RUNNER_TEMP}/d2-download"
 dest="${RUNNER_TEMP}/d2-bin"

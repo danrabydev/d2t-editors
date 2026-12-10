@@ -41,7 +41,7 @@ concurrency:
   cancel-in-progress: ${{ !(startsWith(github.ref, 'refs/heads/release/') || startsWith(inputs.ref || '', 'refs/heads/release/')) }}
 
 env:
-  D2_VERSION: "0.10.1"
+  D2_VERSION: "0.11.0"
 
 jobs:
   unit:

@@ -2,7 +2,7 @@
  * Rebuild docs/d2t-demo.gif from scripts/demo/scenes.
  *
  * Every diagram frame is the repo compiler, the style pass, and d2.
- * Optional local tools, not npm packages: d2 0.10.x (D2_BIN or .tools/d2),
+ * Optional local tools, not npm packages: d2 0.11.0 (D2_BIN or .tools/d2),
  * Chrome (D2T_CHROME or google-chrome), and ffmpeg.
  *
  *   npm run demo:gif

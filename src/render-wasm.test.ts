@@ -305,7 +305,7 @@ test("info does not call the loader, and a second renderer reuses it", async () 
   assert.equal(seen.calls, 1);
 });
 
-test("the installed @d2lang/d2 module reports D2 0.10.1 and renders SVG", async (t) => {
+test("the installed @d2lang/d2 module reports D2 0.11.0 and renders SVG", async (t) => {
   const entry = fileURLToPath(new URL("../editors/vscode/node_modules/@d2lang/d2/dist/node-esm/index.js", import.meta.url));
   if (!existsSync(entry)) {
     t.skip("@d2lang/d2 is not installed");
@@ -335,6 +335,13 @@ test("the installed @d2lang/d2 module reports D2 0.10.1 and renders SVG", async 
       options: { target: "" },
     });
     assert.match(nested, /Box/);
+    const hierarchy = await d2.renderSVG({
+      fs: { "index.d2": "org: {\n  shape: hierarchy {\n    orthogonal: false\n  }\n}\n" },
+      inputPath: "index.d2",
+      options: { target: "" },
+    });
+    assert.match(hierarchy, /<svg/);
+    assert.match(hierarchy, /org/);
   } finally {
     await d2.dispose();
   }
