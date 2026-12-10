@@ -747,6 +747,136 @@ test("a sheet calc that is too long names the sheet", () => {
   );
 });
 
+test("a partial sheet splice quotes newlines and quotes", () => {
+  const dir = mkdtempSync(join(tmpdir(), "d2t-sheet-splice-"));
+  const filename = join(dir, "app.d2t");
+  const source = "x: X { shape: circle }\n";
+  writeFileSync(filename, source);
+  writeFileSync(
+    join(dir, "app.d2css"),
+    [
+      "vars: {",
+      "  tone: blue",
+      '  note: "hello\\"',
+      '  style.opacity: 0"',
+      "}",
+      "circle {",
+      "  style.fill: x ${tone}",
+      "  label: pre ${note} tail",
+      '  tooltip: "pre ${note} tail"',
+      "}",
+      "",
+    ].join("\n"),
+  );
+  const styled = styledResult(compile(source, { banner: false, filename, readFile }), { filename, source, readFile });
+  assert.equal(styled.ok, true, JSON.stringify(styled.diagnostics));
+  assertWrite(styled.d2, "x", "style.fill", "x blue");
+  const escaped = '"hello\\"\\n  style.opacity: 0"';
+  assertWrite(styled.d2, "x", "label", `pre ${escaped} tail`);
+  assertWrite(styled.d2, "x", "tooltip", `"pre hello\\"\\n  style.opacity: 0 tail"`);
+  assert.equal(/\n[ \t]*opacity:[ \t]*0/.test(sheet(styled.d2)), false, sheet(styled.d2));
+});
+
+test("a sheet default chain stops at depth 32 and a cycle names the vars", () => {
+  const dir = mkdtempSync(join(tmpdir(), "d2t-sheet-depth-"));
+  const source = "x: X { shape: circle }\n";
+
+  const chain = (top: number) => {
+    const lines = ["vars: {"];
+    for (let n = top; n >= 1; n--) lines.push(`  v${n}: \${v${n - 1}}`);
+    lines.push("  v0: ok", "}", "circle {", `  label: \${v${top}}`, "}");
+    return lines.join("\n");
+  };
+  const okFile = join(dir, "ok.d2t");
+  writeFileSync(okFile, source);
+  writeFileSync(join(dir, "ok.d2css"), chain(31));
+  const okStyled = styledResult(compile(source, { banner: false, filename: okFile, readFile }), {
+    filename: okFile,
+    source,
+    readFile,
+  });
+  assert.equal(okStyled.ok, true, JSON.stringify(okStyled.diagnostics));
+  assertWrite(okStyled.d2, "x", "label", "ok");
+
+  const deepFile = join(dir, "deep.d2t");
+  writeFileSync(deepFile, source);
+  writeFileSync(join(dir, "deep.d2css"), chain(32));
+  const deep = styledResult(compile(source, { banner: false, filename: deepFile, readFile }), {
+    filename: deepFile,
+    source,
+    readFile,
+  });
+  assert.equal(deep.ok, false);
+  assert.ok(
+    deep.diagnostics.some(
+      (d) => d.message.includes('Var "v0" nesting exceeds 32') && d.message.includes("deep.d2css") && d.message.includes(":34:"),
+    ),
+    JSON.stringify(deep.diagnostics),
+  );
+
+  const shallowFile = join(dir, "shallow.d2t");
+  writeFileSync(shallowFile, source);
+  let shallow = "vars: {\n  u0: ok\n";
+  for (let n = 1; n <= 40; n++) shallow += `  u${n}: \${u${n - 1}}\n`;
+  shallow += "}\ncircle {\n  label: ${u40}\n}\n";
+  writeFileSync(join(dir, "shallow.d2css"), shallow);
+  const shallowStyled = styledResult(compile(source, { banner: false, filename: shallowFile, readFile }), {
+    filename: shallowFile,
+    source,
+    readFile,
+  });
+  assert.equal(shallowStyled.ok, true, JSON.stringify(shallowStyled.diagnostics));
+  assertWrite(shallowStyled.d2, "x", "label", "ok");
+
+  const cycleFile = join(dir, "cycle.d2t");
+  writeFileSync(cycleFile, source);
+  writeFileSync(join(dir, "cycle.d2css"), "vars: {\n  a: ${b}\n  b: ${a}\n}\ncircle {\n  label: ${a}\n}\n");
+  const cycle = styledResult(compile(source, { banner: false, filename: cycleFile, readFile }), {
+    filename: cycleFile,
+    source,
+    readFile,
+  });
+  assert.equal(cycle.ok, false);
+  assert.ok(
+    cycle.diagnostics.some(
+      (d) => d.message.includes("Var cycle: a → b → a") && d.message.includes("cycle.d2css") && d.message.includes(":2:"),
+    ),
+    JSON.stringify(cycle.diagnostics),
+  );
+});
+
+test("sheet substitutions share the expansion and output budgets", () => {
+  const dir = mkdtempSync(join(tmpdir(), "d2t-sheet-budget-"));
+  const source = "x: X { shape: circle }\n";
+  const manyFile = join(dir, "many.d2t");
+  writeFileSync(manyFile, source);
+  writeFileSync(join(dir, "many.d2css"), `vars: {\n  a: x\n}\ncircle {\n  label: ${"${a}".repeat(10_001)}\n}\n`);
+  const many = styledResult(compile(source, { banner: false, filename: manyFile, readFile }), {
+    filename: manyFile,
+    source,
+    readFile,
+  });
+  assert.equal(many.ok, false);
+  assert.ok(
+    many.diagnostics.some((d) => d.message.includes("Expansions exceed 10000") && d.message.includes("many.d2css")),
+    JSON.stringify(many.diagnostics),
+  );
+
+  const wideFile = join(dir, "wide.d2t");
+  writeFileSync(wideFile, source);
+  writeFileSync(join(dir, "wide.d2css"), `vars: {\n  a: ${"y".repeat(600_000)}\n}\ncircle {\n  label: \${a}\${a}\n}\n`);
+  const wide = styledResult(compile(source, { banner: false, filename: wideFile, readFile }), {
+    filename: wideFile,
+    source,
+    readFile,
+  });
+  assert.equal(wide.ok, false);
+  assert.ok(
+    wide.diagnostics.some((d) => d.message.includes("Expanded output exceeds 1000000 bytes") && d.message.includes("wide.d2css")),
+    JSON.stringify(wide.diagnostics),
+  );
+});
+
 test("later rules replace earlier ones in one block", () => {
   const dir = mkdtempSync(join(tmpdir(), "d2t-last-"));
   writeFileSync(join(dir, "a.d2css"), "circle { style.fill: red }\ncircle { style.fill: blue }\n");
