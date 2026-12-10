@@ -3,6 +3,10 @@
 # editors/vscode/CHANGELOG.md is generated from this file.
 # Edit this file, then run: node --experimental-strip-types editors/vscode/scripts/changelog.ts
 releases:
+  - version: "1.3.0"
+    changes:
+      - kind: added
+        text: "Support D2 0.11.0 (#73)"
   - version: "1.2.0"
     changes:
       - kind: added
