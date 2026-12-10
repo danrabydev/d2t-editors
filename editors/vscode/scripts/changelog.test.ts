@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { CHANGELOG_MD, CHANGELOG_YML, addRelease, parseChangelog, quote, renderChangelog, serializeChangelog, unquote, type Changelog } from "./changelog.ts";
+import { CHANGELOG_MD, CHANGELOG_YML, addRelease, parseChangelog, quote, renderChangelog, serializeChangelog, unquote, type Change, type Changelog } from "./changelog.ts";
 import { compareSemver, parseSemver } from "./semver.ts";
 
 const read = (path: string) => readFileSync(path, "utf8").replace(/\r\n/g, "\n");
@@ -24,11 +24,10 @@ test("changelog.yml round-trips to CHANGELOG.md and is newest first", () => {
   const doc = parseChangelog(yaml);
   assert.equal(serializeChangelog(doc), yaml);
   assert.equal(renderChangelog(doc), read(CHANGELOG_MD));
-  const versions = doc.releases.filter((release) => release.version !== "Unreleased").map((release) => parseSemver(release.version));
+  const versions = doc.releases.map((release) => parseSemver(release.version));
   assert.ok(versions.length > 0 && versions.every((version) => version));
-  if (doc.releases[0]?.version === "Unreleased") {
-    assert.equal(doc.releases.slice(1).some((release) => release.version === "Unreleased"), false);
-  }
+  assert.equal(doc.releases.some((release) => release.version === "Unreleased"), false);
+  assert.equal(read(CHANGELOG_MD).includes("## Unreleased"), false);
   for (let i = 1; i < versions.length; i++) {
     assert.ok(compareSemver(versions[i - 1]!, versions[i]!) > 0);
   }
@@ -56,12 +55,37 @@ test("addRelease puts a newer release first and refuses a duplicate or an older 
   assert.throws(() => addRelease(doc, { version: "0.1.5", changes: [{ text: "older" }] }), /greater than 0\.2\.0/);
 });
 
-test("addRelease keeps an Unreleased section above the new version", () => {
-  const doc = fixture();
-  const withNotes = { releases: [{ version: "Unreleased", changes: [{ text: "still open" }] }, ...doc.releases] };
-  const next = addRelease(withNotes, { version: "0.3.0", changes: [{ text: "shipped" }] });
-  assert.equal(next.releases[0].version, "Unreleased");
-  assert.equal(next.releases[0].changes?.[0].text, "still open");
-  assert.equal(next.releases[1].version, "0.3.0");
-  assert.equal(next.releases[2].version, "0.2.0");
+test("a kind groups under a heading, and Unreleased is rejected", () => {
+  const doc: Changelog = {
+    releases: [
+      {
+        version: "0.4.0",
+        changes: [
+          { kind: "added", text: "Legend" },
+          { kind: "fixed", text: "Quotes" },
+          { kind: "security", text: "Tokens" },
+        ],
+      },
+    ],
+  };
+  assert.deepEqual(parseChangelog(serializeChangelog(doc)), doc);
+  assert.match(renderChangelog(doc), /### Added\n- Legend\n\n### Fixed\n- Quotes\n\n### Security\n- Tokens\n/);
+  assert.throws(() => parseChangelog('releases:\n  - version: "Unreleased"\n    changes:\n      - "still open"\n'), /Unreleased/);
+});
+
+function noteTexts(changes: Change[] | undefined, out: string[] = []): string[] {
+  for (const change of changes ?? []) {
+    out.push(change.text);
+    noteTexts(change.changes, out);
+  }
+  return out;
+}
+
+test("shipped notes stay short and leave out release noise", () => {
+  const doc = parseChangelog(read(CHANGELOG_YML));
+  for (const text of noteTexts(doc.releases.flatMap((release) => release.changes ?? []))) {
+    assert.ok(text.length <= 120, text);
+    assert.equal(/^Release \d+\.\d+\.\d+/.test(text), false, text);
+    assert.equal(/^(ci|test|docs|chore|build|style|refactor):/i.test(text), false, text);
+  }
 });

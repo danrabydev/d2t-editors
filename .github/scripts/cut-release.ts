@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { appendFileSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { CHANGELOG_MD, CHANGELOG_YML, addRelease, parseChangelog, renderChangelog, serializeChangelog } from "../../editors/vscode/scripts/changelog.ts";
+import { CHANGELOG_MD, CHANGELOG_YML, addRelease, parseChangelog, renderChangelog, serializeChangelog, type Change, type ChangeKind } from "../../editors/vscode/scripts/changelog.ts";
 import { bumpSemver, compareSemver, formatSemver, parseSemver, type SemVer } from "../../editors/vscode/scripts/semver.ts";
 
 export interface ReleasePoint {
@@ -75,15 +75,45 @@ export function closedPullsPath(repo: string, page: number): string {
   return `repos/${repo}/pulls?state=closed&per_page=100&page=${page}`;
 }
 
-export function changelogEntries(pulls: MergedPull[], shas: ReadonlySet<string>): string[] {
+const SKIPPED_TYPES = new Set(["ci", "test", "docs", "chore", "build", "style", "refactor"]);
+const KIND_ORDER: Record<ChangeKind, number> = { added: 0, fixed: 1, changed: 2, security: 3 };
+
+/** A user-facing note from a pull request title, or null when the title is release noise. */
+export function releaseNote(title: string, number: number): Change | null {
+  const clean = title.replace(/[\r\n]+/g, " ").replace(/\s+/g, " ").trim();
+  if (/^release\s+\d+\.\d+\.\d+$/i.test(clean)) return null;
+  const match = /^(feat|fix|security|sec|perf|ci|test|docs|chore|build|style|refactor)(\([^)]*\))?(!)?:\s+(.+)$/i.exec(clean);
+  let body = clean;
+  let kind: ChangeKind = "changed";
+  if (match) {
+    const type = match[1]!.toLowerCase();
+    const breaking = Boolean(match[3]);
+    body = match[4]!.trim();
+    if (SKIPPED_TYPES.has(type)) return null;
+    if (breaking || type === "perf") kind = "changed";
+    else if (type === "feat") kind = "added";
+    else if (type === "fix") kind = "fixed";
+    else kind = "security";
+  }
+  if (!body) return null;
+  const first = body[0] ?? "";
+  if (first >= "a" && first <= "z") body = first.toUpperCase() + body.slice(1);
+  const suffix = `(#${number})`;
+  if (!body.includes(suffix)) body = `${body} ${suffix}`;
+  return { kind, text: body };
+}
+
+export function changelogEntries(pulls: MergedPull[], shas: ReadonlySet<string>): Change[] {
   const chosen = pulls.filter((pull) => shas.has(pull.mergeCommitSha));
   chosen.sort((a, b) => a.mergedAt.localeCompare(b.mergedAt) || a.number - b.number);
-  if (chosen.length === 0) return ["No pull requests merged since the previous release."];
-  return chosen.map((pull) => {
-    const title = pull.title.replace(/[\r\n]+/g, " ").replace(/\s+/g, " ").trim() || `Pull request #${pull.number}`;
-    const suffix = `(#${pull.number})`;
-    return title.includes(suffix) ? title : `${title} ${suffix}`;
-  });
+  const notes: Change[] = [];
+  for (const pull of chosen) {
+    const note = releaseNote(pull.title, pull.number);
+    if (note) notes.push(note);
+  }
+  if (notes.length === 0) return [{ text: "Maintenance release." }];
+  notes.sort((a, b) => KIND_ORDER[a.kind ?? "changed"] - KIND_ORDER[b.kind ?? "changed"]);
+  return notes;
 }
 
 /** Replace the first `times` occurrences of the root package version, nowhere else. */
@@ -203,10 +233,10 @@ function cut(): void {
   const previous = previousRelease(releasePoints());
   const range = previous ? `${previous.sha}..HEAD` : "HEAD";
   const shas = new Set(run("git", ["rev-list", range]).stdout.split("\n").filter(Boolean));
-  const titles = changelogEntries(mergedPulls(), shas);
+  const notes = changelogEntries(mergedPulls(), shas);
   const changelog = addRelease(parseChangelog(readFileSync(CHANGELOG_YML, "utf8")), {
     version,
-    changes: titles.map((text) => ({ text })),
+    changes: notes,
   });
   writeFileSync(CHANGELOG_YML, serializeChangelog(changelog));
   writeFileSync(CHANGELOG_MD, renderChangelog(changelog));

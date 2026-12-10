@@ -5,8 +5,13 @@ import { compareSemver, formatSemver, parseSemver } from "./semver.ts";
 export const CHANGELOG_YML = "editors/vscode/changelog.yml";
 export const CHANGELOG_MD = "editors/vscode/CHANGELOG.md";
 
+export const CHANGE_KINDS = ["added", "fixed", "changed", "security"] as const;
+
+export type ChangeKind = (typeof CHANGE_KINDS)[number];
+
 export interface Change {
   text: string;
+  kind?: ChangeKind;
   changes?: Change[];
 }
 
@@ -21,7 +26,8 @@ export interface Changelog {
 }
 
 const HEADER = [
-  "# Newest release first.",
+  "# Newest release first. There is no Unreleased section.",
+  "# A change is a quoted line, or kind (added, fixed, changed, security) plus text.",
   "# editors/vscode/CHANGELOG.md is generated from this file.",
   "# Edit this file, then run: node --experimental-strip-types editors/vscode/scripts/changelog.ts",
 ];
@@ -65,12 +71,12 @@ export function serializeChangelog(doc: Changelog): string {
 
 function serializeChange(change: Change, indent: number): string[] {
   const pad = " ".repeat(indent);
-  if (!change.changes?.length) return [`${pad}- ${quote(change.text)}`];
-  return [
-    `${pad}- text: ${quote(change.text)}`,
-    `${pad}  changes:`,
-    ...change.changes.flatMap((child) => serializeChange(child, indent + 4)),
-  ];
+  if (!change.kind && !change.changes?.length) return [`${pad}- ${quote(change.text)}`];
+  const lines = change.kind ? [`${pad}- kind: ${change.kind}`, `${pad}  text: ${quote(change.text)}`] : [`${pad}- text: ${quote(change.text)}`];
+  if (change.changes?.length) {
+    lines.push(`${pad}  changes:`, ...change.changes.flatMap((child) => serializeChange(child, indent + 4)));
+  }
+  return lines;
 }
 
 export function parseChangelog(text: string): Changelog {
@@ -115,12 +121,33 @@ function parseChanges(lines: string[], idx: { i: number }, indent: number): Chan
     const rest = line.slice(prefix.length);
     const at = idx.i + 1;
     idx.i++;
-    if (rest.startsWith("text: ")) {
-      const text = unquote(rest.slice("text: ".length), `line ${at}`);
+    if (rest.startsWith("kind: ") || rest.startsWith("text: ")) {
+      let kind: ChangeKind | undefined;
+      let textAt = at;
+      let textRaw = rest;
+      if (rest.startsWith("kind: ")) {
+        const name = rest.slice("kind: ".length);
+        if (!CHANGE_KINDS.includes(name as ChangeKind)) throw new Error(`line ${at}: unknown change kind ${name}`);
+        kind = name as ChangeKind;
+        const textPrefix = `${" ".repeat(indent + 2)}text: `;
+        if (!lines[idx.i]?.startsWith(textPrefix)) throw new Error(`line ${idx.i + 1}: expected text`);
+        textAt = idx.i + 1;
+        textRaw = lines[idx.i].slice(textPrefix.length);
+        idx.i++;
+      } else {
+        textRaw = rest.slice("text: ".length);
+      }
+      const text = unquote(textRaw, `line ${textAt}`);
       const nested = `${" ".repeat(indent + 2)}changes:`;
-      if (lines[idx.i] !== nested) throw new Error(`line ${idx.i + 1}: expected nested changes`);
-      idx.i++;
-      changes.push({ text, changes: parseChanges(lines, idx, indent + 4) });
+      if (lines[idx.i] === nested) {
+        idx.i++;
+        const nestedChanges = parseChanges(lines, idx, indent + 4);
+        changes.push(kind ? { text, kind, changes: nestedChanges } : { text, changes: nestedChanges });
+      } else if (kind) {
+        changes.push({ text, kind });
+      } else {
+        throw new Error(`line ${idx.i + 1}: expected nested changes`);
+      }
     } else {
       changes.push({ text: unquote(rest, `line ${at}`) });
     }
@@ -132,27 +159,17 @@ function parseChanges(lines: string[], idx: { i: number }, indent: number): Chan
 function checkChanges(changes: Change[], version: string): void {
   for (const change of changes) {
     if (!change.text.trim()) throw new Error(`release ${version} has an empty change`);
+    if (change.kind && !CHANGE_KINDS.includes(change.kind)) throw new Error(`release ${version} has unknown kind ${change.kind}`);
     if (change.changes?.length) checkChanges(change.changes, version);
   }
-}
-
-export const UNRELEASED = "Unreleased";
-
-export function isUnreleased(version: string): boolean {
-  return version === UNRELEASED;
 }
 
 function validate(releases: Release[]): void {
   if (releases.length === 0) throw new Error("changelog has no releases");
   const seen = new Set<string>();
   let previous: ReturnType<typeof parseSemver> = null;
-  for (let index = 0; index < releases.length; index++) {
-    const release = releases[index]!;
-    if (isUnreleased(release.version)) {
-      if (index !== 0) throw new Error("Unreleased must be the first entry");
-      if (!release.summary && !release.changes?.length) throw new Error("Unreleased has no notes");
-      continue;
-    }
+  for (const release of releases) {
+    if (release.version === "Unreleased") throw new Error("Unreleased is not a changelog section");
     const version = parseSemver(release.version);
     if (!version) throw new Error(`version ${release.version} must be major.minor.patch`);
     if (seen.has(release.version)) throw new Error(`duplicate version ${release.version}`);
@@ -166,15 +183,34 @@ function validate(releases: Release[]): void {
   }
 }
 
+const KIND_HEADING: Record<ChangeKind, string> = {
+  added: "Added",
+  fixed: "Fixed",
+  changed: "Changed",
+  security: "Security",
+};
+
 export function renderChangelog(doc: Changelog): string {
   const lines = ["# Changelog", ""];
   doc.releases.forEach((release, index) => {
-    lines.push(`## ${release.version}`, "");
-    if (release.summary) {
-      lines.push(release.summary);
-      if (release.changes?.length) lines.push("");
+    lines.push(`## ${release.version}`);
+    if (release.summary) lines.push("", release.summary);
+    const changes = release.changes ?? [];
+    const plain = changes.filter((change) => !change.kind);
+    let started = false;
+    if (plain.length) {
+      lines.push("");
+      for (const change of plain) lines.push(...renderChange(change, 0));
+      started = true;
     }
-    for (const change of release.changes ?? []) lines.push(...renderChange(change, 0));
+    for (const kind of CHANGE_KINDS) {
+      const grouped = changes.filter((change) => change.kind === kind);
+      if (!grouped.length) continue;
+      if (started || release.summary) lines.push("");
+      lines.push(`### ${KIND_HEADING[kind]}`);
+      for (const change of grouped) lines.push(...renderChange(change, 0));
+      started = true;
+    }
     if (index !== doc.releases.length - 1) lines.push("");
   });
   return `${lines.join("\n")}\n`;
@@ -193,7 +229,7 @@ export function addRelease(doc: Changelog, release: Release): Changelog {
   if (doc.releases.some((existing) => existing.version === release.version)) {
     throw new Error(`changelog already has ${release.version}`);
   }
-  const head = doc.releases.find((existing) => !isUnreleased(existing.version));
+  const head = doc.releases[0];
   if (head) {
     const headVersion = parseSemver(head.version);
     if (!headVersion || compareSemver(version, headVersion) <= 0) {
@@ -201,10 +237,6 @@ export function addRelease(doc: Changelog, release: Release): Changelog {
     }
   }
   if (!release.summary && !release.changes?.length) throw new Error(`release ${release.version} has no notes`);
-  // Unreleased stays at the top. The cut does not fold those notes into the version.
-  if (doc.releases[0] && isUnreleased(doc.releases[0].version)) {
-    return { releases: [doc.releases[0], release, ...doc.releases.slice(1)] };
-  }
   return { releases: [release, ...doc.releases] };
 }
 
