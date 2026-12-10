@@ -1,7 +1,9 @@
+import { blockStringEnd } from "./block-closer.ts";
 import type { BoardModel } from "./d2-board.ts";
 import { canonicalShape, normalizeProp } from "./d2-board.ts";
 import type { Host } from "./host.ts";
 import type { ReadFile } from "./imports.ts";
+import { readVarEntries, type SheetDefault } from "./sheet-vars.ts";
 
 /** Where a stylesheet rule was collected. */
 export type RuleOrigin = "import" | "sibling" | "file";
@@ -9,7 +11,12 @@ export type RuleOrigin = "import" | "sibling" | "file";
 export interface StyleDeclaration {
   property: string;
   value: string;
+  /** Line of the value in the sheet, when the rule came from a file. */
+  line?: number;
+  column?: number;
 }
+
+export type { SheetDefault };
 
 export interface Compound {
   universal: boolean;
@@ -145,6 +152,8 @@ function rulesFromFiles(paths: readonly string[], importCount: number, readFile:
 
 export interface StylesheetRead {
   rules: StyleRule[];
+  /** Default vars from `vars` blocks, in file order. A later sheet overrides an earlier name. */
+  defaults: SheetDefault[];
   /** Warnings for files that could not be read. The text does not include the `stylesheet:` prefix. */
   warnings: { file: string; message: string }[];
   /** Paths safe to watch. A file outside the project root is omitted. */
@@ -166,7 +175,8 @@ export function readStylesheets(
 ): StylesheetRead {
   const warnings: StylesheetRead["warnings"] = [];
   const watch: string[] = [];
-  if (!readFile) return { rules: [], warnings, watch };
+  const defaults: SheetDefault[] = [];
+  if (!readFile) return { rules: [], defaults, warnings, watch };
   const rules: StyleRule[] = [];
   for (const item of files) {
     const got = readFile(item.file);
@@ -199,9 +209,11 @@ export function readStylesheets(
       rules.push(rule("", [], item.origin, item.file, { line: 1, column: 1 }, "a .d2css file cannot import other files"));
       continue;
     }
-    rules.push(...parseD2css(got.text, item.origin, item.file));
+    const parsed = parseD2css(got.text, item.origin, item.file);
+    rules.push(...parsed.rules);
+    defaults.push(...parsed.defaults);
   }
-  return { rules, warnings, watch };
+  return { rules, defaults, warnings, watch };
 }
 
 /** True when a `.d2css` file tries to pull in another file. */
@@ -256,8 +268,9 @@ function clipSelector(text: string): string {
   return flat.length <= 80 ? flat : `${flat.slice(0, 80)}...`;
 }
 
-function parseD2css(text: string, origin: RuleOrigin, file: string): StyleRule[] {
+function parseD2css(text: string, origin: RuleOrigin, file: string): { rules: StyleRule[]; defaults: SheetDefault[] } {
   const rules: StyleRule[] = [];
+  const defaults: SheetDefault[] = [];
   let i = 0;
   while (i < text.length) {
     const lap = i;
@@ -272,10 +285,15 @@ function parseD2css(text: string, origin: RuleOrigin, file: string): StyleRule[]
       break;
     }
     const block = readBrace(text, i);
+    const bodyLine = position(text, Math.min(text.length, i + 1)).line;
     i = stepped(text, lap, block.end);
-    rules.push(...rulesForBody(block.body, sel.text, origin, file, at, true));
+    if (/^vars\s*:?\s*$/.test(sel.text)) {
+      defaults.push(...readVarEntries(block.body, file, bodyLine));
+      continue;
+    }
+    rules.push(...rulesForBody(block.body, sel.text, origin, file, at, true, bodyLine));
   }
-  return rules;
+  return { rules, defaults };
 }
 
 function extractD2tRules(source: string, filename: string | undefined): StyleRule[] {
@@ -426,8 +444,9 @@ function rulesForBody(
   file: string | undefined,
   at: { line: number; column: number },
   splitCommas = false,
+  startLine = at.line,
 ): StyleRule[] {
-  const flat = flattenDecls(body);
+  const flat = flattenDecls(body, startLine);
   if (flat.overflow) {
     return [rule(clipSelector(selector), [], origin, file, at, `block nesting exceeds ${MAX_DECL_DEPTH}`)];
   }
@@ -436,13 +455,19 @@ function rulesForBody(
   return (parts.length ? parts : [selector]).flatMap((part) => compileRule(part, flat.declarations, origin, file, at));
 }
 
-function flattenDecls(body: string): { declarations: StyleDeclaration[]; overflow: boolean } {
+function flattenDecls(body: string, startLine = 1): { declarations: StyleDeclaration[]; overflow: boolean } {
   const out: StyleDeclaration[] = [];
-  const overflow = walkDecls(body, "", out, 0);
+  const overflow = walkDecls(body, "", out, 0, startLine);
   return { declarations: overflow ? [] : out.filter((decl) => decl.property && decl.value), overflow };
 }
 
-function walkDecls(body: string, prefix: string, out: StyleDeclaration[], depth: number): boolean {
+function lineOf(text: string, index: number, startLine: number): number {
+  let line = startLine;
+  for (let i = 0; i < index && i < text.length; i++) if (text[i] === "\n") line++;
+  return line;
+}
+
+function walkDecls(body: string, prefix: string, out: StyleDeclaration[], depth: number, startLine: number): boolean {
   let i = 0;
   while (i < body.length) {
     const lap = i;
@@ -460,13 +485,13 @@ function walkDecls(body: string, prefix: string, out: StyleDeclaration[], depth:
     if (body[i] === "{") {
       if (depth >= MAX_DECL_DEPTH) return true;
       const nested = readBrace(body, i);
-      if (walkDecls(nested.body, prop, out, depth + 1)) return true;
+      if (walkDecls(nested.body, prop, out, depth + 1, lineOf(body, i + 1, startLine))) return true;
       i = skipDeclPad(body, nested.end);
       if (body[i] === ";") i++;
       continue;
     }
     const value = readDeclValue(body, i);
-    out.push({ property: normalizeProp(prop), value: value.text });
+    out.push({ property: normalizeProp(prop), value: value.text, line: lineOf(body, i, startLine), column: 1 });
     i = value.end;
     if (body[i] === ";") i++;
     if (i <= lap) i = Math.min(body.length, lap + 1);
@@ -684,6 +709,10 @@ function readProp(text: string, index: number): { text: string; end: number } | 
 }
 
 function readDeclValue(text: string, index: number): { text: string; end: number } {
+  if (text[index] === "|") {
+    const end = blockStringEnd(text, index);
+    if (end > index) return { text: text.slice(index, end), end };
+  }
   if (text[index] === '"' || text[index] === "'") {
     const end = endQuote(text, index);
     return { text: text.slice(index, end), end };

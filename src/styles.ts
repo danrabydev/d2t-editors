@@ -20,6 +20,7 @@ import {
   type LiveView,
 } from "./style-compose.ts";
 import { globBlocksEdge, globBlocksNode, isNullLiteral, normalizeProp } from "./d2-board.ts";
+import { sheetScope } from "./sheet-vars.ts";
 import {
   collectRules,
   readStylesheets,
@@ -100,7 +101,7 @@ function runStylePass(d2: string, input: StylePassInput): PassResult {
   const importScopes = assignImports(input.source ?? "", input.filename, input.readFile, input.host);
   const stylesheets: string[] = [];
 
-  const rootRules = scopeFor(model.boards[0], null, input, importScopes, diagnostics, stylesheets);
+  const rootRules = scopeFor(model.boards[0], null, input, importScopes, diagnostics, stylesheets, d2);
   for (const rule of rootRules.rules) {
     if (rule.error) diagnostics.push(ruleIssue(rule));
   }
@@ -108,7 +109,7 @@ function runStylePass(d2: string, input: StylePassInput): PassResult {
   const painted = new Map<number, Painted>();
   const base = model.boards[0];
   if (base) {
-    paintTree(model, base, emptyView(), new Map(), rootRules, input, importScopes, diagnostics, stylesheets, painted);
+    paintTree(model, base, emptyView(), new Map(), rootRules, input, importScopes, diagnostics, stylesheets, painted, d2);
   }
   if (model.firstBoardAt != null && base && rootContentAfter(base, model.firstBoardAt)) {
     const at = lineOf(d2, model.firstBoardAt);
@@ -136,8 +137,9 @@ function paintTree(
   diagnostics: Diagnostic[],
   stylesheets: string[],
   painted: Map<number, Painted>,
+  diagram: string,
 ): void {
-  const scope = board.kind === "base" ? inherited : scopeFor(board, inherited, input, importScopes, diagnostics, stylesheets);
+  const scope = board.kind === "base" ? inherited : scopeFor(board, inherited, input, importScopes, diagnostics, stylesheets, diagram);
   for (const rule of scope.rules) {
     if (!rule.error || board.kind === "base") continue;
     if (inherited?.rules.includes(rule)) continue;
@@ -174,7 +176,7 @@ function paintTree(
     const snap: LiveView = carried ?? snapshotAt(board, layer ? emptyView() : entry, at, layer, useParserEdges);
     if (!carried && layer) snap.classDefs = classesAt(board, at, entryClasses);
     const parentRules: ScopeRules = carriedRules ?? scope;
-    paintTree(model, step.item, snap, snap.classDefs, parentRules, input, importScopes, diagnostics, stylesheets, painted);
+    paintTree(model, step.item, snap, snap.classDefs, parentRules, input, importScopes, diagnostics, stylesheets, painted, diagram);
     const paintedStep = painted.get(step.index);
     carried = paintedStep ? cloneView(paintedStep.view) : snap;
     carriedRules = paintedStep?.scope ?? parentRules;
@@ -184,11 +186,11 @@ function paintTree(
     if (child.item.kind === "layer") {
       const blank = emptyView();
       blank.classDefs = fullClasses;
-      paintTree(model, child.item, blank, fullClasses, scope, input, importScopes, diagnostics, stylesheets, painted);
+      paintTree(model, child.item, blank, fullClasses, scope, input, importScopes, diagnostics, stylesheets, painted, diagram);
       continue;
     }
     const snap = snapshotAt(board, layer ? emptyView() : entry, at, layer, useParserEdges);
-    paintTree(model, child.item, snap, snap.classDefs, scope, input, importScopes, diagnostics, stylesheets, painted);
+    paintTree(model, child.item, snap, snap.classDefs, scope, input, importScopes, diagnostics, stylesheets, painted, diagram);
   }
 }
 
@@ -212,6 +214,7 @@ function scopeFor(
   importScopes: Map<string, string[]>,
   diagnostics: Diagnostic[],
   stylesheets: string[],
+  diagram: string,
 ): ScopeRules {
   if (!board) return { rules: [], files: [] };
   if (board.kind === "base" && inherited) return inherited;
@@ -255,6 +258,7 @@ function scopeFor(
     if (chosen[at]?.optional && !item.optional) chosen[at] = { ...chosen[at], optional: false };
   }
   const loaded = readStylesheets(chosen, input.host ? (file) => readResolved(input.host as Host, file) : input.readFile);
+  bindSheetValues(loaded.rules, loaded.defaults, diagram);
   for (const warning of loaded.warnings) {
     diagnostics.push(issue("warning", `stylesheet: ${warning.message}`, 1, 1));
   }
@@ -268,6 +272,41 @@ function scopeFor(
   else inline = rulesFromInline(board.inlineStyles, input.filename);
   const rules = [...(inherited?.rules ?? []), ...loaded.rules, ...inline];
   return { rules, files: [...inheritedFiles, ...chosen.map((item) => item.file)] };
+}
+
+function bindSheetValues(rules: StyleRule[], defaults: readonly import("./sheet-vars.ts").SheetDefault[], diagram: string): void {
+  const scope = sheetScope(diagram, defaults);
+  for (const problem of scope.problems) {
+    rules.push({
+      selector: "vars",
+      declarations: [],
+      origin: "sibling",
+      file: problem.file,
+      line: problem.line,
+      column: problem.column,
+      error: problem.message,
+    });
+  }
+  for (const rule of rules) {
+    if (rule.origin === "file" || rule.error || !rule.file) continue;
+    try {
+      rule.declarations = rule.declarations.map((decl) => ({
+        ...decl,
+        value: scope.resolve(decl.value, {
+          line: decl.line ?? rule.line ?? 1,
+          column: decl.column ?? rule.column ?? 1,
+          file: rule.file ?? "",
+        }),
+      }));
+    } catch (err) {
+      const line = err instanceof Error && "line" in err && typeof err.line === "number" ? err.line : (rule.line ?? 1);
+      const column = err instanceof Error && "column" in err && typeof err.column === "number" ? err.column : (rule.column ?? 1);
+      rule.error = err instanceof Error ? err.message : String(err);
+      rule.line = line;
+      rule.column = column;
+      rule.declarations = [];
+    }
+  }
 }
 
 function placedImport(scopes: Map<string, string[]>, file: string): boolean {
