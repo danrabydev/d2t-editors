@@ -38,17 +38,48 @@ test("the previous release is the highest version, and a tag wins a tie", () => 
   assert.equal(previousRelease([]), null);
 });
 
-test("changelog entries are merged pull request titles since the previous release, oldest first", () => {
+test("changelog entries group user-facing titles and drop noise", () => {
   const pulls: MergedPull[] = [
     { number: 3, title: "feat: legend", mergedAt: "2026-12-06T23:00:00Z", mergeCommitSha: "aaa" },
+    { number: 16, title: "fix: keep quotes", mergedAt: "2026-12-06T23:20:00Z", mergeCommitSha: "fix" },
+    { number: 17, title: "security: lock the token", mergedAt: "2026-12-06T23:30:00Z", mergeCommitSha: "sec" },
+    { number: 18, title: "sec(token): rotate", mergedAt: "2026-12-06T23:31:00Z", mergeCommitSha: "sec2" },
+    { number: 19, title: "perf: fewer walks", mergedAt: "2026-12-06T23:32:00Z", mergeCommitSha: "perf" },
+    { number: 20, title: "feat!: rename the command", mergedAt: "2026-12-06T23:33:00Z", mergeCommitSha: "bang" },
     { number: 5, title: "Release prep: 0.3.2", mergedAt: "2026-12-06T23:40:00Z", mergeCommitSha: "bbb" },
+    { number: 8, title: "Release 1.0.2", mergedAt: "2026-12-06T23:50:00Z", mergeCommitSha: "rel" },
+    { number: 9, title: "ci: install deps", mergedAt: "2026-12-06T23:51:00Z", mergeCommitSha: "ci" },
+    { number: 10, title: "test: flake", mergedAt: "2026-12-06T23:52:00Z", mergeCommitSha: "te" },
+    { number: 11, title: "docs: readme", mergedAt: "2026-12-06T23:53:00Z", mergeCommitSha: "do" },
+    { number: 12, title: "chore: tidy", mergedAt: "2026-12-06T23:54:00Z", mergeCommitSha: "ch" },
+    { number: 13, title: "build: pack", mergedAt: "2026-12-06T23:55:00Z", mergeCommitSha: "bu" },
+    { number: 14, title: "style: whitespace", mergedAt: "2026-12-06T23:56:00Z", mergeCommitSha: "st" },
+    { number: 15, title: "refactor: rename private helper", mergedAt: "2026-12-06T23:57:00Z", mergeCommitSha: "re" },
     { number: 1, title: "older", mergedAt: "2026-12-01T00:00:00Z", mergeCommitSha: "old" },
   ];
-  assert.deepEqual(changelogEntries(pulls, new Set(["bbb", "aaa"])), ["feat: legend (#3)", "Release prep: 0.3.2 (#5)"]);
-  assert.deepEqual(changelogEntries(pulls, new Set()), ["No pull requests merged since the previous release."]);
-  assert.deepEqual(changelogEntries([{ number: 4, title: "already (#4)", mergedAt: "2026-12-02T00:00:00Z", mergeCommitSha: "c" }], new Set(["c"])), ["already (#4)"]);
+  const included = new Set(pulls.map((pull) => pull.mergeCommitSha).filter((sha) => sha !== "old"));
+  assert.deepEqual(changelogEntries(pulls, included), [
+    { kind: "added", text: "Legend (#3)" },
+    { kind: "fixed", text: "Keep quotes (#16)" },
+    { kind: "changed", text: "Fewer walks (#19)" },
+    { kind: "changed", text: "Rename the command (#20)" },
+    { kind: "changed", text: "Release prep: 0.3.2 (#5)" },
+    { kind: "security", text: "Lock the token (#17)" },
+    { kind: "security", text: "Rotate (#18)" },
+  ]);
+  assert.deepEqual(changelogEntries(pulls, new Set()), [{ text: "Maintenance release." }]);
+  assert.deepEqual(
+    changelogEntries([{ number: 2, title: "Release 1.0.0", mergedAt: "2026-12-02T00:00:00Z", mergeCommitSha: "back" }], new Set(["back"])),
+    [{ text: "Maintenance release." }],
+  );
+  assert.deepEqual(
+    changelogEntries([{ number: 4, title: "already (#4)", mergedAt: "2026-12-02T00:00:00Z", mergeCommitSha: "c" }], new Set(["c"])),
+    [{ kind: "changed", text: "Already (#4)" }],
+  );
   const stacked = { number: 13, title: "feat: apply stylesheet rules on compiled D2", mergedAt: "2026-12-07T13:46:49Z", mergeCommitSha: "b55860f" };
-  assert.deepEqual(changelogEntries([stacked], new Set(["b55860f"])), ["feat: apply stylesheet rules on compiled D2 (#13)"]);
+  assert.deepEqual(changelogEntries([stacked], new Set(["b55860f"])), [
+    { kind: "added", text: "Apply stylesheet rules on compiled D2 (#13)" },
+  ]);
 });
 
 test("closed pull requests are listed without a base=main filter", () => {

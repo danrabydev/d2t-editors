@@ -51,9 +51,13 @@ Snippets: `editors/vscode/snippets/colors.json`, `icons.json` and `icon-sets.jso
 
 Generated `examples/*.d2` and `editors/vscode/examples/*.d2` are gitignored.
 
+## Pull requests
+
+The pull request title is the release note. Start it with a conventional prefix (`feat:`, `fix:`, `perf:`, or `security:`), say what changed for a user, and keep it to 72 characters. Do not edit `editors/vscode/changelog.yml` or `editors/vscode/CHANGELOG.md` in a pull request. **manual release** turns those titles into the changelog. It leaves out `ci:`, `test:`, `docs:`, `chore:`, `build:`, `style:`, and `refactor:`, and a back-merge titled `Release x.y.z`.
+
 ## Package
 
-Bump `version` in `package.json` and `editors/vscode/package.json` to the same number. The changelog source is `editors/vscode/changelog.yml` (newest release first). `editors/vscode/CHANGELOG.md` is generated from it: `node --experimental-strip-types editors/vscode/scripts/changelog.ts`. **manual release** does both for a publish. From the repo root:
+Bump `version` in `package.json` and `editors/vscode/package.json` to the same number. The changelog source is `editors/vscode/changelog.yml` (newest release first, no Unreleased section). `editors/vscode/CHANGELOG.md` is generated from it: `node --experimental-strip-types editors/vscode/scripts/changelog.ts`. **manual release** writes the next version from pull request titles. From the repo root:
 
 ```bash
 node editors/vscode/pack.mjs

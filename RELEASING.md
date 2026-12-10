@@ -21,7 +21,7 @@ On the Actions tab, run **manual release** from `main`. It takes a `bump` of `pa
 
 The cut job runs only from `main`, and only when danrabydev starts the workflow. The publish job and the pull request job need that job, so they do not run otherwise. The workflow checks out `main`. It fails before it pushes if `release/<version>` already exists, or if the tag or GitHub release `v<version>` already exists, or if the version is not greater than the version on `main`, or if `editors/vscode/changelog.yml` already has that version. A 0.x release still requires `"preview": true`. `1.0.0` and later still require that flag to be removed first. This workflow does not edit it.
 
-`editors/vscode/changelog.yml` is the changelog, newest release first. `editors/vscode/CHANGELOG.md` is generated from it. The workflow prepends `## <version>` with the titles of pull requests whose merge commit is on `main` since the highest `v<x.y.z>` tag or `release/<x.y.z>` branch. A stacked pull request counts even when its base branch was not `main`. A leading `Unreleased` section stays where it is. The markdown is then regenerated. Regenerate by hand with `node --experimental-strip-types editors/vscode/scripts/changelog.ts`. The odd-minor pre-release rule is unchanged.
+`editors/vscode/changelog.yml` is the changelog, newest release first. There is no Unreleased section, and pull requests do not add bullets. `editors/vscode/CHANGELOG.md` is generated from it. The workflow prepends `## <version>` from the titles of pull requests whose merge commit is on `main` since the highest `v<x.y.z>` tag or `release/<x.y.z>` branch. A stacked pull request counts even when its base branch was not `main`. `feat` is Added, `fix` is Fixed, `security` and `sec` are Security, and `perf`, a breaking `!`, or any other user-facing title is Changed. The conventional prefix is removed and `(#N)` stays. `ci:`, `test:`, `docs:`, `chore:`, `build:`, `style:`, and `refactor:` are left out, and so is a back-merge titled `Release x.y.z`. If nothing user-facing remains, the section is `Maintenance release.` The markdown is then regenerated. Regenerate by hand with `node --experimental-strip-types editors/vscode/scripts/changelog.ts`. The odd-minor pre-release rule is unchanged.
 
 It then pushes `release/<version>` with one commit, `release: <version>`. That commit sets the root `version` in `package.json`, `editors/vscode/package.json`, and `editors/vscode/package-lock.json`.
 
@@ -37,7 +37,7 @@ No new secrets. Open VSX still uses `OVSX_PAT` on the `release` environment.
 
 ## Cut a release by hand (example: 0.3.0)
 
-1. Open a release-prep pull request into `main`: set both `package.json` files to the same version, set or remove `"preview"` as the rules above require, and update `editors/vscode/changelog.yml`. Run `node --experimental-strip-types editors/vscode/scripts/changelog.ts` and commit `editors/vscode/CHANGELOG.md` with it. Merge it only after CI and review.
+1. Open a release-prep pull request into `main`: set both `package.json` files to the same version, and set or remove `"preview"` as the rules above require. Do not add an Unreleased changelog section. If you write the notes by hand, group the pull request titles in `editors/vscode/changelog.yml` the same way **manual release** does, run `node --experimental-strip-types editors/vscode/scripts/changelog.ts`, and commit `editors/vscode/CHANGELOG.md` with it. Merge it only after CI and review.
 2. Create the release branch from that `main` commit and push it with no extra commits:
 
    ```bash
