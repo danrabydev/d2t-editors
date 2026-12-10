@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.0
+### Added
+- Sub-props in loops, templates, if and calc (#63)
+- Load JSON data into vars (#64)
+- Resolve vars and calc in d2css sheets (#67)
+
+### Fixed
+- Keep release notes listing under the output buffer (#68)
+
 ## 1.1.0
 ### Added
 - Settings to turn CodeLens down without a reload (#56)
