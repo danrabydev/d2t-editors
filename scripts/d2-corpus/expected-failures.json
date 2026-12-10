@@ -108,220 +108,214 @@
     "upstream": true
   },
   {
-    "id": "d2layouts/d2sequence2/sequencediagram_test.go:742#TestFixedHeightActivationClearsLaterRows",
-    "phase": "passthrough",
-    "reason": "d2t rewrites the diagram. dagre refuses a connection from a container to a descendant for both the original and the rewrite, so there is no SVG to compare.",
-    "upstream": true
-  },
-  {
-    "id": "d2oracle/edit_test.go:1111#TestSet/replace_position",
+    "id": "d2oracle/edit_test.go:1113#TestSet/replace_position",
     "phase": "passthrough",
     "reason": "d2t rewrites the diagram. dagre refuses locked top or left for both the original and the rewrite, so there is no SVG to compare.",
     "upstream": true
   },
   {
-    "id": "d2oracle/edit_test.go:1573#TestSet/edge_index_case",
+    "id": "d2oracle/edit_test.go:1601#TestSet/edge_index_case",
     "phase": "passthrough",
     "reason": "d2 renders the original. d2t's rewrite makes `(Square -> Square.Square 2)[0]` run from a container to a descendant, which dagre refuses."
   },
   {
-    "id": "d2oracle/edit_test.go:2647#TestSet/nested-edge-chained/1",
+    "id": "d2oracle/edit_test.go:2675#TestSet/nested-edge-chained/1",
     "phase": "passthrough",
     "reason": "d2t rewrites the diagram. dagre refuses a connection from a container to a descendant for both the original and the rewrite, so there is no SVG to compare.",
     "upstream": true
   },
   {
-    "id": "d2oracle/edit_test.go:341#TestCreate/edge_unique",
+    "id": "d2oracle/edit_test.go:343#TestCreate/edge_unique",
     "phase": "passthrough",
     "reason": "d2 renders this diagram. d2t rebuilds it into a line d2 rejects as an unquoted key."
   },
   {
-    "id": "d2oracle/edit_test.go:3599#TestRename/edges",
+    "id": "d2oracle/edit_test.go:3627#TestRename/edges",
     "phase": "passthrough",
     "reason": "d2 renders the original. d2t's rewrite makes `(q -> q.+)[0]` run from a container to a descendant, which dagre refuses."
   },
   {
-    "id": "d2oracle/edit_test.go:3626#TestRename/container",
+    "id": "d2oracle/edit_test.go:3654#TestRename/container",
     "phase": "passthrough",
     "reason": "d2 renders this diagram. d2t rebuilds it into a line d2 rejects as an unquoted key."
   },
   {
-    "id": "d2oracle/edit_test.go:3792#TestRename/arrows_trim_common",
+    "id": "d2oracle/edit_test.go:3820#TestRename/arrows_trim_common",
     "phase": "passthrough",
     "reason": "d2 renders this diagram. d2t rebuilds it into a line d2 rejects as an unquoted key."
   },
   {
-    "id": "d2oracle/edit_test.go:4065#TestMove/duplicate_generated",
+    "id": "d2oracle/edit_test.go:4093#TestMove/duplicate_generated",
     "phase": "passthrough",
     "reason": "d2t rewrites this diagram instead of copying it through, and the SVG is not byte-identical to native d2."
   },
   {
-    "id": "d2oracle/edit_test.go:4092#TestMove/rename_2",
+    "id": "d2oracle/edit_test.go:4120#TestMove/rename_2",
     "phase": "passthrough",
     "reason": "d2t rewrites this diagram instead of copying it through, and the SVG is not byte-identical to native d2."
   },
   {
-    "id": "d2oracle/edit_test.go:4114#TestMove/parentheses",
+    "id": "d2oracle/edit_test.go:4142#TestMove/parentheses",
     "phase": "passthrough",
     "reason": "d2 accepts this edge group or parenthesized column. d2t rebuilds it so d2 reports that the edge group must contain a connection."
   },
   {
-    "id": "d2oracle/edit_test.go:4770#TestMove/container_near",
+    "id": "d2oracle/edit_test.go:4798#TestMove/container_near",
     "phase": "passthrough",
     "reason": "d2t rewrites the diagram. dagre refuses near set to another object for both the original and the rewrite, so there is no SVG to compare.",
     "upstream": true
   },
   {
-    "id": "d2oracle/edit_test.go:5181#TestMove/move_container_conflict_children",
+    "id": "d2oracle/edit_test.go:5209#TestMove/move_container_conflict_children",
     "phase": "passthrough",
     "reason": "d2t rewrites this diagram instead of copying it through, and the SVG is not byte-identical to native d2."
   },
   {
-    "id": "d2oracle/edit_test.go:5629#TestMove/container_conflicts_generated",
+    "id": "d2oracle/edit_test.go:5657#TestMove/container_conflicts_generated",
     "phase": "passthrough",
     "reason": "d2t rewrites this diagram instead of copying it through, and the SVG is not byte-identical to native d2."
   },
   {
-    "id": "d2oracle/edit_test.go:6295#TestDelete/duplicate_generated",
+    "id": "d2oracle/edit_test.go:6323#TestDelete/duplicate_generated",
     "phase": "passthrough",
     "reason": "d2t rewrites this diagram instead of copying it through, and the SVG is not byte-identical to native d2."
   },
   {
-    "id": "d2oracle/edit_test.go:6587#TestDelete/children_conflicts",
+    "id": "d2oracle/edit_test.go:6615#TestDelete/children_conflicts",
     "phase": "passthrough",
     "reason": "d2t rewrites this diagram instead of copying it through, and the SVG is not byte-identical to native d2."
   },
   {
-    "id": "d2oracle/edit_test.go:6704#TestDelete/nested_edge_key_style",
+    "id": "d2oracle/edit_test.go:6732#TestDelete/nested_edge_key_style",
     "phase": "passthrough",
     "reason": "d2 renders this diagram. d2t rebuilds it into a line d2 rejects as an unquoted key."
   },
   {
-    "id": "d2oracle/edit_test.go:6807#TestDelete/delete_near",
+    "id": "d2oracle/edit_test.go:6835#TestDelete/delete_near",
     "phase": "passthrough",
     "reason": "d2t rewrites the diagram. dagre refuses near set to another object for both the original and the rewrite, so there is no SVG to compare.",
     "upstream": true
   },
   {
-    "id": "d2oracle/edit_test.go:6821#TestDelete/delete_container_of_near",
+    "id": "d2oracle/edit_test.go:6849#TestDelete/delete_container_of_near",
     "phase": "passthrough",
     "reason": "d2t rewrites the diagram. dagre refuses near on `game loop.no collision` set to another object for both the original and the rewrite, so there is no SVG to compare.",
     "upstream": true
   },
   {
-    "id": "d2oracle/edit_test.go:6940#TestDelete/container_near",
+    "id": "d2oracle/edit_test.go:6968#TestDelete/container_near",
     "phase": "passthrough",
     "reason": "d2t rewrites the diagram. dagre refuses near set to another object for both the original and the rewrite, so there is no SVG to compare.",
     "upstream": true
   },
   {
-    "id": "d2oracle/edit_test.go:6964#TestDelete/multi_near",
+    "id": "d2oracle/edit_test.go:6992#TestDelete/multi_near",
     "phase": "passthrough",
     "reason": "d2t rewrites the diagram. dagre refuses near set to another object for both the original and the rewrite, so there is no SVG to compare.",
     "upstream": true
   },
   {
-    "id": "d2oracle/edit_test.go:6991#TestDelete/children_nested_conflicts",
+    "id": "d2oracle/edit_test.go:7019#TestDelete/children_nested_conflicts",
     "phase": "passthrough",
     "reason": "d2t rewrites this diagram instead of copying it through, and the SVG is not byte-identical to native d2."
   },
   {
-    "id": "d2oracle/edit_test.go:7010#TestDelete/children_referenced_conflicts",
+    "id": "d2oracle/edit_test.go:7038#TestDelete/children_referenced_conflicts",
     "phase": "passthrough",
     "reason": "d2t rewrites this diagram instead of copying it through, and the SVG is not byte-identical to native d2."
   },
   {
-    "id": "d2oracle/edit_test.go:7086#TestDelete/children_edge_conflicts",
+    "id": "d2oracle/edit_test.go:7114#TestDelete/children_edge_conflicts",
     "phase": "passthrough",
-    "reason": "d2t changes the text. Both versions render, and the SVGs differ (4414 vs 4424 bytes)."
+    "reason": "d2t changes the text. Both versions render, and the SVGs differ (4476 vs 4486 bytes)."
   },
   {
-    "id": "d2oracle/edit_test.go:7105#TestDelete/children_multiple_conflicts",
+    "id": "d2oracle/edit_test.go:7133#TestDelete/children_multiple_conflicts",
     "phase": "passthrough",
     "reason": "d2t rewrites this diagram instead of copying it through, and the SVG is not byte-identical to native d2."
   },
   {
-    "id": "d2oracle/edit_test.go:7322#TestDelete/key_with_edges_3",
+    "id": "d2oracle/edit_test.go:7350#TestDelete/key_with_edges_3",
     "phase": "passthrough",
     "reason": "d2 renders this diagram. d2t rebuilds it into a line d2 rejects as an unquoted key."
   },
   {
-    "id": "d2oracle/edit_test.go:7337#TestDelete/key_with_edges_4",
+    "id": "d2oracle/edit_test.go:7365#TestDelete/key_with_edges_4",
     "phase": "passthrough",
     "reason": "d2 renders this diagram. d2t rebuilds it into a line d2 rejects as an unquoted key."
   },
   {
-    "id": "d2oracle/edit_test.go:7578#TestDelete/edge_common_2",
+    "id": "d2oracle/edit_test.go:7606#TestDelete/edge_common_2",
     "phase": "passthrough",
     "reason": "d2 renders this diagram. d2t rebuilds it into a line d2 rejects as an unquoted key."
   },
   {
-    "id": "d2oracle/edit_test.go:7596#TestDelete/edge_common_3",
+    "id": "d2oracle/edit_test.go:7624#TestDelete/edge_common_3",
     "phase": "passthrough",
     "reason": "d2 renders this diagram. d2t rebuilds it into a line d2 rejects as an unquoted key."
   },
   {
-    "id": "d2oracle/edit_test.go:7661#TestDelete/shape_class",
+    "id": "d2oracle/edit_test.go:7689#TestDelete/shape_class",
     "phase": "passthrough",
     "reason": "d2 renders the original. d2t's rewrite is rejected because an edge group must contain a connection."
   },
   {
-    "id": "d2oracle/edit_test.go:7814#TestDelete/conflicts_generated_continued",
+    "id": "d2oracle/edit_test.go:7842#TestDelete/conflicts_generated_continued",
     "phase": "passthrough",
     "reason": "d2t rewrites this diagram instead of copying it through, and the SVG is not byte-identical to native d2."
   },
   {
-    "id": "d2oracle/edit_test.go:7832#TestDelete/conflicts_generated_3",
+    "id": "d2oracle/edit_test.go:7860#TestDelete/conflicts_generated_3",
     "phase": "passthrough",
     "reason": "d2t rewrites this diagram instead of copying it through, and the SVG is not byte-identical to native d2."
   },
   {
-    "id": "d2oracle/edit_test.go:8923#TestMoveIDDeltas/out_conflict",
+    "id": "d2oracle/edit_test.go:8951#TestMoveIDDeltas/out_conflict",
     "phase": "passthrough",
     "reason": "d2t rewrites this diagram instead of copying it through, and the SVG is not byte-identical to native d2."
   },
   {
-    "id": "d2oracle/edit_test.go:8940#TestMoveIDDeltas/into_conflict",
+    "id": "d2oracle/edit_test.go:8968#TestMoveIDDeltas/into_conflict",
     "phase": "passthrough",
     "reason": "d2t rewrites this diagram instead of copying it through, and the SVG is not byte-identical to native d2."
   },
   {
-    "id": "d2oracle/edit_test.go:8978#TestMoveIDDeltas/conflicts",
+    "id": "d2oracle/edit_test.go:9006#TestMoveIDDeltas/conflicts",
     "phase": "passthrough",
     "reason": "d2t rewrites this diagram instead of copying it through, and the SVG is not byte-identical to native d2."
   },
   {
-    "id": "d2oracle/edit_test.go:8998#TestMoveIDDeltas/container_conflicts_generated",
+    "id": "d2oracle/edit_test.go:9026#TestMoveIDDeltas/container_conflicts_generated",
     "phase": "passthrough",
     "reason": "d2t rewrites this diagram instead of copying it through, and the SVG is not byte-identical to native d2."
   },
   {
-    "id": "d2oracle/edit_test.go:9015#TestMoveIDDeltas/duplicate_generated",
+    "id": "d2oracle/edit_test.go:9043#TestMoveIDDeltas/duplicate_generated",
     "phase": "passthrough",
     "reason": "d2t rewrites this diagram instead of copying it through, and the SVG is not byte-identical to native d2."
   },
   {
-    "id": "d2oracle/edit_test.go:9348#TestDeleteIDDeltas/duplicate_generated",
+    "id": "d2oracle/edit_test.go:10500#TestDeleteIDDeltas/duplicate_generated",
     "phase": "passthrough",
     "reason": "d2t rewrites this diagram instead of copying it through, and the SVG is not byte-identical to native d2."
   },
   {
-    "id": "d2oracle/edit_test.go:9406#TestDeleteIDDeltas/delete_container_with_conflicts",
+    "id": "d2oracle/edit_test.go:10558#TestDeleteIDDeltas/delete_container_with_conflicts",
     "phase": "passthrough",
     "reason": "d2t rewrites this diagram instead of copying it through, and the SVG is not byte-identical to native d2."
   },
   {
-    "id": "d2oracle/edit_test.go:9495#TestDeleteIDDeltas/delete_generated_id_conflicts",
+    "id": "d2oracle/edit_test.go:10647#TestDeleteIDDeltas/delete_generated_id_conflicts",
     "phase": "passthrough",
     "reason": "d2t rewrites this diagram instead of copying it through, and the SVG is not byte-identical to native d2."
   },
   {
-    "id": "d2oracle/edit_test.go:9530#TestDeleteIDDeltas/delete_generated_id_conflicts_2_continued",
+    "id": "d2oracle/edit_test.go:10682#TestDeleteIDDeltas/delete_generated_id_conflicts_2_continued",
     "phase": "passthrough",
     "reason": "d2t rewrites this diagram instead of copying it through, and the SVG is not byte-identical to native d2."
   },
   {
-    "id": "d2oracle/edit_test.go:9545#TestDeleteIDDeltas/conflicts_generated_3",
+    "id": "d2oracle/edit_test.go:10697#TestDeleteIDDeltas/conflicts_generated_3",
     "phase": "passthrough",
     "reason": "d2t rewrites this diagram instead of copying it through, and the SVG is not byte-identical to native d2."
   },

@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { test } from "node:test";
 import { createNodeHost } from "./host-node.ts";
 import { exportNeedsBinary, renderWith, type Host, type RenderResult } from "./host.ts";
-import { TALA_FALLBACK_MESSAGE, WASM_D2_VERSION, applyTalaFallback, createWasmRenderer, diagramFiles, noteBinaryVersion, replaceTalaLayout, resetTalaWarning, resetVersionWarning, type WasmD2, type WasmLoader } from "./render-wasm.ts";
+import { WASM_D2_VERSION, createWasmRenderer, diagramFiles, noteBinaryVersion, resetVersionWarning, type WasmD2, type WasmLoader } from "./render-wasm.ts";
 import { fsHostPath } from "./fs-resource.ts";
 
 const unix = process.platform !== "win32";
@@ -153,39 +153,25 @@ test("PNG and PDF export say the d2 binary is required and do not load WASM", as
     assert.equal(!result.ok && result.message, exportNeedsBinary(format));
   }
   assert.equal(seen.calls, 0);
-  const layout = await renderWith(host, { format: "svg", source: "a -> b\n", cwd: dir, layout: "tala" });
+  const layout = await renderWith(host, { format: "svg", source: "a -> b\n", cwd: dir, layout: "dot" });
   assert.equal(layout.ok, false);
   assert.equal(!layout.ok && layout.needsBinary, true);
-  assert.match(!layout.ok ? layout.message : "", /tala/);
-  assert.equal(seen.calls, 0, "refusing tala does not load WASM");
+  assert.match(!layout.ok ? layout.message : "", /dagre, elk, and tala/);
+  assert.equal(seen.calls, 0, "refusing an unknown layout does not load WASM");
 });
 
-test("a diagram that asks for tala is drawn with dagre, and the warning is once", async () => {
-  resetTalaWarning();
-  const quoted = replaceTalaLayout('layout-engine: "tala"\n');
-  assert.equal(quoted.replaced, true);
-  assert.equal(quoted.text, 'layout-engine: "dagre"\n');
-  assert.equal(replaceTalaLayout("layout-engine: elk\n").replaced, false);
-  assert.equal(replaceTalaLayout("layout-engine: talapia\n").replaced, false);
+test("layout tala is passed through to the bundled renderer", async () => {
   const dir = mkdtempSync(path.join(tmpdir(), "d2t-chain-tala-"));
   const seen = { calls: 0, input: undefined as unknown };
-  const recorded = logs();
-  const host = hostAt(dir, { web: true, load: fakeEngine(seen), log: recorded.log });
+  const host = hostAt(dir, { web: true, load: fakeEngine(seen) });
   const source = "vars: {\n  d2-config: {\n    layout-engine: tala\n  }\n}\na -> b\n";
-  const first = await renderWith(host, { format: "svg", source, cwd: dir });
-  const second = await renderWith(host, { format: "svg", source, cwd: dir });
-  assert.equal(first.ok, true);
-  assert.equal(second.ok, true);
-  const input = seen.input as { fs: Record<string, string> };
+  const drawn = await renderWith(host, { format: "svg", source, cwd: dir, layout: "tala" });
+  assert.equal(drawn.ok, true);
+  const input = seen.input as { fs: Record<string, string>; options?: { layout?: string } };
   const blob = Object.values(input.fs).join("\n");
-  assert.match(blob, /layout-engine:\s*dagre/);
-  assert.equal(blob.includes("tala"), false);
-  assert.equal(recorded.lines.length, 1);
-  assert.equal(recorded.lines[0].message, TALA_FALLBACK_MESSAGE);
-  const again = applyTalaFallback({ "index.d2": source }, recorded.log);
-  assert.match(again["index.d2"], /dagre/);
-  assert.equal(recorded.lines.length, 1, "the note stays once per process");
-  resetTalaWarning();
+  assert.match(blob, /layout-engine:\s*tala/);
+  assert.equal(blob.includes("dagre"), false);
+  assert.equal(input.options?.layout, "tala");
 });
 
 test("the version mismatch warning is logged once", () => {
@@ -305,7 +291,7 @@ test("info does not call the loader, and a second renderer reuses it", async () 
   assert.equal(seen.calls, 1);
 });
 
-test("the installed @d2lang/d2 module reports D2 0.10.1 and renders SVG", async (t) => {
+test("the installed @d2lang/d2 module reports D2 0.11.0 and renders SVG", async (t) => {
   const entry = fileURLToPath(new URL("../editors/vscode/node_modules/@d2lang/d2/dist/node-esm/index.js", import.meta.url));
   if (!existsSync(entry)) {
     t.skip("@d2lang/d2 is not installed");
@@ -335,6 +321,21 @@ test("the installed @d2lang/d2 module reports D2 0.10.1 and renders SVG", async 
       options: { target: "" },
     });
     assert.match(nested, /Box/);
+    const chain = "a -> b -> c\nb -> d\n";
+    const withEngine = (engine: string) => `vars: {\n  d2-config: {\n    layout-engine: ${engine}\n  }\n}\n${chain}`;
+    const dir = mkdtempSync(path.join(tmpdir(), "d2t-wasm-tala-"));
+    const host = hostAt(dir, { web: true, load: async () => d2 });
+    const tala = await renderWith(host, { format: "svg", source: withEngine("tala"), cwd: dir });
+    const dagre = await renderWith(host, { format: "svg", source: withEngine("dagre"), cwd: dir });
+    assert.equal(tala.ok, true, tala.ok ? "" : tala.message);
+    assert.equal(dagre.ok, true, dagre.ok ? "" : dagre.message);
+    assert.notEqual(tala.ok && tala.output, dagre.ok && dagre.output);
+    const hierarchy = "org: {\n  shape: hierarchy {\n    orthogonal: false\n  }\n  a -> b -> c\n}\n";
+    const hierarchyTala = await renderWith(host, { format: "svg", source: hierarchy, cwd: dir, layout: "tala" });
+    const hierarchyDagre = await renderWith(host, { format: "svg", source: hierarchy, cwd: dir, layout: "dagre" });
+    assert.equal(hierarchyTala.ok, true, hierarchyTala.ok ? "" : hierarchyTala.message);
+    assert.equal(hierarchyDagre.ok, true, hierarchyDagre.ok ? "" : hierarchyDagre.message);
+    assert.notEqual(hierarchyTala.ok && hierarchyTala.output, hierarchyDagre.ok && hierarchyDagre.output);
   } finally {
     await d2.dispose();
   }

@@ -16,7 +16,7 @@ The examples below use d2t's id syntax. `api,app: API` declares a shape with the
 4. Open the preview: the preview button in the editor title, or **d2t: Open Preview to the Side**.
 5. Write the `.d2` when you want it: **d2t: Compile File**. With the default setting, saving the `.d2t` does not write a `.d2`.
 
-The extension also runs in VS Code for the Web, including vscode.dev and github.dev. Highlighting, completion, rename, hover, snippets, compiler diagnostics, and `.d2css` format work there. **d2t: Compile File** writes the sibling `.d2` through the workspace file system. The preview renders SVG with the bundled D2 renderer, including boards, and **Save SVG** writes that picture. Click a board in the list, or a board link in the picture, to render that board. If the diagram asks for `layout-engine: tala`, the web preview says so once and draws with dagre. Validate and format use the same renderer when the `d2` program is not there. PNG and PDF export need the `d2` binary, so they stay on the desktop. A local icon in the workspace is inlined. An `https` icon is not downloaded in the browser; the desktop `d2` program fetches those when it renders.
+The extension also runs in VS Code for the Web, including vscode.dev and github.dev. Highlighting, completion, rename, hover, snippets, compiler diagnostics, and `.d2css` format work there. **d2t: Compile File** writes the sibling `.d2` through the workspace file system. The preview renders SVG with the bundled D2 renderer, including boards, and **Save SVG** writes that picture. Click a board in the list, or a board link in the picture, to render that board. If the diagram asks for `layout-engine: tala`, the web preview renders it with TALA. Validate and format use the same renderer when the `d2` program is not there. PNG and PDF export need the `d2` binary, so they stay on the desktop. A local icon in the workspace is inlined. An `https` icon is not downloaded in the browser; the desktop `d2` program fetches those when it renders.
 
 The [cheatsheet](CHEATSHEET.md) is one page of syntax, selectors, calc, commands, and settings. [Download the PDF](https://github.com/danrabydev/d2t-editors/raw/main/docs/d2t-cheatsheet.pdf).
 
@@ -353,7 +353,7 @@ A child names its parent after that comma. Declare the parent first.
 
 ## Preview
 
-The preview compiles the open `.d2t` in memory and renders it. Nothing is written. It uses the installed `d2` when that program can be started, and otherwise the bundled SVG renderer (D2 v0.10.1). It refreshes as you type, when an imported `.d2t` or `.d2` changes, and when a sibling or imported `.d2css` changes. Saving that `.d2css` refreshes the preview. You do not have to edit the `.d2t` first.
+The preview compiles the open `.d2t` in memory and renders it. Nothing is written. It uses the installed `d2` when that program can be started, and otherwise the bundled SVG renderer (D2 v0.11.0). It refreshes as you type, when an imported `.d2t` or `.d2` changes, and when a sibling or imported `.d2css` changes. Saving that `.d2css` refreshes the preview. You do not have to edit the `.d2t` first.
 
 ![The VS Code preview shows Fit, zoom, Refresh, and Save SVG beside the source and the rendered diagram.](../../docs/images/editor-preview.png)
 
@@ -363,7 +363,7 @@ Zoom from the toolbar, with Ctrl/Cmd and the wheel (at the pointer), or with Ctr
 
 **d2t: Save Preview as SVG...** writes the SVG the preview rendered. The dialog starts at `<name>.svg` next to the `.d2t`. The command stays disabled until a render succeeds.
 
-`vars: { d2-config: { ... } }` in the file, or in a `...@file.d2t` import, chooses the theme, layout, padding, sketch, and center. The preview does not override those with its own settings. When `dark-theme-id` is set, a dark VS Code theme (including high contrast) uses the dark theme, and the preview follows a theme change. A saved SVG keeps d2's own light and dark behavior. `layout-engine: tala` needs the TALA plugin installed for `d2`. The bundled renderer, including VS Code for the Web, cannot run TALA. It says so once and draws the diagram with dagre. Newer `d2` prefers `theme` and `dark-theme` over the `-id` names.
+`vars: { d2-config: { ... } }` in the file, or in a `...@file.d2t` import, chooses the theme, layout, padding, sketch, and center. The preview does not override those with its own settings. When `dark-theme-id` is set, a dark VS Code theme (including high contrast) uses the dark theme, and the preview follows a theme change. A saved SVG keeps d2's own light and dark behavior. An installed D2 0.11.0 `d2` includes TALA, and so does the bundled preview, including VS Code for the Web, so `layout-engine: tala` is rendered with TALA. Newer `d2` prefers `theme` and `dark-theme` over the `-id` names.
 
 <!-- example: preview -->
 ```d2t

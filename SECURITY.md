@@ -2,7 +2,7 @@
 
 This document describes what the preprocessor and the VS Code extension are allowed to do.
 
-The CLI has no npm dependencies and no install script. The VS Code extension bundles `@d2lang/d2` 0.3.0 (D2 v0.10.1, SVG only) and does not download it. Neither phones home. A diagram that names an `icon:` URL is still fetched by the renderer that draws it, the same way `d2` does today.
+The CLI has no npm dependencies and no install script. The VS Code extension bundles `@d2lang/d2` 0.4.0 (D2 v0.11.0, SVG only) and does not download it. Neither phones home. A diagram that names an `icon:` URL is still fetched by the renderer that draws it, the same way `d2` does today.
 
 What it is allowed to do:
 
@@ -13,13 +13,13 @@ What it is allowed to do:
 | Spawn `d2 validate` on the generated text | CLI and extension, when `d2` is found, before the `.d2` is written |
 | Spawn `d2 fmt` | Extension, on Format Document |
 | Spawn `d2` to render | CLI, only with `--render` |
-| Spawn `d2 - -` to render the preview | Extension, in a trusted workspace, when you open **d2t: Open Preview to the Side** and `d2` can be started. The generated text goes in on stdin and SVG comes out on stdout. The working directory is the previewed file's folder, so `d2` resolves relative `.d2` imports from the project. No flags are passed, and every `D2_*` environment variable is removed from the child process, so `vars: { d2-config }` in the diagram decides theme, layout, pad and sketch. A diagram can ask for `layout-engine: tala`, in which case `d2` itself runs its TALA plugin if one is installed. The preview writes no file. **Save SVG** is the one exception, and the extension (never the preview page) writes it, only to the path you pick in a save dialog. `d2` itself downloads `icon:` URLs over the network while it renders |
-| Render SVG with the bundled WASM library | Extension, in a trusted workspace, only when `d2` is missing or the spawn fails. The package is loaded on that first render, not at activation, and not when the binary succeeds. Imports are read through the host. The library writes SVG only. PNG, PDF, validate, and format still require the `d2` binary and say so, with **Install d2**. A diagram that sets `layout-engine: tala` is drawn with dagre instead, and the preview says so once. Asking the renderer for the `tala` layout directly still requires the binary. VS Code for the Web uses only this renderer |
+| Spawn `d2 - -` to render the preview | Extension, in a trusted workspace, when you open **d2t: Open Preview to the Side** and `d2` can be started. The generated text goes in on stdin and SVG comes out on stdout. The working directory is the previewed file's folder, so `d2` resolves relative `.d2` imports from the project. No flags are passed, and every `D2_*` environment variable is removed from the child process, so `vars: { d2-config }` in the diagram decides theme, layout, pad and sketch. A diagram can ask for `layout-engine: tala`, in which case an installed D2 0.11.0 `d2` uses the TALA built into that program. The preview writes no file. **Save SVG** is the one exception, and the extension (never the preview page) writes it, only to the path you pick in a save dialog. `d2` itself downloads `icon:` URLs over the network while it renders |
+| Render SVG with the bundled WASM library | Extension, in a trusted workspace, only when `d2` is missing or the spawn fails. The package is loaded on that first render, not at activation, and not when the binary succeeds. Imports are read through the host. The library writes SVG only. PNG, PDF, validate, and format still require the `d2` binary and say so, with **Install d2**. A diagram that sets `layout-engine: tala`, or a request for the `tala` layout, is rendered with TALA. VS Code for the Web uses only this renderer |
 | Spawn `d2 --version` | Extension, to find `d2`, and only in a trusted workspace |
 
 Compiling does not need `d2`. With no `d2`, validate and format are skipped, and the SVG preview uses the bundled renderer.
 
-`d2` is invoked with an argument array and `shell: false`. `D2_BIN` and the extension's `d2t.d2Path` setting are accepted only as an absolute path whose filename is `d2` or `d2.exe`. `d2t.d2Path` is a machine-scoped setting and is also listed in the extension's restricted configurations, so a workspace cannot set it. `--layout` accepts only `dagre` and `elk`. `tala` is refused here because this package does not vouch for it.
+`d2` is invoked with an argument array and `shell: false`. `D2_BIN` and the extension's `d2t.d2Path` setting are accepted only as an absolute path whose filename is `d2` or `d2.exe`. `d2t.d2Path` is a machine-scoped setting and is also listed in the extension's restricted configurations, so a workspace cannot set it. `--layout` accepts `dagre`, `elk`, or `tala`. Other names are refused.
 
 Refused:
 

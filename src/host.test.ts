@@ -334,6 +334,6 @@ test("the extension pins @d2lang/d2 and the CLI does not depend on it", () => {
     devDependencies?: Record<string, string>;
   };
   assert.equal(root.dependencies, undefined);
-  assert.equal(extension.dependencies?.["@d2lang/d2"], "0.3.0");
+  assert.equal(extension.dependencies?.["@d2lang/d2"], "0.4.0");
   assert.equal(extension.devDependencies?.["@d2lang/d2"], undefined);
 });

@@ -46,7 +46,7 @@ Options
                         index.d2 and index.d2t both use index.d2css.
       --force           Write .d2 even when the compile has errors
       --render          After a successful write, run \`d2\` to make an SVG
-      --layout <name>   Offline layout passed to d2: dagre or elk. tala is refused.
+      --layout <name>   Offline layout passed to d2: dagre, elk, or tala.
       --import-root <dir>  Folder that ...@file.d2t imports may read from.
                         Default: the current directory when the input is inside
                         it, otherwise the input's own folder.
@@ -126,12 +126,12 @@ function parseArgs(argv: string[]): Flags {
   return flags;
 }
 
-const OFFLINE_LAYOUTS = new Set(["dagre", "elk"]);
+const OFFLINE_LAYOUTS = new Set(["dagre", "elk", "tala"]);
 
 function rejectLayout(layout: string | undefined) {
   if (!layout) return;
   if (OFFLINE_LAYOUTS.has(layout)) return;
-  console.error(`d2t: --layout must be dagre or elk. "${layout}" is refused because it is not an offline engine.`);
+  console.error(`d2t: --layout must be dagre, elk, or tala. "${layout}" is refused because it is not an offline engine.`);
   process.exit(2);
 }
 

@@ -3,7 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { runD2 } from "../../../src/lint.ts";
 
-export const MIN_TESTED = "0.10.1";
+export const MIN_TESTED = "0.11.0";
 export const INSTALL_URL = "https://d2lang.com/tour/install";
 
 export const INSTALL_ACTION = "Install d2";

@@ -13,7 +13,7 @@
   "skip": [
     {
       "path": "d2layouts/d2talalayout/",
-      "reason": "TALA is a proprietary layout engine and is not part of the pinned d2 binary."
+      "reason": "These are Go tests of TALA's layout internals. This corpus runs D2 language inputs through d2t, not that Go harness. TALA itself is in the d2 0.11.0 binary and in the bundled renderer."
     },
     {
       "path": "docs/",

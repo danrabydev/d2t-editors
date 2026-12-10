@@ -1,5 +1,5 @@
 /**
- * Run d2t against D2 v0.10.1's own test inputs.
+ * Run d2t against D2 v0.11.0's own test inputs.
  *
  * The D2 tree is checked out at the tag (it is MPL and is not committed).
  * The pinned d2 binary is the oracle: a diagram it rejects must still be
@@ -22,7 +22,7 @@ import { createNodeHost } from "../../src/host-node.ts";
 import type { ReadFile } from "../../src/imports.ts";
 import { extractGoTest, type CorpusCase, type SkippedInput } from "./extract.ts";
 
-const TAG = "v0.10.1";
+const TAG = "v0.11.0";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "../..");
 const cacheRoot = path.join(repoRoot, ".cache", "d2-corpus");
@@ -149,7 +149,7 @@ async function ensureSource(src: string): Promise<void> {
   await fs.mkdir(path.dirname(src), { recursive: true });
   const clone = await runProc(
     "git",
-    ["clone", "--filter=blob:none", "--depth", "1", "--branch", TAG, "--sparse", "https://github.com/terrastruct/d2.git", src],
+    ["clone", "--filter=blob:none", "--depth", "1", "--branch", TAG, "--sparse", "https://github.com/d2lang/d2.git", src],
     repoRoot,
     180_000,
   );
@@ -169,7 +169,7 @@ async function ensureBinary(bin: string): Promise<void> {
   const work = path.join(cacheRoot, "download");
   await fs.rm(work, { recursive: true, force: true });
   await fs.mkdir(work, { recursive: true });
-  const base = `https://github.com/terrastruct/d2/releases/download/${TAG}`;
+  const base = `https://github.com/d2lang/d2/releases/download/${TAG}`;
   const tarball = `d2-${TAG}-${asset}.tar.gz`;
   await download(`${base}/${tarball}`, path.join(work, tarball));
   await download(`${base}/SHA256SUMS`, path.join(work, "SHA256SUMS"));
@@ -865,7 +865,7 @@ function renderSummary(input: {
   stale: string[];
 }): string {
   const lines = [
-    "## D2 v0.10.1 corpus",
+    "## D2 v0.11.0 corpus",
     "",
     "| Phase | Time |",
     "| --- | --- |",

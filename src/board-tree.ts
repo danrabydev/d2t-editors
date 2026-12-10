@@ -9,7 +9,7 @@
  * passed to `parseBoardTree`. The host's root confinement applies. Without a
  * host, that import stays unread.
  *
- * Target paths use D2 v0.10.1 `--target` syntax. The root path is empty.
+ * Target paths use D2 v0.11.0 `--target` syntax. The root path is empty.
  * A name that contains `.`, whitespace, or another character D2 will not take
  * unquoted is quoted, so `layers."a.b"` is the path for a board named `a.b`.
  * In a link, `_` is the parent board. A link that does not name a board is
