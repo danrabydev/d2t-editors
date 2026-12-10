@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.0
+### Added
+- Expand placeholders in comments inside loops and templates (#72)
+
 ## 1.3.0
 ### Added
 - Support D2 0.11.0 (#73)
