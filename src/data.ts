@@ -86,7 +86,7 @@ function parseMap(source: string, open: number): { value: DataValue; end: number
     const before = i;
     i = skipNoise(source, i);
     if (source[i] === "}") return { value: { type: "map", fields }, end: i + 1 };
-    const key = readIdent(source, i);
+    const key = readKey(source, i);
     if (!key) {
       if (i === before) i++;
       continue;
@@ -145,7 +145,43 @@ function readScalar(source: string, i: number, closer: string): { raw: string; e
     }
     i++;
   }
-  return { raw: source.slice(start, i).trim(), end: i };
+  return { raw: unmaskJsonText(source.slice(start, i).trim()), end: i };
+}
+
+const JSON_MARK = "\uE000";
+
+function unmaskJsonText(text: string): string {
+  if (!text.includes(JSON_MARK)) return text;
+  return text.replaceAll(`[${JSON_MARK}[`, "[[").replaceAll(`${JSON_MARK}${JSON_MARK}`, JSON_MARK);
+}
+
+function readKey(source: string, i: number): { name: string; end: number } | null {
+  if (source[i] === '"' || source[i] === "'") {
+    const end = endQuote(source, i);
+    if (end <= i + 1 || source[end - 1] !== source[i]) return null;
+    return { name: unquote(source.slice(i, end)), end };
+  }
+  return readIdent(source, i);
+}
+
+function unquote(raw: string): string {
+  const quote = raw[0] ?? "";
+  let out = "";
+  for (let i = 1; i < raw.length - 1; i++) {
+    const ch = raw[i] ?? "";
+    if (ch === "\\") {
+      const next = raw[i + 1] ?? "";
+      if (next === "n") out += "\n";
+      else if (next === "r") out += "\r";
+      else if (next === "t") out += "\t";
+      else out += next;
+      i++;
+      continue;
+    }
+    out += ch;
+  }
+  if (raw.at(-1) !== quote) return unmaskJsonText(raw);
+  return unmaskJsonText(out);
 }
 
 function readIdent(source: string, i: number): { name: string; end: number } | null {

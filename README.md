@@ -104,6 +104,26 @@ Durations are `ms` and `s`, and the result keeps the left operand's unit (`1s + 
 
 An expression can be at most 1000 characters and 32 levels deep. Division by zero is an error. A whole number is written as an integer (`4 / 2` is `2`, not `2.0`). [examples/calc.d2t](examples/calc.d2t) compiles to a diagram D2 0.10.1 accepts, including `icon.style.animated` values `2/s` and `1200ms`.
 
+## JSON vars
+
+A `vars` value can be a JSON file. `team: @team.json` makes `team` the parsed value, and a top-level array is fine (`people: @people.json`, then `[[for p in people]]`). `vars: @data.json` copies the top-level object's keys into that block. A spread of an array or any other non-object is an error. `null` is an error and names the JSON path, such as `team.members[0]`. A key that is not a D2 name is quoted. Strings stay strings: quotes, newlines, `[[`, and `${` are escaped so they cannot become D2 or d2t syntax. `@team.json` is only replaced inside `vars`. D2 would otherwise look for `team.d2`. The path is resolved like a `.d2t` import, relative to the importing file, and cannot leave the workspace. A file over 1 MB, or a value nested more than 32 levels, is an error. The `.d2t` line and the JSON position are both named when the file is not valid JSON.
+
+```d2t
+vars: {
+  team: @team.json
+}
+[[for m in team.members]]
+[[m.name]]
+[[end]]
+```
+
+```json
+{
+  "name": "Core",
+  "members": [{ "name": "Ann" }, { "name": "Bo" }]
+}
+```
+
 ## Imports
 
 D2 imports are copied into the generated file unchanged, and `d2` resolves them.
