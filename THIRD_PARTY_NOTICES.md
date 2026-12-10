@@ -80,7 +80,7 @@ How d2t uses each item:
 - **Source:** `d2layouts/d2talalayout` in https://github.com/d2lang/d2 at tag v0.11.0. https://github.com/terrastruct/TALA is an earlier, archived repository.
 - **Owner:** the D2 license file says "Copyright 2022 Terrastruct Inc."
 - **License:** `d2layouts/d2talalayout/README.md` at that tag says TALA does not carry a separate primary license in D2, and that its runtime source is covered by D2's repository license, which is Mozilla Public License 2.0. The same paragraph says files derived from third-party code retain their own notices and license terms. This is not a claim that every historical TALA file, or the archived terrastruct/TALA repository, is MPL-2.0. That archived repository's license file said TALA was closed-source.
-- **How d2t uses it:** referenced. d2t neither ships nor runs TALA. A diagram's `layout-engine: tala` setting passes through to d2, which uses TALA only if the user has installed it. The bundled renderer cannot run TALA. When a diagram asks for it, the preview says so once and draws with dagre. The d2t CLI rejects `--layout tala`.
+- **How d2t uses it:** referenced. d2t neither ships nor runs TALA. The d2t CLI rejects `--layout tala`. The bundled renderer cannot run TALA: when a diagram asks for it, the preview says so once and draws with dagre. A `layout-engine: tala` setting is passed through unchanged. D2 v0.11.0 builds TALA into the `d2` program (`internal/d2cli/layout.go` registers `tala`, and `layout_tala.go` calls `d2talalayout.Layout`), so an installed 0.11.0 `d2` uses TALA for that diagram. d2t does not.
 
 ### Visual Studio Code and its extension API
 
