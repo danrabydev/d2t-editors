@@ -22,6 +22,7 @@ import { followsBlockFence, inlineBlockCloser } from "./block-closer.ts";
 import { CalcError, resolveCalcDetailed } from "./calc.ts";
 import type { Host } from "./host.ts";
 import { linkImports, type ReadFile } from "./imports.ts";
+import { loadJsonVars, unmaskJsonText } from "./json-vars.ts";
 import { expandTemplates, locate } from "./templates.ts";
 
 export interface Diagnostic {
@@ -1800,7 +1801,8 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
     };
   }
   const normalized = source.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-  const linked = linkImports(normalized, options.filename, options.host ? undefined : options.readFile, options.host);
+  const json = loadJsonVars(normalized, options.filename, options.host ? undefined : options.readFile, options.host);
+  const linked = linkImports(json.text, options.filename, options.host ? undefined : options.readFile, options.host);
   const expansion = expandTemplates(linked.text, linked.foreign);
   const parser = new Parser(expansion.text);
   const entries = parser.parseEntries(false);
@@ -1817,7 +1819,7 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
   consume(entries, build, rootItems, null, true);
 
   const mapDiag = (d: Diagnostic): Diagnostic => {
-    const offset = linked.mapOffset(expansion.mapOffset(d.offset));
+    const offset = json.mapOffset(linked.mapOffset(expansion.mapOffset(d.offset)));
     const p = locate(normalized, offset);
     return { ...d, offset, line: p.line, column: p.column };
   };
@@ -1827,7 +1829,7 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
     for (const use of uses) {
       const spliced = expansion.mapOffset(use.offset);
       if (linked.isInserted(spliced)) continue;
-      const offset = linked.mapOffset(spliced);
+      const offset = json.mapOffset(linked.mapOffset(spliced));
       const key = `${offset}:${use.length}:${use.role}:${use.symbol}`;
       if (seen.has(key)) continue;
       seen.add(key);
@@ -1836,16 +1838,21 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
     return out;
   };
   const mappedExpansion = expansion.diagnostics.map((d) => {
-    const offset = linked.mapOffset(d.offset);
+    const offset = json.mapOffset(linked.mapOffset(d.offset));
     const p = locate(normalized, offset);
     return { ...d, offset, line: p.line, column: p.column };
   });
-  const allDiags = () => [...linked.diagnostics, ...mappedExpansion, ...build.diags.map(mapDiag)];
+  const mappedLinked = linked.diagnostics.map((d) => {
+    const offset = json.mapOffset(d.offset);
+    const p = locate(normalized, offset);
+    return { ...d, offset, line: p.line, column: p.column };
+  });
+  const allDiags = () => [...json.diagnostics, ...mappedLinked, ...mappedExpansion, ...build.diags.map(mapDiag)];
 
   if (build.objects.length === 0) {
     const diagnostics = allDiags();
     const changed = expansion.text !== normalized;
-    let d2 = changed ? expansion.text : source;
+    let d2 = unmaskJsonText(changed ? expansion.text : source);
     if (changed && d2.length && !d2.endsWith("\n")) d2 += "\n";
     return withCalc({
       ok: !diagnostics.some((d) => d.severity === "error"),
@@ -1856,7 +1863,7 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
       links: [],
       symbols: mapUses(pathSymbols(entries)),
       imports: linked.imports,
-      dependencies: [...linked.imports],
+      dependencies: [...json.files, ...linked.imports],
       templateOnly: linked.templateOnly,
     });
   }
@@ -2181,7 +2188,7 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
       const left = edge.endpoints[a] ? boundId(edge.endpoints[a]) : null;
       const right = edge.endpoints[a + 1] ? boundId(edge.endpoints[a + 1]) : null;
       if (left && right) {
-        const loc = locate(normalized, linked.mapOffset(expansion.mapOffset(edge.offset)));
+        const loc = locate(normalized, json.mapOffset(linked.mapOffset(expansion.mapOffset(edge.offset))));
         links.push({
           from: left,
           to: right,
@@ -2373,11 +2380,11 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
   if (rootText.trim()) sections.push(rootText);
   if (hoistedText.length) sections.push(hoistedText.join("\n"));
 
-  let d2 = sections.join("\n\n");
+  let d2 = unmaskJsonText(sections.join("\n\n"));
   if (d2.length && !d2.endsWith("\n")) d2 += "\n";
 
   const objects: CompiledObject[] = build.objects.map((obj) => {
-    const p = locate(normalized, linked.mapOffset(expansion.mapOffset(obj.offset)));
+    const p = locate(normalized, json.mapOffset(linked.mapOffset(expansion.mapOffset(obj.offset))));
     return {
       id: obj.id,
       parent: obj.linkedParent ?? "",
@@ -2400,7 +2407,7 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
     links,
     symbols,
     imports: linked.imports,
-    dependencies: [...linked.imports],
+    dependencies: [...json.files, ...linked.imports],
     templateOnly: linked.templateOnly,
   });
 }

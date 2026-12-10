@@ -399,6 +399,14 @@ export function tokenize(src: string): Token[] {
         j++;
         while (isDigit(src[j] ?? "")) j++;
       }
+      if (src[j] === "e" || src[j] === "E") {
+        let k = j + 1;
+        if (src[k] === "+" || src[k] === "-") k++;
+        if (isDigit(src[k] ?? "")) {
+          while (isDigit(src[k] ?? "")) k++;
+          j = k;
+        }
+      }
       const num = Number(src.slice(i, j));
       if (src.startsWith("ms", j) && !isIdentPart(src[j + 2] ?? "")) {
         tokens.push({ kind: "duration", pos, end: j + 2, text: src.slice(pos, j + 2), num, unit: "ms" });
@@ -1183,7 +1191,7 @@ function evalColorFn(ast: Extract<Ast, { type: "call" }>, scope: CalcScope, src:
   return { type: "color", hex: nearestContrast(bgHex, fgHex, large ? 3 : 4.5) };
 }
 
-const NUMBER = /^-?(?:\d+\.\d+|\d+\.|\.\d+|\d+)$/;
+const NUMBER = /^-?(?:\d+\.\d+|\d+\.|\.\d+|\d+)(?:[eE][+-]?\d+)?$/;
 const DURATION = /^(-?(?:\d+\.\d+|\d+\.|\.\d+|\d+))(ms|s)$/;
 const RATE = /^(-?(?:\d+\.\d+|\d+\.|\.\d+|\d+))\/s$/;
 

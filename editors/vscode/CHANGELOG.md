@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- feat: vars load JSON with team: @team.json or vars: @data.json, before D2 sees the import
 - feat: [[p.name]] and [[for m in t.members]] read dotted fields of maps and arrays in loops, templates, [[if]], and calc. A map or array alone in [[if]] is truthy; comparing one is an error
 - feat: [[if cond]] [[elsif cond]] [[else]] [[end]] keeps one branch, and calc + - * / % are numeric ("230" + 1 is 231, "a" + 1 is an error). Those markers stay text inside a quoted string
 - feat: [[for item, i in steps]] repeats a block for each value in a vars array
