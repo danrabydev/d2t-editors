@@ -3,6 +3,16 @@
 # editors/vscode/CHANGELOG.md is generated from this file.
 # Edit this file, then run: node --experimental-strip-types editors/vscode/scripts/changelog.ts
 releases:
+  - version: "1.2.0"
+    changes:
+      - kind: added
+        text: "Sub-props in loops, templates, if and calc (#63)"
+      - kind: added
+        text: "Load JSON data into vars (#64)"
+      - kind: added
+        text: "Resolve vars and calc in d2css sheets (#67)"
+      - kind: fixed
+        text: "Keep release notes listing under the output buffer (#68)"
   - version: "1.1.0"
     changes:
       - kind: added
