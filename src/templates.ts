@@ -649,7 +649,8 @@ function skipHspaceEnd(source: string, i: number): number {
 function release(piece: Piece, file: string, at: number, diagnostics: Diagnostic[]): Piece {
   if (piece.data?.type !== "map" && piece.data?.type !== "array") return piece;
   const label = piece.path ?? "value";
-  diagnostics.push(errorAt(file, at < 0 ? 0 : at, Math.max(1, label.length), `[[${label}]] is a ${piece.data.type}`));
+  const article = piece.data.type === "array" ? "an" : "a";
+  diagnostics.push(errorAt(file, at < 0 ? 0 : at, Math.max(1, label.length), `[[${label}]] is ${article} ${piece.data.type}`));
   return { text: "", origin: [] };
 }
 
@@ -757,7 +758,7 @@ function conditionScope(env: WalkEnv, at: number): CalcScope {
           const value = descend(root, segments, "soft");
           if (!value) return undefined;
           if (value.type === "scalar") return parseLiteral(value.raw);
-          return true;
+          return { type: value.type, path: name };
         }
         if (segments.length === 1) return vars?.get(name);
         return undefined;

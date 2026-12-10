@@ -144,6 +144,36 @@ box: {
   assert.equal(out.includes("quiet"), false);
 });
 
+test("a map or array alone is truthy and cannot be compared", () => {
+  const out = compiled(`vars: {
+  teams: [{name: Core; members: []; lead: {name: Ann}}]
+}
+[[for t in teams]]
+[[if t.members]]
+empty-array
+[[end]]
+[[if t.lead]]
+has-lead
+[[end]]
+[[if t.nope]]
+missing
+[[else]]
+absent
+[[end]]
+[[end]]
+`);
+  assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
+  assert.match(out.d2, /empty-array/);
+  assert.match(out.d2, /has-lead/);
+  assert.match(out.d2, /absent/);
+  assert.equal(out.d2.includes("missing"), false);
+
+  const eq = compiled(`vars: {\n  teams: [{members: []}]\n}\n[[for t in teams]]\n[[if t.members == 1]]\nx\n[[end]]\n[[end]]\n`);
+  assert.ok(eq.diagnostics.some((d) => d.message.includes("[[t.members]] is an array; compare a field or use it alone")));
+  const strict = compiled(`vars: {\n  teams: [{members: []}]\n}\n[[for t in teams]]\n[[if t.members === 1]]\nx\n[[end]]\n[[end]]\n`);
+  assert.ok(strict.diagnostics.some((d) => d.message.includes("[[t.members]] is an array; compare a field or use it alone")));
+});
+
 test("a condition reads a dotted path and a missing key is falsy", () => {
   const out = d2(`vars: {
   teams: [{name: Core; lead: {name: Ann}; age: 4}]
