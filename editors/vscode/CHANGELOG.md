@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.0
+### Added
+- Support D2 0.11.0 (#73)
+
 ## 1.2.0
 ### Added
 - Sub-props in loops, templates, if and calc (#63)
