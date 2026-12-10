@@ -156,7 +156,7 @@ test("PNG and PDF export say the d2 binary is required and do not load WASM", as
   const layout = await renderWith(host, { format: "svg", source: "a -> b\n", cwd: dir, layout: "tala" });
   assert.equal(layout.ok, false);
   assert.equal(!layout.ok && layout.needsBinary, true);
-  assert.match(!layout.ok ? layout.message : "", /tala/);
+  assert.match(!layout.ok ? layout.message : "", /d2t's preview draws TALA diagrams with dagre/);
   assert.equal(seen.calls, 0, "refusing tala does not load WASM");
 });
 

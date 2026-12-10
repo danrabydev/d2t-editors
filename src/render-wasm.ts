@@ -88,9 +88,9 @@ export function resetVersionWarning(): void {
   versionWarned = false;
 }
 
-/** The bundled renderer has no TALA plugin. The preview says so once and draws with dagre. */
+/** The bundled package can lay out with TALA. This preview does not ask it to. */
 export const TALA_FALLBACK_MESSAGE =
-  "This diagram asks for layout-engine tala. The bundled renderer cannot use TALA, so this preview uses dagre instead.";
+  "This diagram asks for layout-engine tala. d2t's preview draws TALA diagrams with dagre.";
 
 /** Test hook. The TALA note is once per process. */
 export function resetTalaWarning(): void {
@@ -245,7 +245,11 @@ export function createWasmRenderer(load: WasmLoader, files: WasmFiles): Renderer
         return { ok: false, needsBinary: true, renderer: "wasm", message: "Writing a rendered file needs the d2 binary. The bundled WASM renderer only returns SVG." };
       }
       if (request.layout && request.layout !== "dagre" && request.layout !== "elk") {
-        return { ok: false, needsBinary: true, renderer: "wasm", message: `Layout engine ${request.layout} needs the d2 binary. The bundled WASM renderer supports dagre and elk.` };
+        const message =
+          request.layout === "tala"
+            ? "d2t's preview draws TALA diagrams with dagre. Passing layout tala directly still needs the d2 binary."
+            : `Layout engine ${request.layout} needs the d2 binary. The bundled WASM renderer supports dagre and elk.`;
+        return { ok: false, needsBinary: true, renderer: "wasm", message };
       }
       if (request.signal?.aborted) return { ok: false, aborted: true, renderer: "wasm", message: "cancelled" };
       let engine: WasmD2;
