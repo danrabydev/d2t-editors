@@ -373,11 +373,12 @@ function render(
   let i = 0;
   while (i < body.length) {
     if (body[i] === "#") {
-      while (i < body.length && body[i] !== "\n") {
-        out.push(body[i]);
-        origin.push(map(i));
-        i++;
-      }
+      const line = expandHashComment(body, i, body.length, map, (call) => {
+        const at = map(call.nameAt);
+        return release(applyCall(call, map, params, source, templates, diagnostics, stack, depth, evalExpr, tpl.params, state), source, at < 0 ? 0 : at, diagnostics);
+      }, state, source, diagnostics);
+      pushPiece(line.piece, map(i));
+      i = line.end;
       continue;
     }
     if (body[i] === '"' || body[i] === "'") {
@@ -425,6 +426,7 @@ function render(
         evalExpr,
         state,
         reindentCalls: false,
+        expandComments: true,
       });
       pushPiece(piece, map(i));
       const loop = readLoop(body, i);
@@ -444,6 +446,7 @@ function render(
         evalExpr,
         state,
         reindentCalls: false,
+        expandComments: true,
       };
       const piece = expandIf(body, i, map, env);
       pushPiece(piece, map(i));
@@ -676,6 +679,8 @@ interface WalkEnv {
   evalExpr: EvalExpr;
   state: ExpandState;
   reindentCalls: boolean;
+  /** `#` comments in this walk expand `[[...]]`. Set for loop bodies and template bodies. */
+  expandComments?: boolean;
 }
 
 function reportOnce(env: WalkEnv, offset: number, length: number, message: string) {
@@ -818,7 +823,7 @@ function expandFor(text: string, at: number, map: (index: number) => number, env
         indexValue: { text: String(n), origin: Array.from(String(n), () => reportAt), hole: true },
       };
       env.state.loops.push(binding);
-      const piece = walkRange(text, loop.bodyStart, loop.bodyEnd, map, { ...env, depth: env.depth + 1 });
+      const piece = walkRange(text, loop.bodyStart, loop.bodyEnd, map, { ...env, depth: env.depth + 1, expandComments: true });
       env.state.loops.pop();
       if (env.state.budget.nestError) break;
       if (env.state.budget.bytes + produced + piece.text.length > MAX_LOOP_BYTES) {
@@ -882,6 +887,20 @@ function walkRange(text: string, from: number, to: number, map: (index: number) 
   let i = from;
   while (i < to) {
     if (text[i] === "#") {
+      if (env.expandComments) {
+        const line = expandHashComment(text, i, to, map, (call) => {
+          const at = map(call.nameAt);
+          return release(
+            applyCall(call, map, env.params, env.file, env.templates, env.diagnostics, env.stack, env.depth, env.evalExpr, env.enclosing, env.state),
+            env.file,
+            at < 0 ? 0 : at,
+            env.diagnostics,
+          );
+        }, env.state, env.file, env.diagnostics);
+        pushPiece(line.piece, map(i));
+        i = line.end;
+        continue;
+      }
       while (i < to && text[i] !== "\n") {
         out.push(text[i]);
         origin.push(map(i));
@@ -1364,6 +1383,124 @@ function readArg(source: string, i: number): {
       literalAt: rawAt,
     };
   }
+}
+
+/**
+ * A `#` comment inside a loop or template body. `[[...]]` expands through the
+ * same holes as everywhere else, then newlines are flattened so the value
+ * stays on this line. `"""` blocks are not comments here; their placeholders
+ * still use the ordinary expansion path.
+ */
+function expandHashComment(
+  text: string,
+  at: number,
+  limit: number,
+  map: (index: number) => number,
+  expand: (call: Call) => Piece,
+  state: ExpandState,
+  file: string,
+  diagnostics: Diagnostic[],
+): { piece: Piece; end: number } {
+  const chars: string[] = [];
+  const origin: number[] = [];
+  const pushChar = (ch: string, o: number) => {
+    chars.push(ch);
+    origin.push(o);
+  };
+  const pushFlat = (piece: Piece, fallback: number) => {
+    const flat = flattenNewlines(piece);
+    for (let c = 0; c < flat.text.length; c++) {
+      chars.push(flat.text[c] ?? "");
+      origin.push(flat.origin[c] ?? fallback);
+    }
+  };
+  let i = at;
+  while (i < limit && text[i] !== "\n") {
+    const keyEnd = commentKeywordEnd(text, i, limit);
+    if (keyEnd > i) {
+      while (i < keyEnd) {
+        pushChar(text[i] ?? "", map(i));
+        i++;
+      }
+      continue;
+    }
+    if (text.startsWith("[[", i)) {
+      const call = readCall(text, i);
+      if (call && call.end <= limit && !text.slice(i, call.end).includes("\n")) {
+        const reportAt = map(call.nameAt);
+        const where = reportAt < 0 ? 0 : reportAt;
+        if (chargeCommentSub(state, file, where, Math.max(1, call.name.length), diagnostics)) {
+          pushFlat(expand(call), where);
+        }
+        i = call.end;
+        continue;
+      }
+    }
+    pushChar(text[i] ?? "", map(i));
+    i++;
+  }
+  return { piece: { text: chars.join(""), origin }, end: i };
+}
+
+/** `[[for]]`, `[[if]]`, and `[[end]]` stay text inside a comment. */
+function commentKeywordEnd(text: string, at: number, limit: number): number {
+  if (
+    !(
+      isForKeyword(text, at) ||
+      isIfKeyword(text, at) ||
+      isElsifKeyword(text, at) ||
+      isElseKeyword(text, at) ||
+      isEndKeyword(text, at)
+    )
+  ) {
+    return at;
+  }
+  const nl = text.indexOf("\n", at);
+  const stop = nl >= 0 && nl < limit ? nl : limit;
+  const close = text.indexOf("]]", at);
+  if (close >= 0 && close + 2 <= stop) return close + 2;
+  return stop;
+}
+
+function chargeCommentSub(
+  state: ExpandState,
+  file: string,
+  at: number,
+  length: number,
+  diagnostics: Diagnostic[],
+): boolean {
+  if (state.budget.expansionError) return false;
+  if (state.budget.expansions >= MAX_LOOP_EXPANSIONS) {
+    state.budget.expansionError = true;
+    diagnostics.push(errorAt(file, at, length, `Expansions exceed ${MAX_LOOP_EXPANSIONS}`));
+    return false;
+  }
+  state.budget.expansions++;
+  return true;
+}
+
+/** One line, so a substituted value cannot end the `#` comment and inject D2. */
+function flattenNewlines(piece: Piece): Piece {
+  if (!piece.text.includes("\n") && !piece.text.includes("\r")) return piece;
+  let text = "";
+  const origin: number[] = [];
+  for (let i = 0; i < piece.text.length; i++) {
+    const ch = piece.text[i] ?? "";
+    if (ch === "\r") {
+      text += " ";
+      origin.push(piece.origin[i] ?? -1);
+      if (piece.text[i + 1] === "\n") i++;
+      continue;
+    }
+    if (ch === "\n") {
+      text += " ";
+      origin.push(piece.origin[i] ?? -1);
+      continue;
+    }
+    text += ch;
+    origin.push(piece.origin[i] ?? -1);
+  }
+  return { text, origin };
 }
 
 /** A value with spaces or dots is one id, so it is quoted. Numbers, `${...}`, and block strings stay as written. */
