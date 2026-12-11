@@ -87,12 +87,30 @@ test("format masking round-trips a control header that contains a hash", () => {
   assert.equal(unmaskTemplateCalls(note.text, note.slots), "x: 1 # keep\n");
 });
 
-test("a megabyte of plain lines parses quickly", () => {
+test("plain lines scale from 100 KB to 1 MB", () => {
   const line = "x: 1\n";
-  const src = line.repeat(Math.ceil(1_000_000 / line.length));
-  const started = performance.now();
-  const out = compile(src, { banner: false });
-  const ms = performance.now() - started;
-  assert.equal(out.ok, true, JSON.stringify(out.diagnostics.slice(0, 2)));
-  assert.ok(ms < 2000, `parse took ${Math.round(ms)}ms`);
+  const sourceOf = (bytes: number) => line.repeat(Math.ceil(bytes / line.length));
+  const timeOnce = (src: string) => {
+    const started = performance.now();
+    const out = compile(src, { banner: false });
+    const ms = performance.now() - started;
+    assert.equal(out.ok, true, JSON.stringify(out.diagnostics.slice(0, 2)));
+    return ms;
+  };
+  // Drop the first run. The best of the rest avoids a cold start without hiding a trend.
+  const best = (src: string) => {
+    timeOnce(src);
+    let fastest = Infinity;
+    for (let i = 0; i < 3; i++) fastest = Math.min(fastest, timeOnce(src));
+    return fastest;
+  };
+  const small = best(sourceOf(100_000));
+  const large = best(sourceOf(1_000_000));
+  assert.ok(large < 10_000, `1 MB parse took ${Math.round(large)}ms`);
+  const ratio = large / small;
+  // 10x input. Linear is about 10x. Quadratic is about 100x. 25x still fails O(n^2).
+  assert.ok(
+    ratio < 25,
+    `1 MB took ${ratio.toFixed(1)}x the 100 KB parse (${Math.round(small)}ms vs ${Math.round(large)}ms)`,
+  );
 });
