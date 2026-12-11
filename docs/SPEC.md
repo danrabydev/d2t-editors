@@ -107,7 +107,7 @@ A `"""` block comment is in the grammar as a comment. Holes inside one still exp
 | Lint validate | 30s | `lint.ts:58` |
 | Editor template-site cache | 8 document versions | `site-cache.ts:4` |
 
-Hitting a budget adds an error and stops that expansion. Import fan-out and repeated JSON splices count toward the same 1,000,000 byte input and output caps, and a `RangeError` at the compile boundary becomes a diagnostic. CodeLens and hover share one expansion budget and a versioned cache. A repeated condition error inside one loop is reported once (`templates.ts:1008`).
+Hitting a budget adds an error and stops that expansion. Import fan-out and repeated JSON splices count toward the same 1,000,000 byte input and output caps, and a `RangeError` at the compile boundary becomes a diagnostic. CodeLens and hover share one expansion budget and a versioned cache. In-flight loads keep only the latest version of each document, and at most 8 at once (`site-cache.ts:4`). A repeated condition error inside one loop is reported once (`templates.ts:1008`).
 
 ## Errors
 

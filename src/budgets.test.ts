@@ -7,7 +7,7 @@ import { writeAtomic } from "./atomic-write.ts";
 import { compile, MAX_SOURCE_BYTES, sizeFailureResult } from "./compiler.ts";
 import type { ReadFile } from "./imports.ts";
 import { diagnoseExternal } from "./lint.ts";
-import { editorSites, MAX_SITE_CACHE, resetSiteCache } from "./site-cache.ts";
+import { editorSites, editorSitesAsync, MAX_SITE_CACHE, pendingSiteLoads, resetSiteCache } from "./site-cache.ts";
 import { templateSites } from "./templates.ts";
 
 const line = "y: 1\n";
@@ -109,6 +109,46 @@ test("CodeLens and hover share a versioned cache of bounded size", () => {
   assert.equal(loads, before);
   editorSites({ document: "doc", version: 1 }, load);
   assert.equal(loads, before + 1);
+  resetSiteCache();
+});
+
+test("a burst of document versions keeps only the latest in-flight load", async () => {
+  resetSiteCache();
+  const gates: (() => void)[] = [];
+  const start = (version: number) =>
+    editorSitesAsync({ document: "doc", version }, () => new Promise((resolve) => {
+      gates.push(() => resolve({ text: `v${version}-${"x".repeat(32)}`, foreign: [] }));
+    }));
+  const inflight = [];
+  for (let version = 1; version <= 20; version++) inflight.push(start(version));
+  assert.equal(pendingSiteLoads(), 1);
+  gates[19]?.();
+  const latest = await inflight[19];
+  assert.match(latest?.text ?? "", /^v20-/);
+  assert.equal(pendingSiteLoads(), 0);
+  gates[0]?.();
+  await inflight[0];
+  let reloaded = 0;
+  editorSites({ document: "doc", version: 1 }, () => {
+    reloaded++;
+    return { text: "again", foreign: [] };
+  });
+  assert.equal(reloaded, 1);
+  let cached = 0;
+  const hit = editorSites({ document: "doc", version: 20 }, () => {
+    cached++;
+    return { text: "nope", foreign: [] };
+  });
+  assert.equal(cached, 0);
+  assert.match(hit.text, /^v20-/);
+  resetSiteCache();
+  const gatesMany: (() => void)[] = [];
+  for (let i = 0; i < 20; i++) {
+    void editorSitesAsync({ document: `doc-${i}`, version: 1 }, () => new Promise((resolve) => {
+      gatesMany.push(() => resolve({ text: "t", foreign: [] }));
+    }));
+  }
+  assert.equal(pendingSiteLoads(), MAX_SITE_CACHE);
   resetSiteCache();
 });
 
