@@ -25,7 +25,7 @@ export function formatWithD2(source: string, bin: string): { ok: true; text: str
     const detail = (run.stderr || run.stdout || "d2 fmt failed").trim().split("\n")[0] || "d2 fmt failed";
     return { ok: false, error: detail };
   }
-  const text = unmaskTemplateCalls(run.stdout ?? "", masked.slots);
+  const text = unmaskTemplateCalls(run.stdout ?? "", masked.slots, masked.sentinel);
   if (text == null) return { ok: false, error: "d2 fmt dropped a template call" };
   return { ok: true, text };
 }
@@ -159,7 +159,7 @@ export async function formatWithD2Async(
     const detail = (run.stderr || run.stdout || "d2 fmt failed").trim().split("\n")[0] || "d2 fmt failed";
     return { ok: false, error: detail };
   }
-  const text = unmaskTemplateCalls(run.stdout, masked.slots);
+  const text = unmaskTemplateCalls(run.stdout, masked.slots, masked.sentinel);
   if (text == null) return { ok: false, error: "d2 fmt dropped a template call" };
   return { ok: true, text };
 }

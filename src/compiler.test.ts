@@ -1122,6 +1122,16 @@ app,: App {
   assert.doesNotMatch(formatted.text, / # c4552a/);
 });
 
+test("d2 fmt leaves a live #> comment unchanged", { skip: !TEST_D2 && !REQUIRE_D2 }, () => {
+  assert.ok(TEST_D2, "D2T_REQUIRE_D2=1 but no runnable d2 was found");
+  const src = "a: A\n#> kept [[x]]\n";
+  const formatted = formatWithD2(src, TEST_D2 as string);
+  assert.equal(formatted.ok, true, JSON.stringify(formatted));
+  if (!formatted.ok) return;
+  assert.match(formatted.text, /#> kept \[\[x\]\]/);
+  assert.equal(compile(formatted.text, { banner: false }).d2, compile(src, { banner: false }).d2);
+});
+
 /** The fake file systems below use POSIX paths; Windows resolves them against a drive. */
 const posix = (file: string) => file.replace(/^[A-Za-z]:/, "").replace(/\\/g, "/");
 

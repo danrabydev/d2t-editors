@@ -75,16 +75,35 @@ test("format masking round-trips a control header that contains a hash", () => {
   const masked = maskTemplateCalls(src);
   assert.equal(masked.text.includes("#"), false);
   assert.equal(masked.text.includes("[["), false);
-  assert.equal(unmaskTemplateCalls(masked.text, masked.slots), src);
+  assert.equal(unmaskTemplateCalls(masked.text, masked.slots, masked.sentinel), src);
 
   const call = '[[call,"#c4552a"]]\n';
   const hidden = maskTemplateCalls(call);
   assert.equal(hidden.text.includes("#"), false);
-  assert.equal(unmaskTemplateCalls(hidden.text, hidden.slots), call);
+  assert.equal(unmaskTemplateCalls(hidden.text, hidden.slots, hidden.sentinel), call);
 
   const note = maskTemplateCalls("x: 1 # keep\n");
   assert.match(note.text, /# keep/);
-  assert.equal(unmaskTemplateCalls(note.text, note.slots), "x: 1 # keep\n");
+  assert.equal(unmaskTemplateCalls(note.text, note.slots, note.sentinel), "x: 1 # keep\n");
+});
+
+test("format placeholders do not rewrite each other or text that looks like one", () => {
+  const nested = "# > see d2th1end\n[[box]]\n";
+  const nestedMask = maskTemplateCalls(nested);
+  assert.equal(unmaskTemplateCalls(nestedMask.text, nestedMask.slots, nestedMask.sentinel), nested);
+  const sentinel = "d2tZm";
+  assert.equal(
+    unmaskTemplateCalls(`${sentinel}0e ${sentinel}1e`, [`see ${sentinel}1e`, "[[box]]"], sentinel),
+    `see ${sentinel}1e [[box]]`,
+  );
+  const glued = "[[box]]1\n";
+  const gluedMask = maskTemplateCalls(glued);
+  assert.equal(unmaskTemplateCalls(gluedMask.text, gluedMask.slots, gluedMask.sentinel), glued);
+
+  const planted = "shape: d2th0end\n#> kept [[x]]\n";
+  const plantedMask = maskTemplateCalls(planted);
+  assert.match(plantedMask.text, /shape: d2th0end/);
+  assert.equal(unmaskTemplateCalls(plantedMask.text, plantedMask.slots, plantedMask.sentinel), planted);
 });
 
 test("plain lines scale from 100 KB to 1 MB", () => {
