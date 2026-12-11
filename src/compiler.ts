@@ -1742,6 +1742,7 @@ function withCalc(result: CompileResult): CompileResult {
 
 /** Calc problems in the expanded text, already moved onto the .d2t offsets. */
 function calcSourceDiagnostics(expansion: ReturnType<typeof expandTemplates>): Diagnostic[] {
+  if (!expansion.text.includes("calc")) return [];
   const problems: { message: string; offset: number; length: number }[] = [];
   try {
     const resolved = resolveCalcDetailed(expansion.text);
