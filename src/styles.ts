@@ -1,4 +1,4 @@
-import type { CompileResult, Diagnostic } from "./compiler.ts";
+import { attachCodes, type CompileResult, type Diagnostic } from "./compiler.ts";
 import { isReadSuspend } from "./read-suspend.ts";
 import { loadImports, parseD2, resolveImportPath, type Board, type BoardModel } from "./d2-board.ts";
 import { readReasonText, readResolved, withinRoots, type Host } from "./host.ts";
@@ -78,10 +78,10 @@ export function styledResult(result: CompileResult, input: StylePassInput = {}):
     return {
       ...result,
       ok: false,
-      diagnostics: [...result.diagnostics, issue("error", `stylesheet: ${message}`, 1, 1)],
+      diagnostics: attachCodes([...result.diagnostics, issue("error", `stylesheet: ${message}`, 1, 1)]),
     };
   }
-  const diagnostics = [...result.diagnostics, ...out.diagnostics];
+  const diagnostics = attachCodes([...result.diagnostics, ...out.diagnostics]);
   const ok = result.ok && !out.diagnostics.some((item) => item.severity === "error");
   const dependencies = unique([...(result.dependencies ?? result.imports), ...result.imports, ...out.stylesheets]);
   const sameDeps = sameList(result.dependencies ?? result.imports, dependencies);

@@ -19,6 +19,7 @@
  */
 
 import { followsBlockFence, inlineBlockCloser } from "./block-closer.ts";
+import { codeFor } from "./codes.ts";
 import { CalcError, resolveCalcDetailed } from "./calc.ts";
 import type { Host } from "./host.ts";
 import { linkImports, type ReadFile } from "./imports.ts";
@@ -39,6 +40,8 @@ export interface DiagnosticLink {
 
 export interface Diagnostic {
   severity: "error" | "warning";
+  /** Stable id such as D2T081. See docs/DIAGNOSTICS.md. */
+  code?: string;
   message: string;
   line: number;
   column: number;
@@ -1804,12 +1807,22 @@ export function sizeFailureResult(err: unknown): CompileResult | undefined {
   };
 }
 
+export function attachCodes(diagnostics: Diagnostic[]): Diagnostic[] {
+  for (const item of diagnostics) item.code ??= codeFor(item.message);
+  return diagnostics;
+}
+
 export function compile(source: string, options: CompileOptions = {}): CompileResult {
   try {
-    return compileInner(source, options);
+    const result = compileInner(source, options);
+    attachCodes(result.diagnostics);
+    return result;
   } catch (err) {
     const failed = sizeFailureResult(err);
-    if (failed) return failed;
+    if (failed) {
+      attachCodes(failed.diagnostics);
+      return failed;
+    }
     throw err;
   }
 }
@@ -2550,5 +2563,6 @@ function cyclePath(start: string, index: Map<string, Obj>): string[] {
 
 export function formatDiagnostic(d: Diagnostic, filename?: string): string {
   const where = `${filename ? `${filename}:` : ""}${d.line}:${d.column}`;
-  return `${where} ${d.severity}: ${d.message}`;
+  const code = d.code ?? codeFor(d.message);
+  return `${where} ${d.severity} ${code}: ${d.message}`;
 }

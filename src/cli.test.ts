@@ -16,6 +16,14 @@ function run(args: string[], cwd?: string, env?: NodeJS.ProcessEnv) {
   });
 }
 
+test("--help names strict mode, live comments, and the map location", () => {
+  const result = run(["help"]);
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /--strict/);
+  assert.match(result.stdout, /#> text/);
+  assert.match(result.stdout, /beside the output/);
+});
+
 test("compile writes a sibling .d2 and a source map", () => {
   const dir = mkdtempSync(join(tmpdir(), "d2t-cli-"));
   writeFileSync(join(dir, "app.d2t"), "app,: Application\napi,app: API\napi -> app\n");
@@ -25,6 +33,32 @@ test("compile writes a sibling .d2 and a source map", () => {
   assert.match(d2, /app: Application\napp\.api: API\napp\.api -> app/);
   const map = JSON.parse(readFileSync(join(dir, "app.d2t.map.json"), "utf8")) as { objects: { id: string; path: string }[] };
   assert.equal(map.objects.find((o) => o.id === "api")?.path, "app.api");
+});
+
+test("a source map for --out is written beside the output file", () => {
+  const dir = mkdtempSync(join(tmpdir(), "d2t-map-"));
+  const srcDir = join(dir, "src");
+  const outDir = join(dir, "out");
+  mkdirSync(srcDir);
+  writeFileSync(join(srcDir, "app.d2t"), "app,: Application\n");
+  const result = run(["compile", join(srcDir, "app.d2t"), "--out", outDir, "--map", "--no-banner"]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(existsSync(join(srcDir, "app.d2t.map.json")), false);
+  assert.equal(existsSync(join(outDir, "app.d2t.map.json")), true);
+  assert.match(readFileSync(join(outDir, "app.d2"), "utf8"), /app: Application/);
+});
+
+test("--strict exits non-zero on a warning and the default does not", () => {
+  const dir = mkdtempSync(join(tmpdir(), "d2t-strict-"));
+  const src = join(dir, "app.d2t");
+  writeFileSync(src, "app,: App\napi,app,future: API\n");
+  const loose = run(["compile", src, "--no-banner"]);
+  assert.equal(loose.status, 0, loose.stderr);
+  assert.match(loose.stderr, /D2T081/);
+  const strict = run(["compile", src, "--strict", "--no-banner"]);
+  assert.equal(strict.status, 1, strict.stderr);
+  assert.match(strict.stderr, /warning D2T081/);
+  assert.match(readFileSync(join(dir, "app.d2"), "utf8"), /api: API/);
 });
 
 test("relative spread imports are validated beside the source", { skip: !TEST_D2 }, () => {

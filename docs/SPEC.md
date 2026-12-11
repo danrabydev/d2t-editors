@@ -111,7 +111,7 @@ Hitting a budget adds an error and stops that expansion. Import fan-out and repe
 
 ## Errors
 
-Diagnostics point at the `.d2t` line. A failed hole is removed (empty text). `ok` is false when any error remains. Unclosed `[[if]]` / `[[for]]`, a stray `[[else]]`, `[[elsif]]`, or `[[end]]`, `[[elsif]]` after `[[else]]`, a second `[[else]]`, and an unterminated `"""` are errors (`loops.ts:214`). The duplicate else is ignored; the first else is kept.
+Diagnostics point at the `.d2t` line and carry a stable code (`D2T001` and on). The table is [DIAGNOSTICS.md](DIAGNOSTICS.md). A failed hole is removed (empty text). `ok` is false when any error remains. Warnings stay warnings; `d2t compile --strict` is what turns a warning into a non-zero exit. Unclosed `[[if]]` / `[[for]]`, a stray `[[else]]`, `[[elsif]]`, or `[[end]]`, `[[elsif]]` after `[[else]]`, a second `[[else]]`, and an unterminated `"""` are errors (`loops.ts:214`). The duplicate else is ignored; the first else is kept. Hitting a budget is an error, not a warning.
 
 ## Decided rules
 

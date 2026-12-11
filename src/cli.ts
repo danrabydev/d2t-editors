@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { writeAtomic } from "./atomic-write.ts";
 import { pathToFileURL } from "node:url";
-import { compile, formatDiagnostic, MAX_SOURCE_BYTES, type CompileResult } from "./compiler.ts";
+import { attachCodes, compile, formatDiagnostic, MAX_SOURCE_BYTES, type CompileResult } from "./compiler.ts";
 import { escapesRoot, insideRoot } from "./confine.ts";
 import { createNodeHost } from "./host-node.ts";
 import { renderWith, type Host } from "./host.ts";
@@ -16,6 +16,7 @@ interface Flags {
   out?: string;
   outFile?: string;
   map: boolean;
+  strict: boolean;
   banner: boolean;
   render: boolean;
   layout?: string;
@@ -40,12 +41,14 @@ Options
   -o, --output <file>   Write one input to this .d2 file
       --out <dir>       Mirror the input tree into this directory
       --stdout          Print D2 to stdout (single input or stdin)
-      --map             Also write a <name>.d2t.map.json source map
+      --map             Write <name>.d2t.map.json beside the output .d2
       --no-banner       Do not prepend a generated-file comment
       --no-sibling-d2css
                         Skip the same-name .d2css beside the diagram.
                         index.d2 and index.d2t both use index.d2css.
       --force           Write .d2 even when the compile has errors
+      --strict          Exit non-zero when the compile reports a warning.
+                        Errors already do. The default exit ignores warnings.
       --render          After a successful write, run \`d2\` to make an SVG
       --layout <name>   Offline layout passed to d2: dagre, elk, or tala.
       --import-root <dir>  Folder that ...@file.d2t imports may read from.
@@ -54,15 +57,22 @@ Options
       --interval <ms>   Watch poll interval (default 250)
   -h, --help            Show this help
 
-Templates
+Templates, comments, and budgets
   vars.templates.name: { ... }    a block of D2, expanded wherever [[name]] is written
   [[name]]                        template body. [[name, arg, arg]] passes arguments
-  [[1]] [[2]]                     those arguments, inside the template body only
-                                  Not expanded inside comments or block strings,
-                                  except a |calc expression, which is filled in
-                                  before it runs. Nest fields under an id by
-                                  writing [[1]]: { ... }. Nothing is nested
-                                  implicitly.
+  [[1]] [[2]] [[1.name]]          arguments, inside the template body only.
+                                  [[1.name]] reads argument 1, then .name
+  \\[[                            a literal [[
+  #> text [[name]]                live comment, only inside a loop or template.
+                                  A plain # comment is copied. A value is flattened
+                                  onto that one line. Top-level #> stays inert.
+  """ ... """                     block comment. Holes inside it expand in a loop
+                                  or template body. An unterminated """ is an error.
+  |calc ...|                      filled in, then evaluated. Other block strings
+                                  are copied with [[ left as text.
+  Nest fields under an id by writing [[1]]: { ... }. Nothing is nested implicitly.
+  Caps: source and expanded output 1000000 bytes, 10000 expansions, loop nest 8,
+  loop iterations 1000, template/if depth 32, calc 1000 characters and depth 32.
   ...@file.d2t                    spread that .d2t file. Its templates merge in
                                   (this file wins; the earlier import wins otherwise)
                                   and its other content is inserted here.
@@ -86,6 +96,7 @@ function parseArgs(argv: string[]): Flags {
     command: "compile",
     paths: [],
     map: false,
+    strict: false,
     banner: true,
     render: false,
     stdout: false,
@@ -108,6 +119,7 @@ function parseArgs(argv: string[]): Flags {
       return flags;
     }
     if (a === "--map") flags.map = true;
+    else if (a === "--strict") flags.strict = true;
     else if (a === "--no-banner") flags.banner = false;
     else if (a === "--no-sibling-d2css") flags.skipSiblingD2css = true;
     else if (a === "--force") flags.force = true;
@@ -226,8 +238,14 @@ async function renderDiagram(d2File: string, flags: Flags, host: Host): Promise<
   return true;
 }
 
+/** `<name>.d2t.map.json` in the output file's directory. In-place compiles keep it beside the source. */
+function mapBesideOutput(src: string, generated: string): string {
+  const name = path.basename(src).replace(/\.d2t$/i, "") + ".d2t.map.json";
+  return path.join(path.dirname(path.resolve(generated)), name);
+}
+
 function writeMap(src: string, generated: string, result: CompileResult) {
-  const mapPath = src.replace(/\.d2t$/, ".d2t.map.json");
+  const mapPath = mapBesideOutput(src, generated);
   const body = {
     source: src,
     generated,
@@ -277,8 +295,14 @@ function lintResult(result: CompileResult, nearFile?: string): CompileResult {
   if (!bin) return result;
   const extra = lintGenerated(result.d2, bin, nearFile);
   if (!extra.length) return result;
-  const diagnostics = [...result.diagnostics, ...extra];
+  const diagnostics = attachCodes([...result.diagnostics, ...extra]);
   return { ...result, diagnostics, ok: !diagnostics.some((d) => d.severity === "error") };
+}
+
+function exitStatus(result: CompileResult, flags: Flags): number {
+  if (!result.ok) return 1;
+  if (flags.strict && result.diagnostics.some((item) => item.severity === "warning")) return 1;
+  return 0;
 }
 
 function report(filename: string, result: CompileResult) {
@@ -311,7 +335,7 @@ async function compileFile(src: string, flags: Flags, root: string): Promise<{ s
   if (result.templateOnly && result.ok) {
     if (!flags.stdout && fs.existsSync(dest)) fs.unlinkSync(dest);
     console.error(`[d2t] templates only ${src}`);
-    return { status: 0, imports: result.dependencies };
+    return { status: exitStatus(result, flags), imports: result.dependencies };
   }
   if (!result.ok && !flags.force) {
     console.error(`[d2t] skipped ${src} (${result.diagnostics.filter((d) => d.severity === "error").length} error)`);
@@ -319,7 +343,7 @@ async function compileFile(src: string, flags: Flags, root: string): Promise<{ s
   }
   if (flags.stdout) {
     process.stdout.write(result.d2);
-    return { status: result.ok ? 0 : 1, imports: result.dependencies };
+    return { status: exitStatus(result, flags), imports: result.dependencies };
   }
   writeAtomic(dest, result.d2);
   if (flags.map) writeMap(src, dest, result);
@@ -328,7 +352,7 @@ async function compileFile(src: string, flags: Flags, root: string): Promise<{ s
   const note = result.passthrough ? "passthrough" : `${n} object${n === 1 ? "" : "s"}, ${e} connection${e === 1 ? "" : "s"}`;
   console.error(`[d2t] wrote ${dest} (${note})`);
   if (flags.render && result.ok) await renderDiagram(dest, flags, host);
-  return { status: result.ok ? 0 : 1, imports: result.dependencies };
+  return { status: exitStatus(result, flags), imports: result.dependencies };
 }
 
 function compileStdin(flags: Flags): number {
@@ -337,7 +361,7 @@ function compileStdin(flags: Flags): number {
   report("stdin.d2t", result);
   if (!result.ok && !flags.force) return 1;
   process.stdout.write(result.d2);
-  return result.ok ? 0 : 1;
+  return exitStatus(result, flags);
 }
 
 function rootOf(paths: string[]): string {

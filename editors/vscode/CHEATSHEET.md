@@ -41,7 +41,7 @@ Connections use the stable name: `api -> db`. Change a parent to move a shape. T
 | `...@file.d2t` | Spread that file. Its templates become available here. |
 | `...@file.d2` | Left for `d2`. So is `box: @box.d2`. |
 
-A template in this file wins over an imported one. A file that is only templates writes no `.d2`. Placeholders are not expanded in block strings, except a `|calc` expression, which is filled in before it runs. A `#` comment inside a loop or template expands `[[...]]` onto that one line. A `#` comment anywhere else stays as written. To nest fields under a template id, write `[[1]]: { ... }`. Nothing is nested implicitly.
+A template in this file wins over an imported one. A file that is only templates writes no `.d2`. Placeholders are not expanded in block strings, except a `|calc` expression, which is filled in before it runs. A `#>` comment inside a loop or template expands `[[...]]` onto that one line. A plain `#` comment stays as written, and so does a `#>` comment outside a loop or template. `\[[` writes a literal `[[`. A `"""` block comment expands holes in a loop or template body. To nest fields under a template id, write `[[1]]: { ... }`. Nothing is nested implicitly.
 
 ## Variables and calc
 
@@ -50,7 +50,7 @@ A template in this file wins over an imported one. A file that is only templates
 | Write | Result |
 | --- | --- |
 | `+ - * / %` and `( )` | Numbers. `"230" + 1` is `231`. `"a" + 1` is an error. |
-| `== !=` | JavaScript. `1 == "1"` and `0 == false` are true. |
+| `== !=` | JavaScript, and a CSS color name equals its `#hex`. `1 == "1"` is true. |
 | `=== !==` | No coercion. `1 === "1"` is false. |
 | `< > <= >=` | Two strings as text, otherwise numbers. |
 | `!` `&` `&&` `\|` `\|\|` `? :` | Not, and, or, if. |
