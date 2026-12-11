@@ -1,6 +1,7 @@
 import type { Diagnostic } from "./compiler.ts";
 import { importPath } from "./import-path.ts";
 import { readReasonText, readResource, type Host } from "./host.ts";
+import { lex } from "./lexer.ts";
 import { locate, peelTemplates, type ForeignTemplate } from "./templates.ts";
 
 export type ReadFile = (
@@ -243,34 +244,28 @@ function hasRenderable(source: string): boolean {
 
 function scanImports(source: string): Hit[] {
   const hits: Hit[] = [];
-  let i = 0;
-  while (i < source.length) {
-    const ch = source[i];
-    if (ch === "#") {
-      while (i < source.length && source[i] !== "\n") i++;
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      i = endQuote(source, i);
-      continue;
-    }
-    if (source.startsWith("...@", i)) {
-      const spec = readSpec(source, i + 4);
-      if (spec) {
-        hits.push({ start: i, end: spec.end, spec: spec.spec, spread: true });
-        i = spec.end;
-        continue;
+  for (const tok of lex(source)) {
+    if (tok.kind !== "text") continue;
+    let i = tok.start;
+    while (i < tok.end) {
+      if (source.startsWith("...@", i)) {
+        const spec = readSpec(source, i + 4);
+        if (spec) {
+          hits.push({ start: i, end: spec.end, spec: spec.spec, spread: true });
+          i = spec.end;
+          continue;
+        }
       }
-    }
-    if (ch === "@" && source.slice(Math.max(0, i - 3), i) !== "...") {
-      const spec = readSpec(source, i + 1);
-      if (spec?.spec.endsWith(".d2t")) {
-        hits.push({ start: i, end: spec.end, spec: spec.spec, spread: false });
-        i = spec.end;
-        continue;
+      if (source[i] === "@" && source.slice(Math.max(0, i - 3), i) !== "...") {
+        const spec = readSpec(source, i + 1);
+        if (spec?.spec.endsWith(".d2t")) {
+          hits.push({ start: i, end: spec.end, spec: spec.spec, spread: false });
+          i = spec.end;
+          continue;
+        }
       }
+      i++;
     }
-    i++;
   }
   return hits;
 }
