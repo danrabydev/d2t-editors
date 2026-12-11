@@ -63,6 +63,10 @@ export function lex(source: string): Token[] {
     if (end > textAt) out.push({ kind: "text", start: textAt, end });
   };
   while (i < source.length) {
+    if (source[i] === "\\" && source.startsWith("[[", i + 1)) {
+      i += 3;
+      continue;
+    }
     const found = rangeAt(source, i);
     if (!found) {
       i++;
@@ -222,8 +226,9 @@ export function callSpan(source: string, at: number): number {
   const id = nameAt(source, i);
   if (!id) return at;
   if (source[id.end] === ".") {
-    const path = pathEnd(source, id.at);
-    if (path === id.at) return at;
+    const indexed = /^[1-9][0-9]*$/.test(source.slice(id.at, id.end));
+    const path = indexed ? pathEnd(source, id.end + 1) : pathEnd(source, id.at);
+    if (path === (indexed ? id.end + 1 : id.at)) return at;
     i = hspace(source, path);
     return source.startsWith("]]", i) ? i + 2 : at;
   }
@@ -275,6 +280,10 @@ function argEnd(source: string, i: number): number {
   let j = valueAt;
   let depth = 0;
   while (j < source.length) {
+    if (source[j] === "\\" && source.startsWith("[[", j + 1)) {
+      j += 3;
+      continue;
+    }
     if (source.startsWith("[[", j)) {
       depth++;
       j += 2;

@@ -73,7 +73,7 @@ test("later bindings and forward references share one scope, and the later dupli
   assert.match(resolved("vars: {\n  a: 1\n  b: |calc ${a}|\n  a: 5\n}\n"), /b: 5\n/);
   assert.match(
     resolved("vars: {\n  tone: {\n    fg: |calc ${tone.bg}|\n    bg: red\n  }\n}\n"),
-    /fg: "#ff0000"/,
+    /fg: "red"/,
   );
 });
 

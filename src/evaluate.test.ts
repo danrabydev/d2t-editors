@@ -266,7 +266,14 @@ test("color literals and color functions", () => {
   assert.equal(formatCalcValue(evaluate('"#fff"', none)), '"#fff"');
   assert.equal(evaluate("red == #ff0000", none), true);
   assert.equal(evaluate("#fff == #ffffff", none), true);
-  assert.equal(evaluate('"#ff0000" == #ff0000', none), false);
+  assert.equal(evaluate('"#ff0000" == #ff0000', none), true);
+  assert.equal(evaluate('"#ff0000" === #ff0000', none), false);
+  assert.equal(evaluate('"red" == #ff0000', none), true);
+  assert.equal(evaluate('"red" == "#ff0000"', none), true);
+  assert.equal(evaluate('"#fff" == "#ffffff"', none), true);
+  assert.equal(evaluate('"red" == "blue"', none), false);
+  assert.equal(evaluate('"red" === #ff0000', none), false);
+  assert.equal(evaluate('"hello" == "hello"', none), true);
   assert.equal(formatCalcValue(evaluate("#000 | 1", none)), '"#000000"');
   assert.throws(() => evaluate("rgba(255, 0, 0, 0.5)", none), /style\.opacity/);
   assert.throws(() => evaluate("rgba(255, 0, 0, 0)", none), /style\.opacity/);

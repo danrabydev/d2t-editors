@@ -172,6 +172,188 @@ interface Cut {
   end: number;
 }
 
+/**
+ * Expand `[[calls]]` inside `vars` blocks, then the caller rebuilds the var table
+ * so `[[if]]` and `${}` read the same value. Template bodies are left for the main walk.
+ */
+function expandVarScalars(
+  source: string,
+  templates: Map<string, Template>,
+  diagnostics: Diagnostic[],
+  evalExpr: EvalExpr,
+  state: ExpandState,
+): { text: string; mapOffset: (offset: number) => number } {
+  const identity = { text: source, mapOffset: (offset: number) => offset };
+  if (!source.includes("vars") || !source.includes("[[")) return identity;
+  const regions: { start: number; end: number }[] = [];
+  collectVarInteriors(source, 0, source.length, regions);
+  if (!regions.length) return identity;
+  const reps: { start: number; end: number; piece: Piece }[] = [];
+  for (const region of regions) {
+    let i = region.start;
+    while (i < region.end) {
+      if (source[i] === "#") {
+        while (i < region.end && source[i] !== "\n") i++;
+        continue;
+      }
+      if (source[i] === '"' || source[i] === "'") {
+        i = endQuote(source, i);
+        continue;
+      }
+      const block = endBlockString(source, i);
+      if (block > i && blockTag(source, i) !== "calc") {
+        i = Math.min(block, region.end);
+        continue;
+      }
+      if (escapedHole(source, i)) {
+        i += 3;
+        continue;
+      }
+      if (source.startsWith("[[", i)) {
+        const call = readCall(source, i);
+        if (call && call.end <= region.end) {
+          const piece = release(
+            applyCall(call, (n) => n, [], source, templates, diagnostics, [], 0, evalExpr, null, state),
+            source,
+            call.nameAt,
+            diagnostics,
+          );
+          reps.push({ start: i, end: call.end, piece });
+          i = call.end;
+          continue;
+        }
+      }
+      i++;
+    }
+  }
+  if (!reps.length) return identity;
+  return splicePieces(source, reps);
+}
+
+function collectVarInteriors(source: string, from: number, to: number, out: { start: number; end: number }[]) {
+  let i = from;
+  while (i < to) {
+    if (source[i] === "#") {
+      while (i < to && source[i] !== "\n") i++;
+      continue;
+    }
+    if (source[i] === '"' || source[i] === "'") {
+      i = endQuote(source, i);
+      continue;
+    }
+    const block = endBlockString(source, i);
+    if (block > i) {
+      i = block;
+      continue;
+    }
+    if (source[i] === "{") {
+      const end = matchBrace(source, i);
+      collectVarInteriors(source, i + 1, Math.min(end - 1, to), out);
+      i = end;
+      continue;
+    }
+    if (isVarsAt(source, i)) {
+      let j = skipHspace(source, i + 4);
+      if (source[j] === ":") j = skipHspace(source, j + 1);
+      if (source[j] === "{") {
+        const end = matchBrace(source, j);
+        pushVarsInterior(source, j + 1, end - 1, out);
+        i = end;
+        continue;
+      }
+    }
+    i++;
+  }
+}
+
+function pushVarsInterior(source: string, from: number, to: number, out: { start: number; end: number }[]) {
+  let i = from;
+  let start = from;
+  while (i < to) {
+    if (source[i] === "#") {
+      while (i < to && source[i] !== "\n") i++;
+      continue;
+    }
+    if (source[i] === '"' || source[i] === "'") {
+      i = endQuote(source, i);
+      continue;
+    }
+    const block = endBlockString(source, i);
+    if (block > i) {
+      i = Math.min(block, to);
+      continue;
+    }
+    if (isIdentAt(source, i, "templates")) {
+      let j = skipHspace(source, i + "templates".length);
+      if (source[j] === ":") j = skipHspace(source, j + 1);
+      if (source[j] === "{") {
+        if (i > start) out.push({ start, end: i });
+        i = matchBrace(source, j);
+        start = i;
+        continue;
+      }
+    }
+    i++;
+  }
+  if (start < to) out.push({ start, end: to });
+}
+
+function isVarsAt(source: string, i: number): boolean {
+  if (!source.startsWith("vars", i) || /[A-Za-z0-9_-]/.test(source[i + 4] ?? "")) return false;
+  const prev = source[i - 1] ?? "";
+  return !/[A-Za-z0-9_-]/.test(prev) && prev !== ".";
+}
+
+function splicePieces(
+  source: string,
+  reps: { start: number; end: number; piece: Piece }[],
+): { text: string; mapOffset: (offset: number) => number } {
+  let text = "";
+  const segs: { exp: number; orig: number; len: number; point: boolean }[] = [];
+  const push = (chunk: string, orig: number, point: boolean) => {
+    if (!chunk) return;
+    segs.push({ exp: text.length, orig, len: chunk.length, point });
+    text += chunk;
+  };
+  let cursor = 0;
+  for (const rep of reps) {
+    if (rep.start > cursor) push(source.slice(cursor, rep.start), cursor, false);
+    let i = 0;
+    while (i < rep.piece.text.length) {
+      const o = rep.piece.origin[i] ?? -1;
+      let j = i + 1;
+      if (o < 0) {
+        while (j < rep.piece.text.length && (rep.piece.origin[j] ?? -1) < 0) j++;
+        push(rep.piece.text.slice(i, j), rep.start, true);
+      } else {
+        while (j < rep.piece.text.length && rep.piece.origin[j] === o + (j - i)) j++;
+        push(rep.piece.text.slice(i, j), o, false);
+      }
+      i = j;
+    }
+    cursor = rep.end;
+  }
+  if (cursor < source.length) push(source.slice(cursor), cursor, false);
+  return {
+    text,
+    mapOffset(offset: number) {
+      if (!segs.length) return 0;
+      let lo = 0;
+      let hi = segs.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1;
+        if (segs[mid].exp <= offset) lo = mid;
+        else hi = mid - 1;
+      }
+      const seg = segs[lo];
+      if (!seg || offset < seg.exp || seg.point) return seg?.orig ?? 0;
+      const delta = offset - seg.exp;
+      if (delta >= seg.len) return seg.orig + seg.len;
+      return seg.orig + delta;
+    },
+  };
+}
+
 /** Pull `vars.templates` out of the source and replace `[[name]]` with the template body. `[[name, arg, arg]]` passes positional arguments, referenced in the body as `[[1]]`, `[[2]]`, ... */
 export function expandTemplates(source: string, foreign: ForeignTemplate[] = []): Expansion {
   const diagnostics: Diagnostic[] = [];
@@ -192,11 +374,32 @@ export function expandTemplates(source: string, foreign: ForeignTemplate[] = [])
       bodyEnd: -1,
     });
   }
-  if (found.templates.size === 0 && !source.includes("[[")) {
+  if (found.templates.size === 0 && !source.includes("[[") && !source.includes('"""')) {
     return { text: source, diagnostics, mapOffset: (offset) => offset, loops: [], headers: [], foreignCalls: [] };
   }
-  const evalExpr = makeEval(source);
+  const preDiags: Diagnostic[] = [];
   const state = freshState(source);
+  const pre = expandVarScalars(source, found.templates, preDiags, makeEval(source), state);
+  let back = (offset: number) => offset;
+  if (pre.text !== source) {
+    source = pre.text;
+    back = pre.mapOffset;
+    state.vars = collectVars(source);
+    state.scopes = prepareCalcScopes(source);
+    state.varsAt = null;
+    state.loops.length = 0;
+    state.loopDepth = 0;
+    state.loopsSpans.length = 0;
+    state.headers.length = 0;
+    state.foreignCalls.length = 0;
+    const again = collect(source, []);
+    const kept = [...found.templates.values()].filter((tpl) => tpl.file);
+    found.templates.clear();
+    for (const [name, tpl] of again.templates) found.templates.set(name, tpl);
+    for (const tpl of kept) if (!found.templates.has(tpl.name)) found.templates.set(tpl.name, tpl);
+    found.cuts.splice(0, found.cuts.length, ...again.cuts);
+  }
+  const evalExpr = makeEval(source);
   const cuts = mergeCuts(found.cuts);
   const segs: { exp: number; orig: number; len: number; point: boolean }[] = [];
   let text = "";
@@ -244,18 +447,9 @@ export function expandTemplates(source: string, foreign: ForeignTemplate[] = [])
       i = cuts[cutAt].end;
       continue;
     }
-    if (source[i] === "#") {
-      const start = i;
-      while (i < source.length && source[i] !== "\n") i++;
-      push(source.slice(start, i), start);
-      continue;
-    }
-    if (source[i] === '"' || source[i] === "'") {
-      const quoted = expandQuoted(source, i, (n) => n, (call) =>
-        release(applyCall(call, (n) => n, [], source, found.templates, diagnostics, [], 0, evalExpr, null, state), source, call.nameAt, diagnostics),
-      );
-      pushPiece(quoted.piece, i);
-      i = quoted.end;
+    if (escapedHole(source, i)) {
+      pushPiece({ text: "[[", origin: [i, i + 1] }, i);
+      i += 3;
       continue;
     }
     const block = endBlockString(source, i);
@@ -270,6 +464,29 @@ export function expandTemplates(source: string, foreign: ForeignTemplate[] = [])
         pushPiece(piece, i);
       } else push(source.slice(i, block), i);
       i = block;
+      continue;
+    }
+    if (source.startsWith('"""', i)) {
+      const taken = takeBlockComment(source, i, (n) => n, (call) =>
+        release(applyCall(call, (n) => n, [], source, found.templates, diagnostics, [], 0, evalExpr, null, state), source, call.nameAt, diagnostics),
+        (offset, length, message) => diagnostics.push(errorAt(source, offset, length, message)),
+      );
+      pushPiece(taken.piece, i);
+      i = taken.end;
+      continue;
+    }
+    if (source[i] === "#") {
+      const start = i;
+      while (i < source.length && source[i] !== "\n") i++;
+      push(source.slice(start, i), start);
+      continue;
+    }
+    if (source[i] === '"' || source[i] === "'") {
+      const quoted = expandQuoted(source, i, (n) => n, (call) =>
+        release(applyCall(call, (n) => n, [], source, found.templates, diagnostics, [], 0, evalExpr, null, state), source, call.nameAt, diagnostics),
+      );
+      pushPiece(quoted.piece, i);
+      i = quoted.end;
       continue;
     }
     if (isForKeyword(source, i)) {
@@ -335,12 +552,24 @@ export function expandTemplates(source: string, foreign: ForeignTemplate[] = [])
 
   return {
     text,
-    diagnostics: collapseLoopDiagnostics(diagnostics, state.loopsSpans, state.headers),
-    loops: state.loopsSpans,
-    headers: state.headers,
-    foreignCalls: state.foreignCalls,
+    diagnostics: [
+      ...preDiags,
+      ...collapseLoopDiagnostics(diagnostics, state.loopsSpans, state.headers).map((diag) => {
+        const offset = back(diag.offset);
+        return offset === diag.offset ? diag : { ...diag, offset };
+      }),
+    ],
+    loops: state.loopsSpans.map((span) => ({
+      header: back(span.header),
+      headerEnd: back(span.headerEnd),
+      bodyStart: back(span.bodyStart),
+      bodyEnd: back(span.bodyEnd),
+      repeated: span.repeated,
+    })),
+    headers: state.headers.map((header) => ({ start: back(header.start), end: back(header.end) })),
+    foreignCalls: state.foreignCalls.map((call) => ({ ...call, at: back(call.at) })),
     mapOffset(offset: number) {
-      if (!segs.length) return 0;
+      if (!segs.length) return back(0);
       let lo = 0;
       let hi = segs.length - 1;
       while (lo < hi) {
@@ -349,11 +578,11 @@ export function expandTemplates(source: string, foreign: ForeignTemplate[] = [])
         else hi = mid - 1;
       }
       const seg = segs[lo];
-      if (offset < seg.exp) return seg.orig;
-      if (seg.point) return seg.orig;
+      if (offset < seg.exp) return back(seg.orig);
+      if (seg.point) return back(seg.orig);
       const delta = offset - seg.exp;
-      if (delta >= seg.len) return seg.orig + seg.len;
-      return seg.orig + delta;
+      if (delta >= seg.len) return back(seg.orig + seg.len);
+      return back(seg.orig + delta);
     },
   };
 }
@@ -421,22 +650,9 @@ function render(
   };
   let i = 0;
   while (i < body.length) {
-    if (body[i] === "#") {
-      const line = expandHashComment(body, i, body.length, map, (call) => {
-        const at = map(call.nameAt);
-        return release(applyCall(call, map, params, source, templates, diagnostics, stack, depth, evalExpr, tpl.params, state), source, at < 0 ? 0 : at, diagnostics);
-      }, state, source, diagnostics);
-      pushPiece(line.piece, map(i));
-      i = line.end;
-      continue;
-    }
-    if (body[i] === '"' || body[i] === "'") {
-      const quoted = expandQuoted(body, i, map, (call) => {
-        const at = map(call.nameAt);
-        return release(applyCall(call, map, params, source, templates, diagnostics, stack, depth, evalExpr, tpl.params, state), source, at < 0 ? 0 : at, diagnostics);
-      });
-      pushPiece(quoted.piece, map(i));
-      i = quoted.end;
+    if (escapedHole(body, i)) {
+      pushPiece({ text: "[[", origin: [map(i), map(i + 1)] }, map(i));
+      i += 3;
       continue;
     }
     const block = endBlockString(body, i);
@@ -460,6 +676,41 @@ function render(
         continue;
       }
       i = block;
+      continue;
+    }
+    if (body.startsWith('"""', i)) {
+      const taken = takeBlockComment(body, i, map, (call) => {
+        const at = map(call.nameAt);
+        return release(applyCall(call, map, params, source, templates, diagnostics, stack, depth, evalExpr, tpl.params, state), source, at < 0 ? 0 : at, diagnostics);
+      }, (offset, length, message) => diagnostics.push(errorAt(source, offset, length, message)));
+      pushPiece(taken.piece, map(i));
+      i = taken.end;
+      continue;
+    }
+    if (body[i] === "#") {
+      if (liveComment(body, i)) {
+        const line = expandHashComment(body, i, body.length, map, (call) => {
+          const at = map(call.nameAt);
+          return release(applyCall(call, map, params, source, templates, diagnostics, stack, depth, evalExpr, tpl.params, state), source, at < 0 ? 0 : at, diagnostics);
+        }, state, source, diagnostics);
+        pushPiece(line.piece, map(i));
+        i = line.end;
+        continue;
+      }
+      while (i < body.length && body[i] !== "\n") {
+        out.push(body[i]);
+        origin.push(map(i));
+        i++;
+      }
+      continue;
+    }
+    if (body[i] === '"' || body[i] === "'") {
+      const quoted = expandQuoted(body, i, map, (call) => {
+        const at = map(call.nameAt);
+        return release(applyCall(call, map, params, source, templates, diagnostics, stack, depth, evalExpr, tpl.params, state), source, at < 0 ? 0 : at, diagnostics);
+      });
+      pushPiece(quoted.piece, map(i));
+      i = quoted.end;
       continue;
     }
     if (isForKeyword(body, i)) {
@@ -689,13 +940,20 @@ function structuredRoot(
   }
   if (enclosing) {
     const hole = holeOf(name, enclosing);
-    if (hole && hole !== "unknown") {
+    if (hole === "unknown") return undefined;
+    if (hole) {
       const given = params[hole.index - 1];
       if (given?.data) return given.data;
       if (given) return inferData(given.text);
       if (hole.defaultText !== undefined) return inferData(presentValue(hole.defaultText));
       return scalarData("");
     }
+  }
+  if (/^[1-9][0-9]*$/.test(name)) {
+    const given = params[Number(name) - 1];
+    if (given?.data) return given.data;
+    if (given) return inferData(given.text);
+    return undefined;
   }
   return lookupVar(state.vars, name, at)?.value;
 }
@@ -828,6 +1086,10 @@ function conditionScope(env: WalkEnv, at: number): CalcScope {
         if (root) {
           const value = descend(root, segments, "soft");
           if (!value) return undefined;
+          if (value.type === "scalar" && blockTag(value.raw, 0) === "calc") {
+            const forced = vars?.get(segments[0] ?? "");
+            if (forced !== undefined) return forced;
+          }
           if (value.type === "scalar") return parseLiteral(value.raw);
           return { type: value.type, path: name };
         }
@@ -965,8 +1227,56 @@ function walkRange(text: string, from: number, to: number, map: (index: number) 
   };
   let i = from;
   while (i < to) {
+    if (escapedHole(text, i)) {
+      pushPiece({ text: "[[", origin: [map(i), map(i + 1)] }, map(i));
+      i += 3;
+      continue;
+    }
+    const block = endBlockString(text, i);
+    if (block > i && block <= to) {
+      if (blockTag(text, i) === "calc") {
+        if (!calcClosed(text, i, block)) {
+          const at = map(i);
+          env.diagnostics.push(errorAt(env.file, at < 0 ? 0 : at, Math.max(1, block - i), unterminatedCalc(text, i)));
+        }
+        const piece = expandCalcBlock(text, i, block, map, (call) => {
+          const at = map(call.nameAt);
+          return release(
+            applyCall(call, map, env.params, env.file, env.templates, env.diagnostics, env.stack, env.depth, env.evalExpr, env.enclosing, env.state),
+            env.file,
+            at < 0 ? 0 : at,
+            env.diagnostics,
+          );
+        });
+        pushPiece(piece, map(i));
+      } else {
+        while (i < block) {
+          out.push(text[i]);
+          origin.push(map(i));
+          i++;
+        }
+        continue;
+      }
+      i = block;
+      continue;
+    }
+    if (text.startsWith('"""', i)) {
+      const taken = takeBlockComment(text, i, map, (call) => {
+        const at = map(call.nameAt);
+        return release(
+          applyCall(call, map, env.params, env.file, env.templates, env.diagnostics, env.stack, env.depth, env.evalExpr, env.enclosing, env.state),
+          env.file,
+          at < 0 ? 0 : at,
+          env.diagnostics,
+        );
+      }, (offset, length, message) => env.diagnostics.push(errorAt(env.file, offset, length, message)));
+      if (taken.end > to) break;
+      pushPiece(taken.piece, map(i));
+      i = taken.end;
+      continue;
+    }
     if (text[i] === "#") {
-      if (env.expandComments) {
+      if (env.expandComments && liveComment(text, i)) {
         const line = expandHashComment(text, i, to, map, (call) => {
           const at = map(call.nameAt);
           return release(
@@ -1000,34 +1310,6 @@ function walkRange(text: string, from: number, to: number, map: (index: number) 
       if (quoted.end > to) break;
       pushPiece(quoted.piece, map(i));
       i = quoted.end;
-      continue;
-    }
-    const block = endBlockString(text, i);
-    if (block > i && block <= to) {
-      if (blockTag(text, i) === "calc") {
-        if (!calcClosed(text, i, block)) {
-          const at = map(i);
-          env.diagnostics.push(errorAt(env.file, at < 0 ? 0 : at, Math.max(1, block - i), unterminatedCalc(text, i)));
-        }
-        const piece = expandCalcBlock(text, i, block, map, (call) => {
-          const at = map(call.nameAt);
-          return release(
-            applyCall(call, map, env.params, env.file, env.templates, env.diagnostics, env.stack, env.depth, env.evalExpr, env.enclosing, env.state),
-            env.file,
-            at < 0 ? 0 : at,
-            env.diagnostics,
-          );
-        });
-        pushPiece(piece, map(i));
-      } else {
-        while (i < block) {
-          out.push(text[i]);
-          origin.push(map(i));
-          i++;
-        }
-        continue;
-      }
-      i = block;
       continue;
     }
     if (isForKeyword(text, i)) {
@@ -1259,6 +1541,12 @@ function expandCalcBlock(
       i = quoted.end;
       continue;
     }
+    if (escapedHole(text, i)) {
+      chars.push("[", "[");
+      origin.push(map(i), map(i + 1));
+      i += 3;
+      continue;
+    }
     if (text.startsWith("[[", i)) {
       const call = readCall(text, i);
       if (call && call.end <= end) {
@@ -1285,6 +1573,95 @@ function isQuotedMarker(source: string, at: number): boolean {
   );
 }
 
+function escapedHole(source: string, i: number): boolean {
+  return source[i] === "\\" && source.startsWith("[[", i + 1);
+}
+
+/** A `#>` comment: the first non-space after `#` is `>`. */
+function liveComment(source: string, hash: number): boolean {
+  let i = hash + 1;
+  while (source[i] === " " || source[i] === "\t") i++;
+  return source[i] === ">";
+}
+
+/** Break a `"""` inside a value so it cannot close the surrounding block comment. */
+function shieldBlockQuotes(piece: Piece): Piece {
+  if (!piece.text.includes('"""')) return piece;
+  let text = "";
+  const origin: number[] = [];
+  for (let i = 0; i < piece.text.length; ) {
+    if (piece.text.startsWith('"""', i)) {
+      text += '""\\"';
+      const at = piece.origin[i + 2] ?? piece.origin[i] ?? -1;
+      origin.push(piece.origin[i] ?? -1, piece.origin[i + 1] ?? -1, at, at);
+      i += 3;
+      continue;
+    }
+    text += piece.text[i] ?? "";
+    origin.push(piece.origin[i] ?? -1);
+    i++;
+  }
+  return { ...piece, text, origin };
+}
+
+function takeBlockComment(
+  text: string,
+  at: number,
+  map: (index: number) => number,
+  expand: (call: Call) => Piece,
+  fail: (offset: number, length: number, message: string) => void,
+): { piece: Piece; end: number } {
+  const close = text.indexOf('"""', at + 3);
+  const closed = close >= 0;
+  const innerEnd = closed ? close : text.length;
+  if (!closed) fail(map(at) < 0 ? 0 : map(at), 3, 'Unterminated """');
+  const chars: string[] = [];
+  const origin: number[] = [];
+  const pushChar = (ch: string, o: number) => {
+    chars.push(ch);
+    origin.push(o);
+  };
+  const pushSafe = (piece: Piece, fallback: number) => {
+    const safe = shieldBlockQuotes(piece);
+    for (let c = 0; c < safe.text.length; c++) {
+      chars.push(safe.text[c] ?? "");
+      origin.push(safe.origin[c] ?? fallback);
+    }
+  };
+  for (let c = 0; c < 3; c++) pushChar(text[at + c] ?? '"', map(at + c));
+  let i = at + 3;
+  while (i < innerEnd) {
+    if (escapedHole(text, i)) {
+      pushChar("[", map(i));
+      pushChar("[", map(i + 1));
+      i += 3;
+      continue;
+    }
+    const block = endBlockString(text, i);
+    if (block > i && block <= innerEnd) {
+      while (i < block) {
+        pushChar(text[i] ?? "", map(i));
+        i++;
+      }
+      continue;
+    }
+    if (text.startsWith("[[", i)) {
+      const call = readCall(text, i);
+      if (call && call.end <= innerEnd) {
+        pushSafe(expand(call), map(i));
+        i = call.end;
+        continue;
+      }
+    }
+    pushChar(text[i] ?? "", map(i));
+    i++;
+  }
+  if (closed) {
+    for (let c = 0; c < 3; c++) pushChar(text[close + c] ?? '"', map(close + c));
+  }
+  return { piece: { text: chars.join(""), origin }, end: closed ? close + 3 : text.length };
+}
+
 function expandQuoted(
   text: string,
   at: number,
@@ -1306,6 +1683,12 @@ function expandQuoted(
       chars.push(text[i]);
       origin.push(map(i));
       i++;
+      continue;
+    }
+    if (escapedHole(text, i)) {
+      chars.push("[", "[");
+      origin.push(map(i), map(i + 1));
+      i += 3;
       continue;
     }
     if (text.startsWith("[[", i)) {
@@ -1343,6 +1726,13 @@ function readCall(source: string, at: number): Call | null {
   let i = skipHspace(source, at + 2);
   const id = readName(source, i);
   if (!id) return null;
+  if (/^[1-9][0-9]*$/.test(id.name) && source[id.end] === ".") {
+    const rest = readPath(source, id.end + 1);
+    if (!rest) return null;
+    i = skipHspace(source, rest.end);
+    if (!source.startsWith("]]", i)) return null;
+    return { name: `${id.name}.${rest.path}`, nameAt: id.at, args: null, end: i + 2 };
+  }
   if (source[id.end] === ".") {
     const path = readPath(source, id.at);
     if (!path) return null;
@@ -1427,6 +1817,10 @@ function readArg(source: string, i: number): {
   i = valueAt;
   let depth = 0;
   while (i < source.length) {
+    if (source[i] === "\\" && source.startsWith("[[", i + 1)) {
+      i += 3;
+      continue;
+    }
     if (source.startsWith("[[", i)) {
       depth++;
       i += 2;
@@ -1501,6 +1895,12 @@ function expandHashComment(
         pushChar(text[i] ?? "", map(i));
         i++;
       }
+      continue;
+    }
+    if (escapedHole(text, i)) {
+      pushChar("[", map(i));
+      pushChar("[", map(i + 1));
+      i += 3;
       continue;
     }
     if (text.startsWith("[[", i)) {
