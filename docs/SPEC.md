@@ -1,0 +1,158 @@
+# d2t language
+
+This is the language. Line numbers cite `main` where the implementation is subtle. A status line under a decided rule is the gap until that rule is implemented.
+
+Compile order (`compiler.ts:1803`): decode, reject a source over 1,000,000 bytes (`compiler.ts:83`), normalize newlines, load `@json` into `vars`, splice `...@file.d2t`, expand holes inside `vars`, rebuild the var table, expand the rest of the templates, loops, and `[[if]]` against that table, parse the result as a diagram, then evaluate `|calc` against the same values. See (g).
+
+## Lexical
+
+An identifier is `[A-Za-z_][A-Za-z0-9_-]*`.
+
+`#` through end of line is a comment. It is inert: `[[` inside it is copied. The one exception is a live comment, marked when the first non-space after `#` is `>` (`#>`). A live comment is recognized in a loop body and a template body, including a trailing ` #>` on a code line. A trailing `#` is inert. A value may start with `#fff`; a later `#`, or a `#` that is only a comment, ends the value (`compiler.ts:711`, `compiler.ts:749`). See (b).
+
+`"""` … `"""` is a block comment in the grammar. Scanners skip it the way they skip `#`, except that holes inside a block comment in a loop body or a template body still expand (issue #71). A value substituted into that comment is escaped so a `"""` in the value cannot close the comment. An unterminated `"""` is an error. See (f).
+
+`"` and `'` run to the matching quote or a newline. `\` inside a double-quoted D2 value decodes; a single-quoted value keeps the backslash (`compiler.ts:1159`). The expander copies a backslash and the next character, except the escape in (a).
+
+A block string is `|` or `||`, optional `` ` `` or quote fence, then a tag of `[A-Za-z0-9_+-]*`, then text, then the same fence (`compiler.ts:427`). `|md`, `|json`, and every tag other than `calc` are copied with `[[` still inside them (`templates.ts:943`). `|calc` and `||calc` are the exception: holes in the expression are filled before the expression runs (`templates.ts:1156`). An unclosed `|calc` is an error and is not evaluated.
+
+`[[` … `]]` is a hole when it is a well-formed call. `\[[` emits a literal `[[`. A backslash anywhere else stays. See (a).
+
+## Grammar
+
+```ebnf
+ident     = letter-or-underscore , { letter | digit | "_" | "-" } ;
+number    = "1"…"9" , { digit } ;
+hole      = "[[" , space , call , space , "]]" ;
+call      = path | ident , { "," , space , arg } | number ;
+path      = path-root , { "." , ( ident | index ) } ;
+path-root = ident | number ;          (* number: positional parameter *)
+index     = "0" | number ;
+arg       = ( number | ident ) , ":" , space , value | value ;
+value     = quoted | block-string | data | text-until-comma-or-newline ;
+escape    = "\[[" ;                   (* one literal "[[" *)
+
+template  = ident , [ "(" , [ param , { "," , param } ] , ")" ] , ":" , block ;
+param     = ident , [ "=" , value ] ;
+
+for       = "[[for" , ident , [ "," , ident ] , "in" ,
+            ( named-path | array ) , "]]" , body , "[[end]]" ;
+if        = "[[if" , calc , "]]" , body ,
+            { "[[elsif" , calc , "]]" , body } ,
+            [ "[[else]]" , body ] , "[[end]]" ;
+named-path = ident , { "." , ( ident | index ) } ;
+body      = { source-except-the-matching-end } ;
+
+comment   = "#>" , { not-newline }    (* live, loop and template bodies *)
+          | "#" , { not-newline } ;   (* inert *)
+block-cmt = '"""' , { char | hole } , '"""' ;
+
+calc-block = ( "|" | "||" ) , "calc" , calc , ( "|" | "||" ) ;
+```
+
+`[[name]]` with no comma is a path only when a `.` follows the first name (`templates.ts:524`). Otherwise it is a binding or a template call. Arguments after the comma are positional unless the template declared `(names)` and the argument is written `name: value` (`templates.ts:1023`). `1: value` selects a slot by number. A template without a signature treats `name: value` as the literal text `name: value`.
+
+`[[for item, i in steps]]` binds `item` and a 0-based `i`. The source is a named `vars` path or a literal array (`loops.ts:49`). The header does not take a positional parameter. `[[if]]` / `[[elsif]]` take a calc expression. Their headers are not hole-expanded and do not take positional syntax (`loops.ts:227`). `[[else]]` has no expression. One `[[end]]` closes the innermost `[[if]]` or `[[for]]`.
+
+`vars: @file.json` replaces that import with the object’s fields. `key: @file.json` replaces it with one value. D2 would read `@team.json` as `team.d2`, so d2t loads the JSON first (`json-vars.ts:1`). `...@file.d2t` inserts that file and merges its templates (this file wins on a name clash). `...@file.d2`, `key: @file.d2`, and extensionless `@file` stay in the output for D2 (`imports.ts:39`).
+
+## Names
+
+Bare `[[name]]` with no arguments (`templates.ts:510`):
+
+1. Loop binding, inner loop first (`templates.ts:528`).
+2. Inside a template, a declared parameter, by name or by `[[1]]` (`templates.ts:531`, `templates.ts:1001`).
+3. Otherwise a template. A missing template is `Unknown template "name"` and the hole becomes empty.
+
+A bare hole is never a `vars` lookup. `[[show]]` calls the template `show`. The var `show` is visible as `show` inside `[[if]]` and as `${show}` inside `|calc`.
+
+`[[a.b]]` reads structured data (`templates.ts:573`): loop binding, then the current template parameter, then `vars`. `[[1.name]]` is the same read with positional parameter 1 as the root. A missing key is `Unknown key`. A path longer than 32 segments is an error (`data.ts:5`). Writing a map or array as text is an error; the same value may be passed as an argument (`templates.ts:651`). See (d).
+
+Inside a template, a loop name shadows a parameter, which shadows a var (`conditionals.test.ts:108`). `[[if]]` uses that order, then the var table. `|calc` uses `${name}` for vars and a bare word as a CSS color (`evaluate.ts:925`). See (e) and (g).
+
+## Values
+
+`vars` and JSON become scalars, arrays, or maps. Holes inside `vars` expand first, and the table is rebuilt from that text before `[[if]]` and `${}` run. See (g).
+
+`[[if]]` and `|calc` share one expression language (`evaluate.ts`): numbers, `"strings"`, `true` / `false`, `#rgb` / `#rrggbb` (alpha rejected), durations (`1s`, `10ms`), rates (`3/s`), `${path}`, calls (`round`, `floor`, `ceil`, `rgb`, `rgba`, `hsl`, `lighten`, `darken`, `contrast`), and `+ - * / %`, comparisons, `==` `!=` `===` `!==`, `&&` `||` `&` `|`, `!`, and `?:`. A missing `${name}` or bare name in `[[if]]` is undefined. An expression over 1000 characters, or nesting over 32, is an error (`evaluate.ts:6`).
+
+Truthiness matches JavaScript (`evaluate.ts:749`, `conditionals.test.ts:57`): `0`, `""`, `false`, and a missing name are false; `"0"` and `"1"` are true; a map or array, including an empty one, is true. Comparing or doing arithmetic on a map or array is an error (`evaluate.ts:955`).
+
+`==` and `!=` coerce booleans to 0/1 and a number with a numeric string (`evaluate.ts:764`). They also treat a CSS color name or a `#hex` string as a color and compare canonical `#rrggbb`. `===` and `!==` stay strict: `1s === 1000ms` is false, and a color is not identical to a string. A missing variable stays undefined. See (c).
+
+A var scalar is re-read by `parseLiteral` (`evaluate.ts:1217`) as `true` / `false`, a number, a duration, a rate, or a `#hex` color. A CSS color name in var text stays a string. Colors come from `#hex` and from color functions. See (e).
+
+`|calc` prints a color as a quoted hex. Integer fields (`width`, `grid-gap`, and the set in `calc.ts:64`) are rounded when the result is a whole number.
+
+## Comments
+
+`#` is inert everywhere, including loop and template bodies. `#>` (first non-space after `#` is `>`) is live there, and so is a trailing ` #>` on a code line. Each live substitution counts toward the expansion budget. Newlines in the value become spaces, so the value cannot break out of the comment (`templates.ts:1482`). `[[for]]`, `[[if]]`, `[[elsif]]`, `[[else]]`, and `[[end]]` in a comment stay text (`templates.ts:1445`). See (b).
+
+A `"""` block comment is in the grammar as a comment. Holes inside one still expand when the comment sits in a loop body or a template body. The substituted text escapes `"""`. See (f).
+
+## Budgets
+
+| Limit | Value | Where |
+| --- | --- | --- |
+| Source bytes | 1,000,000 | `compiler.ts:83` |
+| Expanded output | 1,000,000 | `loops.ts:9` |
+| Expansions (calls, loop iterations, `[[if]]`, each live comment hole) | 10,000 | `loops.ts:8` |
+| Template and `[[if]]` depth | 32 | `templates.ts:28` |
+| Loop nesting | 8 | `loops.ts:7` |
+| Loop iterations | 1,000 | `loops.ts:6` |
+| Path segments | 32 | `data.ts:5` |
+| Array index | 0 … 100,000 | `data.ts:6` |
+| Calc characters / depth | 1,000 / 32 | `evaluate.ts:6` |
+| JSON bytes / depth | 1,000,000 / 32 | `json-vars.ts:13` |
+
+Hitting a budget adds an error and stops that expansion. A repeated condition error inside one loop is reported once (`templates.ts:686`).
+
+## Errors
+
+Diagnostics point at the `.d2t` line. A failed hole is removed (empty text). `ok` is false when any error remains. Unclosed `[[if]]` / `[[for]]`, a stray `[[else]]`, `[[elsif]]`, or `[[end]]`, `[[elsif]]` after `[[else]]`, a second `[[else]]`, and an unterminated `"""` are errors (`loops.ts:214`). The duplicate else is ignored; the first else is kept.
+
+## Decided rules
+
+These are the rules. The status line is what `main` still does.
+
+### (a) A literal `[[`
+
+`\[[` emits `[[`. A backslash anywhere else stays in the source.
+
+Status: not yet implemented on main (current: no escape; a well-formed call always expands, and a `[[` that `readCall` rejects is copied, `templates.ts:975`). JSON hides `[[` with a private marker and restores it after expansion (`json-vars.ts:156`); that is not source syntax.
+
+### (b) `#` comments
+
+`#` comments are inert everywhere. `#>` (the first non-space after `#` is `>`) marks a live comment in a loop body or a template body. A trailing ` #>` on a code line is live. A trailing `#` is not. Newline flattening stays for live comments.
+
+Status: not yet implemented on main (current: `#` inside a loop or template body is live, including a trailing `#` on a code line, `templates.ts:375` and `templates.ts:889`; elsewhere `#` is inert, `templates.ts:220`).
+
+### (c) Colors in `[[if]]`
+
+`==` and `!=` treat a CSS color name or a `#hex` string as a color and compare canonical hex. `===` and `!==` stay strict. A missing variable stays undefined.
+
+Status: not yet implemented on main (current: `==` between a color and a string is false, `evaluate.ts:774`; a bare name in `[[if]]` is already a variable, `templates.ts:742`, and a missing name is already undefined).
+
+### (d) Positional parameters
+
+`[[1.name]]` reads positional parameter 1, then `.name`. `[[if]]` and `[[for]]` headers use names only. They have no positional syntax.
+
+Status: not yet implemented on main (current: a path must start with an identifier, `data.ts:9`, so `[[1.name]]` is copied unchanged, `templates.ts:1267`). Headers already use names only (`loops.ts:227`).
+
+### (e) Bare names
+
+Three contexts stay. `[[name]]` is a loop binding, a parameter, or a template, never a var (`templates.ts:527`). In `|calc`, a bare name is a CSS color and `${name}` is a var (`evaluate.ts:925`). In `[[if]]`, a bare name is a var or binding. `parseLiteral` does not turn a CSS color name in var text into a color. Only `#hex` and color functions are colors. `"red"` stays a string.
+
+Status: not yet implemented on main (current: `parseLiteral` turns a CSS color name in var text into a color, `evaluate.ts:1234`). The three contexts already match.
+
+### (f) `"""` block comments
+
+Block comments stay in the grammar as comments (issue #71). Holes inside them keep expanding in loop and template bodies. A substituted value that contains `"""` is escaped so it cannot terminate the comment. An unterminated `"""` is an error.
+
+Status: not yet implemented on main (current: holes inside `"""` do expand, because the expander pairs quotes on one line and never sees the block, `templates.ts:1211` and `comments.test.ts:66`; a substituted `"""` is not escaped, and an unterminated block is not an error). The diagram parser already skips a closed block (`compiler.ts:312`).
+
+### (g) One var table
+
+After holes in `vars` are expanded, the var table is rebuilt and used for both `[[if]]` and `${}`, so both see one value.
+
+Status: not yet implemented on main (current: expansion builds vars from the source before templates run, `templates.ts:127`, and the first template call freezes the lookup offset at the call site, `templates.ts:360`; `|calc` then reads the emitted text, `compiler.ts:1727`).

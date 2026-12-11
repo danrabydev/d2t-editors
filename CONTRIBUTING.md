@@ -20,7 +20,7 @@ The extension guide (`editors/vscode/README.md`) is the user-facing page. Keep c
 npm run cheatsheet:pdf
 ```
 
-That writes `docs/d2t-cheatsheet.pdf`. It needs Chrome (`D2T_CHROME`, or `google-chrome` on `PATH`), the same browser the preview page tests use. `npm test` fails if that PDF is missing or is not one or two pages. CLI flags, including `--layout` (`dagre`, `elk`, or `tala`), are in the repository README.
+That writes `docs/d2t-cheatsheet.pdf`. It needs Chrome (`D2T_CHROME`, or `google-chrome` on `PATH`), the same browser the preview page tests use. `npm test` fails if that PDF is missing or is not one or two pages. CLI flags, including `--layout` (`dagre`, `elk`, or `tala`), are in the repository README. A behavior change must update [docs/SPEC.md](docs/SPEC.md) in the same change.
 
 `npm run demo:gif` rebuilds `docs/d2t-demo.gif` from `scripts/demo/scenes/`. It needs `d2` 0.11.0 (`D2_BIN`, or `.tools/d2`, the same binary the tests use), Chrome, and `ffmpeg`. Those are optional local tools. The script does not install npm packages. The extension README points at that file with a relative path, so it does not name a version. `pack.mjs` rewrites the image to `https://raw.githubusercontent.com/danrabydev/d2t-editors/v<version>/docs/d2t-demo.gif` from the version in `package.json`. The repository README uses the `main` raw URL.
 
