@@ -164,6 +164,6 @@ export async function formatWithD2Async(
   return { ok: true, text };
 }
 
-function atTop(message: string, severity: "error" | "warning" = "error"): Diagnostic {
-  return { severity, message, line: 1, column: 1, offset: 0, length: 1 };
+function atTop(message: string, severity: "error" | "warning" = "error", code = "D2T121"): Diagnostic {
+  return { severity, code, message, line: 1, column: 1, offset: 0, length: 1 };
 }

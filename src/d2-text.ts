@@ -4,7 +4,7 @@
  * Template calls are masked first, the same way `d2 fmt` is called.
  */
 
-import type { Diagnostic } from "./compiler.ts";
+import { attachCodes, type Diagnostic } from "./compiler.ts";
 import type { WasmD2, WasmFiles } from "./render-wasm.ts";
 import { diagramFiles } from "./render-wasm.ts";
 import { maskTemplateCalls, unmaskTemplateCalls } from "./templates.ts";
@@ -24,19 +24,20 @@ export async function formatWithEngine(engine: WasmD2, source: string): Promise<
 }
 
 export function diagnosticsFromReport(report: { diagnostics?: { severity?: string; message?: string; line?: number; column?: number }[] } | undefined): Diagnostic[] {
-  return (report?.diagnostics ?? []).map((item) => {
+  return attachCodes((report?.diagnostics ?? []).map((item) => {
     const line = item.line ?? 1;
     const column = item.column ?? 1;
     const severity = item.severity === "warning" ? "warning" : "error";
     return {
       severity,
+      code: "D2T121",
       message: `d2: generated ${line}:${column}: ${item.message ?? "invalid diagram"}`,
       line: 1,
       column: 1,
       offset: 0,
       length: 1,
     };
-  });
+  }));
 }
 
 /** Virtual files for validate or render. The host read is synchronous. */

@@ -1,4 +1,4 @@
-import type { CompileResult, Diagnostic } from "./compiler.ts";
+import { attachCodes, type CompileResult, type Diagnostic } from "./compiler.ts";
 import { isReadSuspend } from "./read-suspend.ts";
 import { loadImports, parseD2, resolveImportPath, type Board, type BoardModel } from "./d2-board.ts";
 import { readReasonText, readResolved, withinRoots, type Host } from "./host.ts";
@@ -78,10 +78,10 @@ export function styledResult(result: CompileResult, input: StylePassInput = {}):
     return {
       ...result,
       ok: false,
-      diagnostics: [...result.diagnostics, issue("error", `stylesheet: ${message}`, 1, 1)],
+      diagnostics: attachCodes([...result.diagnostics, issue("error", `stylesheet: ${message}`, 1, 1)]),
     };
   }
-  const diagnostics = [...result.diagnostics, ...out.diagnostics];
+  const diagnostics = attachCodes([...result.diagnostics, ...out.diagnostics]);
   const ok = result.ok && !out.diagnostics.some((item) => item.severity === "error");
   const dependencies = unique([...(result.dependencies ?? result.imports), ...result.imports, ...out.stylesheets]);
   const sameDeps = sameList(result.dependencies ?? result.imports, dependencies);
@@ -680,6 +680,6 @@ function ruleIssue(rule: StyleRule): Diagnostic {
   return issue("error", `stylesheet: ${where}${rule.error}`, rule.origin === "file" ? (rule.line ?? 1) : 1, rule.origin === "file" ? (rule.column ?? 1) : 1);
 }
 
-function issue(severity: Diagnostic["severity"], message: string, line: number, column: number): Diagnostic {
-  return { severity, message, line, column, offset: 0, length: 1 };
+function issue(severity: Diagnostic["severity"], message: string, line: number, column: number, code = "D2T120"): Diagnostic {
+  return { severity, code, message, line, column, offset: 0, length: 1 };
 }

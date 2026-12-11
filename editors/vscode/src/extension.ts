@@ -458,6 +458,7 @@ function toDiagnostic(d: {
   length: number;
   message: string;
   severity: string;
+  code?: string;
   related?: { message: string; file?: string; line: number; column: number; length: number }[];
 }): vscode.Diagnostic {
   const start = new vscode.Position(Math.max(0, d.line - 1), Math.max(0, d.column - 1));
@@ -467,6 +468,7 @@ function toDiagnostic(d: {
     formatDiagnostic(d as Parameters<typeof formatDiagnostic>[0]),
     d.severity === "error" ? vscode.DiagnosticSeverity.Error : vscode.DiagnosticSeverity.Warning,
   );
+  if (d.code) diag.code = d.code;
   const related = (d.related ?? []).filter((item) => item.file);
   if (related.length) {
     diag.relatedInformation = related.map((item) => {

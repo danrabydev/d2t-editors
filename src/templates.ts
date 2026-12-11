@@ -410,7 +410,7 @@ export function expandTemplates(source: string, foreign: ForeignTemplate[] = [])
     state.budget.bytes += chunk.length;
     if (state.budget.bytes > MAX_LOOP_BYTES && !state.budget.byteError) {
       state.budget.byteError = true;
-      diagnostics.push(errorAt(source, orig < 0 ? 0 : orig, 1, `Expanded output exceeds ${MAX_LOOP_BYTES} bytes`));
+      diagnostics.push(errorAt(source, orig < 0 ? 0 : orig, 1, `Expanded output exceeds ${MAX_LOOP_BYTES} bytes`, "D2T003"));
     }
   };
   const trimEmitted = (n: number) => {
@@ -456,7 +456,7 @@ export function expandTemplates(source: string, foreign: ForeignTemplate[] = [])
     if (block > i) {
       if (blockTag(source, i) === "calc") {
         if (!calcClosed(source, i, block)) {
-          diagnostics.push(errorAt(source, i, Math.max(1, block - i), unterminatedCalc(source, i)));
+          diagnostics.push(errorAt(source, i, Math.max(1, block - i), unterminatedCalc(source, i), "D2T022"));
         }
         const piece = expandCalcBlock(source, i, block, (n) => n, (call) =>
           release(applyCall(call, (n) => n, [], source, found.templates, diagnostics, [], 0, evalExpr, null, state), source, call.nameAt, diagnostics),
@@ -469,7 +469,7 @@ export function expandTemplates(source: string, foreign: ForeignTemplate[] = [])
     if (source.startsWith('"""', i)) {
       const taken = takeBlockComment(source, i, (n) => n, (call) =>
         release(applyCall(call, (n) => n, [], source, found.templates, diagnostics, [], 0, evalExpr, null, state), source, call.nameAt, diagnostics),
-        (offset, length, message) => diagnostics.push(errorAt(source, offset, length, message)),
+        (offset, length, message) => diagnostics.push(errorAt(source, offset, length, message, "D2T034")),
       );
       pushPiece(taken.piece, i);
       i = taken.end;
@@ -529,7 +529,7 @@ export function expandTemplates(source: string, foreign: ForeignTemplate[] = [])
     }
     const stray = strayControl(source, i);
     if (stray) {
-      diagnostics.push(errorAt(source, i, Math.max(1, stray.end - i), stray.message));
+      diagnostics.push(errorAt(source, i, Math.max(1, stray.end - i), stray.message, stray.code));
       i = stray.end;
       continue;
     }
@@ -601,18 +601,18 @@ function render(
 ): Piece {
   const tpl = templates.get(name);
   if (!tpl) {
-    diagnostics.push(errorAt(source, at, Math.max(1, name.length), `Unknown template "${name}"`));
+    diagnostics.push(errorAt(source, at, Math.max(1, name.length), `Unknown template "${name}"`, "D2T040"));
     return { text: "", origin: [] };
   }
   if (depth > MAX_DEPTH || stack.slice(0, -1).includes(name)) {
-    diagnostics.push(errorAt(source, at, name.length, `Template cycle: ${stack.join(" -> ")}`));
+    diagnostics.push(errorAt(source, at, name.length, `Template cycle: ${stack.join(" -> ")}`, "D2T041"));
     return { text: "", origin: [] };
   }
   state.budget.expansions++;
   if (state.budget.expansions > MAX_LOOP_EXPANSIONS) {
     if (!state.budget.expansionError) {
       state.budget.expansionError = true;
-      diagnostics.push(errorAt(source, at, name.length, `Expansions exceed ${MAX_LOOP_EXPANSIONS}`));
+      diagnostics.push(errorAt(source, at, name.length, `Expansions exceed ${MAX_LOOP_EXPANSIONS}`, "D2T005"));
     }
     return { text: "", origin: [] };
   }
@@ -660,7 +660,7 @@ function render(
       if (blockTag(body, i) === "calc") {
         if (!calcClosed(body, i, block)) {
           const at = map(i);
-          diagnostics.push(errorAt(source, at < 0 ? 0 : at, Math.max(1, block - i), unterminatedCalc(body, i)));
+          diagnostics.push(errorAt(source, at < 0 ? 0 : at, Math.max(1, block - i), unterminatedCalc(body, i), "D2T022"));
         }
         const piece = expandCalcBlock(body, i, block, map, (call) => {
           const at = map(call.nameAt);
@@ -682,7 +682,7 @@ function render(
       const taken = takeBlockComment(body, i, map, (call) => {
         const at = map(call.nameAt);
         return release(applyCall(call, map, params, source, templates, diagnostics, stack, depth, evalExpr, tpl.params, state), source, at < 0 ? 0 : at, diagnostics);
-      }, (offset, length, message) => diagnostics.push(errorAt(source, offset, length, message)));
+      }, (offset, length, message) => diagnostics.push(errorAt(source, offset, length, message, "D2T034")));
       pushPiece(taken.piece, map(i));
       i = taken.end;
       continue;
@@ -774,6 +774,7 @@ function render(
         atEnd < 0 ? 0 : atEnd,
         Math.max(1, stray.end - i),
         stray.message,
+        stray.code,
       );
       i = stray.end;
       continue;
@@ -847,14 +848,14 @@ function applyCall(
     const hole = holeOf(call.name, enclosing);
     if (hole === "unknown") {
       const owner = stack[stack.length - 1] ?? "";
-      diagnostics.push(errorAt(source, at < 0 ? 0 : at, call.name.length, `Unknown parameter [[${call.name}]] in "${owner}"`));
+      diagnostics.push(errorAt(source, at < 0 ? 0 : at, call.name.length, `Unknown parameter [[${call.name}]] in "${owner}"`, "D2T042"));
       return { text: "", origin: [] };
     }
     if (hole) {
       const given = params[hole.index - 1];
       if (given) return stamp(markHole(given), call.name);
       if (hole.defaultText !== undefined) return stamp(markHole(defaultPiece(hole)), call.name);
-      diagnostics.push(errorAt(source, at < 0 ? 0 : at, call.name.length, `Missing parameter [[${hole.name}]]`));
+      diagnostics.push(errorAt(source, at < 0 ? 0 : at, call.name.length, `Missing parameter [[${hole.name}]]`, "D2T043"));
       return { text: "", origin: [] };
     }
   }
@@ -862,14 +863,14 @@ function applyCall(
     const n = Number(call.name);
     const param = params[n - 1];
     if (!param) {
-      diagnostics.push(errorAt(source, at < 0 ? 0 : at, call.name.length, `Missing parameter [[${call.name}]]`));
+      diagnostics.push(errorAt(source, at < 0 ? 0 : at, call.name.length, `Missing parameter [[${call.name}]]`, "D2T043"));
       return { text: "", origin: [] };
     }
     return stamp(markHole(param), call.name);
   }
   const target = templates.get(call.name);
   const bound = bindArguments(call.args ?? [], target?.params ?? null, call.name, (arg, message) => {
-    diagnostics.push(errorAt(source, map(arg.label ? arg.labelAt : arg.at), Math.max(1, (arg.label ?? arg.text).length), message));
+    diagnostics.push(errorAt(source, map(arg.label ? arg.labelAt : arg.at), Math.max(1, (arg.label ?? arg.text).length), message, "D2T042"));
   });
   const args: Piece[] = [];
   const seen = new Set<number>();
@@ -877,7 +878,7 @@ function applyCall(
     const piece = materialize(arg, map, params, source, templates, diagnostics, stack, depth, evalExpr, enclosing, state);
     if (seen.has(arg.index)) {
       const label = arg.label ?? String(arg.index);
-      diagnostics.push(errorAt(source, map(arg.at), Math.max(1, arg.text.length), `Duplicate template argument [[${label}]]`));
+      diagnostics.push(errorAt(source, map(arg.at), Math.max(1, arg.text.length), `Duplicate template argument [[${label}]]`, "D2T044"));
     }
     seen.add(arg.index);
     args[arg.index - 1] = piece;
@@ -897,24 +898,24 @@ function pathHole(
 ): Piece {
   const segments = pathSegments(path);
   if (segments.length > MAX_PATH_DEPTH) {
-    diagnostics.push(errorAt(source, reportAt, path.length, `Path [[${path}]] exceeds ${MAX_PATH_DEPTH}`));
+    diagnostics.push(errorAt(source, reportAt, path.length, `Path [[${path}]] exceeds ${MAX_PATH_DEPTH}`, "D2T011"));
     return { text: "", origin: [] };
   }
   const root = structuredRoot(segments[0] ?? "", enclosing, params, state, reportAt);
   if (!root) {
-    diagnostics.push(errorAt(source, reportAt, path.length, `Unknown key [[${path}]]`));
+    diagnostics.push(errorAt(source, reportAt, path.length, `Unknown key [[${path}]]`, "D2T060"));
     return { text: "", origin: [] };
   }
   try {
     const value = descend(root, segments, "error");
     if (!value) {
-      diagnostics.push(errorAt(source, reportAt, path.length, `Unknown key [[${path}]]`));
+      diagnostics.push(errorAt(source, reportAt, path.length, `Unknown key [[${path}]]`, "D2T060"));
       return { text: "", origin: [] };
     }
     return dataPiece(value, path, reportAt);
   } catch (err) {
     if (!(err instanceof DataPathError)) throw err;
-    diagnostics.push(errorAt(source, reportAt, path.length, err.message));
+    diagnostics.push(errorAt(source, reportAt, path.length, err.message, err.code));
     return { text: "", origin: [] };
   }
 }
@@ -975,7 +976,7 @@ function release(piece: Piece, file: string, at: number, diagnostics: Diagnostic
   if (piece.data?.type !== "map" && piece.data?.type !== "array") return piece;
   const label = piece.path ?? "value";
   const article = piece.data.type === "array" ? "an" : "a";
-  diagnostics.push(errorAt(file, at < 0 ? 0 : at, Math.max(1, label.length), `[[${label}]] is ${article} ${piece.data.type}`));
+  diagnostics.push(errorAt(file, at < 0 ? 0 : at, Math.max(1, label.length), `[[${label}]] is ${article} ${piece.data.type}`, "D2T049"));
   return { text: "", origin: [] };
 }
 
@@ -1005,11 +1006,11 @@ interface WalkEnv {
   expandComments?: boolean;
 }
 
-function reportOnce(env: WalkEnv, offset: number, length: number, message: string) {
+function reportOnce(env: WalkEnv, offset: number, length: number, message: string, code: string) {
   const key = `${offset}\0${message}`;
   if (env.state.budget.seen.has(key)) return;
   env.state.budget.seen.add(key);
-  env.diagnostics.push(errorAt(env.file, offset, length, message));
+  env.diagnostics.push(errorAt(env.file, offset, length, message, code));
 }
 
 function expandIf(text: string, at: number, map: (index: number) => number, env: WalkEnv): Piece {
@@ -1017,23 +1018,23 @@ function expandIf(text: string, at: number, map: (index: number) => number, env:
   const where = map(at);
   const reportAt = where < 0 ? 0 : where;
   if (!form) {
-    reportOnce(env, reportAt, 4, "Unclosed [[if]]");
+    reportOnce(env, reportAt, 4, "Unclosed [[if]]", "D2T035");
     return { text: "", origin: [] };
   }
   const headerEnd = map(form.branches[0]?.bodyStart ?? at + 4);
   if (reportAt >= 0 && headerEnd > reportAt) env.state.headers.push({ start: reportAt, end: headerEnd });
   for (const err of form.errors) {
     const atErr = map(err.at);
-    reportOnce(env, atErr < 0 ? 0 : atErr, err.length, err.message);
+    reportOnce(env, atErr < 0 ? 0 : atErr, err.length, err.message, err.code);
   }
   if (env.depth + 1 > MAX_DEPTH) {
-    reportOnce(env, reportAt, 4, `Template and loop nesting exceeds ${MAX_DEPTH}`);
+    reportOnce(env, reportAt, 4, `Template and loop nesting exceeds ${MAX_DEPTH}`, "D2T007");
     return { text: "", origin: [] };
   }
   if (env.state.budget.expansions >= MAX_LOOP_EXPANSIONS) {
     if (!env.state.budget.expansionError) {
       env.state.budget.expansionError = true;
-      reportOnce(env, reportAt, 4, `Expansions exceed ${MAX_LOOP_EXPANSIONS}`);
+      reportOnce(env, reportAt, 4, `Expansions exceed ${MAX_LOOP_EXPANSIONS}`, "D2T005");
     }
     return { text: "", origin: [] };
   }
@@ -1055,11 +1056,11 @@ function conditionTrue(branch: IfBranch, env: WalkEnv, map: (index: number) => n
   const at = map(branch.at);
   const reportAt = at < 0 ? 0 : at;
   if (!cond) {
-    reportOnce(env, reportAt, 4, "Bad condition: empty expression");
+    reportOnce(env, reportAt, 4, "Bad condition: empty expression", "D2T326");
     return false;
   }
   if (cond.length > MAX_CALC_CHARS) {
-    reportOnce(env, reportAt, cond.length, `Bad condition: expression exceeds ${MAX_CALC_CHARS} characters`);
+    reportOnce(env, reportAt, cond.length, `Bad condition: expression exceeds ${MAX_CALC_CHARS} characters`, "D2T012");
     return false;
   }
   try {
@@ -1067,7 +1068,7 @@ function conditionTrue(branch: IfBranch, env: WalkEnv, map: (index: number) => n
   } catch (err) {
     if (!(err instanceof CalcError)) throw err;
     const pos = map(branch.at + err.offset);
-    reportOnce(env, pos < 0 ? 0 : pos, err.length, `Bad condition: ${err.message}`);
+    reportOnce(env, pos < 0 ? 0 : pos, err.length, `Bad condition: ${err.message}`, err.code);
     return false;
   }
 }
@@ -1080,7 +1081,7 @@ function conditionScope(env: WalkEnv, at: number): CalcScope {
       try {
         const segments = pathSegments(name);
         if (segments.length > MAX_PATH_DEPTH) {
-          throw new CalcError(`Path [[${name}]] exceeds ${MAX_PATH_DEPTH}`);
+          throw new CalcError(`Path [[${name}]] exceeds ${MAX_PATH_DEPTH}`, 1, 1, 0, 1, "D2T011");
         }
         const root = structuredRoot(segments[0] ?? "", env.enclosing, env.params, env.state, varsAt);
         if (root) {
@@ -1096,8 +1097,8 @@ function conditionScope(env: WalkEnv, at: number): CalcScope {
         if (segments.length === 1) return vars?.get(name);
         return undefined;
       } catch (err) {
-        if (err instanceof DataPathError) throw new CalcError(err.message);
-        if (err instanceof CalcError) throw new CalcError(err.message);
+        if (err instanceof DataPathError) throw new CalcError(err.message, 1, 1, 0, 1, err.code);
+        if (err instanceof CalcError) throw err;
         throw err;
       }
     },
@@ -1109,17 +1110,17 @@ function expandFor(text: string, at: number, map: (index: number) => number, env
   const where = map(at);
   const reportAt = where < 0 ? 0 : where;
   if (!loop) {
-    env.diagnostics.push(errorAt(env.file, reportAt, 5, "Unclosed [[for]]"));
+    env.diagnostics.push(errorAt(env.file, reportAt, 5, "Unclosed [[for]]", "D2T028"));
     return { text: "", origin: [] };
   }
   if (env.state.budget.nestError) return { text: "", origin: [] };
   if (env.state.loopDepth >= MAX_LOOP_NEST) {
     env.state.budget.nestError = true;
-    env.diagnostics.push(errorAt(env.file, reportAt, loop.bodyStart - at, `Loop nesting exceeds ${MAX_LOOP_NEST}`));
+    env.diagnostics.push(errorAt(env.file, reportAt, loop.bodyStart - at, `Loop nesting exceeds ${MAX_LOOP_NEST}`, "D2T006"));
     return { text: "", origin: [] };
   }
   if (env.depth + 1 > MAX_DEPTH) {
-    env.diagnostics.push(errorAt(env.file, reportAt, loop.bodyStart - at, `Template and loop nesting exceeds ${MAX_DEPTH}`));
+    env.diagnostics.push(errorAt(env.file, reportAt, loop.bodyStart - at, `Template and loop nesting exceeds ${MAX_DEPTH}`, "D2T007"));
     return { text: "", origin: [] };
   }
   const items = loopItems(text, loop, map, env);
@@ -1137,7 +1138,7 @@ function expandFor(text: string, at: number, map: (index: number) => number, env
     });
   }
   if (items.length > MAX_LOOP_ITERS) {
-    env.diagnostics.push(errorAt(env.file, reportAt, loop.bodyStart - at, `Loop exceeds ${MAX_LOOP_ITERS} iterations`));
+    env.diagnostics.push(errorAt(env.file, reportAt, loop.bodyStart - at, `Loop exceeds ${MAX_LOOP_ITERS} iterations`, "D2T008"));
     return { text: "", origin: [] };
   }
   const parts: string[] = [];
@@ -1149,7 +1150,7 @@ function expandFor(text: string, at: number, map: (index: number) => number, env
       if (env.state.budget.expansions >= MAX_LOOP_EXPANSIONS) {
         if (!env.state.budget.expansionError) {
           env.state.budget.expansionError = true;
-          env.diagnostics.push(errorAt(env.file, reportAt, loop.bodyStart - at, `Expansions exceed ${MAX_LOOP_EXPANSIONS}`));
+          env.diagnostics.push(errorAt(env.file, reportAt, loop.bodyStart - at, `Expansions exceed ${MAX_LOOP_EXPANSIONS}`, "D2T005"));
         }
         break;
       }
@@ -1169,7 +1170,7 @@ function expandFor(text: string, at: number, map: (index: number) => number, env
       if (env.state.budget.bytes + produced + piece.text.length > MAX_LOOP_BYTES) {
         if (!env.state.budget.byteError) {
           env.state.budget.byteError = true;
-          env.diagnostics.push(errorAt(env.file, reportAt, loop.bodyStart - at, `Expanded output exceeds ${MAX_LOOP_BYTES} bytes`));
+          env.diagnostics.push(errorAt(env.file, reportAt, loop.bodyStart - at, `Expanded output exceeds ${MAX_LOOP_BYTES} bytes`, "D2T003"));
         }
         break;
       }
@@ -1191,17 +1192,17 @@ function loopItems(text: string, loop: LoopForm, map: (index: number) => number,
     try {
       const value = resolveLoopSource(loop.variable, env, reportAt);
       if (!value) {
-        env.diagnostics.push(errorAt(env.file, reportAt, headerLen, `Unknown loop variable [[${loop.variable}]]`));
+        env.diagnostics.push(errorAt(env.file, reportAt, headerLen, `Unknown loop variable [[${loop.variable}]]`, "D2T061"));
         return null;
       }
       if (value.type !== "array") {
-        env.diagnostics.push(errorAt(env.file, reportAt, headerLen, `Loop variable [[${loop.variable}]] is not an array`));
+        env.diagnostics.push(errorAt(env.file, reportAt, headerLen, `Loop variable [[${loop.variable}]] is not an array`, "D2T062"));
         return null;
       }
       return value.items;
     } catch (err) {
       if (!(err instanceof DataPathError)) throw err;
-      env.diagnostics.push(errorAt(env.file, reportAt, headerLen, err.message));
+      env.diagnostics.push(errorAt(env.file, reportAt, headerLen, err.message, err.code));
       return null;
     }
   }
@@ -1210,7 +1211,7 @@ function loopItems(text: string, loop: LoopForm, map: (index: number) => number,
 
 function resolveLoopSource(path: string, env: WalkEnv, at: number): DataValue | undefined {
   const segments = pathSegments(path);
-  if (segments.length > MAX_PATH_DEPTH) throw new DataPathError(`Path [[${path}]] exceeds ${MAX_PATH_DEPTH}`);
+  if (segments.length > MAX_PATH_DEPTH) throw new DataPathError(`Path [[${path}]] exceeds ${MAX_PATH_DEPTH}`, "D2T011");
   const root = structuredRoot(segments[0] ?? "", env.enclosing, env.params, env.state, at);
   if (!root) return undefined;
   return descend(root, segments, "error");
@@ -1237,7 +1238,7 @@ function walkRange(text: string, from: number, to: number, map: (index: number) 
       if (blockTag(text, i) === "calc") {
         if (!calcClosed(text, i, block)) {
           const at = map(i);
-          env.diagnostics.push(errorAt(env.file, at < 0 ? 0 : at, Math.max(1, block - i), unterminatedCalc(text, i)));
+          env.diagnostics.push(errorAt(env.file, at < 0 ? 0 : at, Math.max(1, block - i), unterminatedCalc(text, i), "D2T022"));
         }
         const piece = expandCalcBlock(text, i, block, map, (call) => {
           const at = map(call.nameAt);
@@ -1269,7 +1270,7 @@ function walkRange(text: string, from: number, to: number, map: (index: number) 
           at < 0 ? 0 : at,
           env.diagnostics,
         );
-      }, (offset, length, message) => env.diagnostics.push(errorAt(env.file, offset, length, message)));
+      }, (offset, length, message) => env.diagnostics.push(errorAt(env.file, offset, length, message, "D2T034")));
       if (taken.end > to) break;
       pushPiece(taken.piece, map(i));
       i = taken.end;
@@ -1329,7 +1330,7 @@ function walkRange(text: string, from: number, to: number, map: (index: number) 
     const stray = strayControl(text, i);
     if (stray && stray.end <= to) {
       const atEnd = map(i);
-      reportOnce(env, atEnd < 0 ? 0 : atEnd, Math.max(1, stray.end - i), stray.message);
+      reportOnce(env, atEnd < 0 ? 0 : atEnd, Math.max(1, stray.end - i), stray.message, stray.code);
       i = stray.end;
       continue;
     }
@@ -1951,7 +1952,7 @@ function chargeCommentSub(
   if (state.budget.expansionError) return false;
   if (state.budget.expansions >= MAX_LOOP_EXPANSIONS) {
     state.budget.expansionError = true;
-    diagnostics.push(errorAt(file, at, length, `Expansions exceed ${MAX_LOOP_EXPANSIONS}`));
+    diagnostics.push(errorAt(file, at, length, `Expansions exceed ${MAX_LOOP_EXPANSIONS}`, "D2T005"));
     return false;
   }
   state.budget.expansions++;
@@ -2251,7 +2252,7 @@ function readTemplates(
     if (source[i] !== "{") continue;
     const bodyEnd = matchBrace(source, i);
     if (templates.has(key.name)) {
-      diagnostics.push(errorAt(source, nameAt, key.name.length, `Duplicate template "${key.name}"`));
+      diagnostics.push(errorAt(source, nameAt, key.name.length, `Duplicate template "${key.name}"`, "D2T045"));
     } else {
       const body = takeBody(source, i + 1, bodyEnd - 1);
       templates.set(key.name, {
@@ -2424,7 +2425,7 @@ function readSignature(
     if (source[i] === ")") return finish(i + 1);
     const id = readIdentAt(source, i);
     if (!id) {
-      diagnostics.push(errorAt(source, Math.min(i, source.length - 1), 1, `Invalid template signature for "${template}"`));
+      diagnostics.push(errorAt(source, Math.min(i, source.length - 1), 1, `Invalid template signature for "${template}"`, "D2T046"));
       const close = source.indexOf(")", i);
       return finish(close < 0 ? i : close + 1);
     }
@@ -2434,7 +2435,7 @@ function readSignature(
     if (source[i] === "=") {
       i = skipHspace(source, i + 1);
       const value = readDefault(source, i);
-      if (!value) diagnostics.push(errorAt(source, i, 1, `Parameter "${id.name}" needs a default value`));
+      if (!value) diagnostics.push(errorAt(source, i, 1, `Parameter "${id.name}" needs a default value`, "D2T047"));
       else {
         defaultText = value.text;
         defaultAt = value.at;
@@ -2442,7 +2443,7 @@ function readSignature(
       }
     }
     if (seen.has(id.name)) {
-      diagnostics.push(errorAt(source, id.end - id.name.length, id.name.length, `Duplicate parameter "${id.name}" in "${template}"`));
+      diagnostics.push(errorAt(source, id.end - id.name.length, id.name.length, `Duplicate parameter "${id.name}" in "${template}"`, "D2T048"));
     } else {
       seen.add(id.name);
       params.push({ name: id.name, index: params.length + 1, defaultText, defaultAt });
@@ -2452,11 +2453,11 @@ function readSignature(
       continue;
     }
     if (source[i] === ")") return finish(i + 1);
-    diagnostics.push(errorAt(source, i, 1, `Invalid template signature for "${template}"`));
+    diagnostics.push(errorAt(source, i, 1, `Invalid template signature for "${template}"`, "D2T046"));
     const close = source.indexOf(")", i);
     return finish(close < 0 ? i : close + 1);
   }
-  diagnostics.push(errorAt(source, open, 1, `Invalid template signature for "${template}"`));
+  diagnostics.push(errorAt(source, open, 1, `Invalid template signature for "${template}"`, "D2T046"));
   return finish(i);
 }
 
@@ -2556,9 +2557,9 @@ function collapseLoopDiagnostics(
   return out;
 }
 
-function errorAt(source: string, offset: number, length: number, message: string): Diagnostic {
+function errorAt(source: string, offset: number, length: number, message: string, code: string): Diagnostic {
   const p = locate(source, offset);
-  return { severity: "error", message, line: p.line, column: p.column, offset, length };
+  return { severity: "error", code, message, line: p.line, column: p.column, offset, length };
 }
 
 export function locate(source: string, offset: number): { line: number; column: number } {

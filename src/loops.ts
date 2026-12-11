@@ -129,7 +129,7 @@ export interface IfForm {
   at: number;
   branches: IfBranch[];
   end: number;
-  errors: { at: number; length: number; message: string }[];
+  errors: { at: number; length: number; message: string; code: string }[];
 }
 
 /** `[[if cond]]` through its matching `[[end]]`. Null when the header or the end is missing. */
@@ -172,7 +172,7 @@ export function readIf(source: string, at: number): IfForm | null {
     }
     if (depth === 1 && isElsifKeyword(source, j)) {
       pushBranch(j);
-      if (sawElse) errors.push({ at: j, length: 7, message: "[[elsif]] after [[else]]" });
+      if (sawElse) errors.push({ at: j, length: 7, code: "D2T029", message: "[[elsif]] after [[else]]" });
       const next = readBracketExpr(source, skipHspace(source, j + 7));
       if (!next) return null;
       cond = next.expr;
@@ -186,7 +186,7 @@ export function readIf(source: string, at: number): IfForm | null {
       pushBranch(j);
       const close = closeBare(source, j, 6);
       if (close < 0) return null;
-      if (sawElse) errors.push({ at: j, length: close - j, message: "duplicate [[else]]" });
+      if (sawElse) errors.push({ at: j, length: close - j, code: "D2T030", message: "duplicate [[else]]" });
       branchLive = !sawElse;
       sawElse = true;
       cond = null;
@@ -211,16 +211,16 @@ export function readIf(source: string, at: number): IfForm | null {
 }
 
 /** A marker that is not the closer of the `[[if]]` or `[[for]]` currently being expanded. */
-export function strayControl(source: string, at: number): { message: string; end: number } | null {
+export function strayControl(source: string, at: number): { message: string; end: number; code: string } | null {
   if (isElsifKeyword(source, at)) {
     const expr = readBracketExpr(source, skipHspace(source, at + 7));
-    return { message: "Stray [[elsif]]", end: expr ? expr.end : at + 7 };
+    return { code: "D2T031", message: "Stray [[elsif]]", end: expr ? expr.end : at + 7 };
   }
   if (isElseKeyword(source, at)) {
     const end = closeBare(source, at, 6);
-    return { message: "Stray [[else]]", end: end < 0 ? at + 6 : end };
+    return { code: "D2T032", message: "Stray [[else]]", end: end < 0 ? at + 6 : end };
   }
-  if (isEndKeyword(source, at)) return { message: "Stray [[end]]", end: endKeywordEnd(source, at) };
+  if (isEndKeyword(source, at)) return { code: "D2T033", message: "Stray [[end]]", end: endKeywordEnd(source, at) };
   return null;
 }
 

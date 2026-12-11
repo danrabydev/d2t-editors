@@ -73,9 +73,9 @@ const INTEGER_FIELDS = new Set([
   "vertical-gap",
 ]);
 
-function failAt(src: string, offset: number, length: number, message: string): never {
+function failAt(src: string, offset: number, length: number, code: string, message: string): never {
   const at = offsetToLine(src, offset);
-  throw new CalcError(message, at.line, at.column, offset, Math.max(1, length));
+  throw new CalcError(message, at.line, at.column, offset, Math.max(1, length), code);
 }
 
 /** Same block-string shape the compiler accepts, including a same-line closer. */
@@ -540,6 +540,7 @@ class Cursor {
     if (block.tag !== "calc" || !block.closed) return;
     if (this.importBefore(block.start)) {
       this.hints.push({
+        code: "D2T327",
         message: "a |calc block cannot be an import path",
         offset: block.start,
         length: Math.max(1, block.end - block.start),
@@ -548,11 +549,11 @@ class Cursor {
     }
     const rawInner = this.s.slice(block.contentStart, block.contentEnd);
     if (rawInner.length > MAX_CALC_CHARS) {
-      failAt(this.s, block.contentStart, rawInner.length, `expression exceeds ${MAX_CALC_CHARS} characters`);
+      failAt(this.s, block.contentStart, rawInner.length, "D2T012", `expression exceeds ${MAX_CALC_CHARS} characters`);
     }
     const lead = rawInner.length - rawInner.trimStart().length;
     const expr = rawInner.trim();
-    if (!expr) failAt(this.s, block.start, block.end - block.start, "empty calc expression");
+    if (!expr) failAt(this.s, block.start, block.end - block.start, "D2T301", "empty calc expression");
     this.frees.push({
       start: block.start,
       end: block.end,
@@ -566,11 +567,11 @@ class Cursor {
   defineCalc(container: Container, name: string, block: BlockHit) {
     const rawInner = this.s.slice(block.contentStart, block.contentEnd);
     if (rawInner.length > MAX_CALC_CHARS) {
-      failAt(this.s, block.contentStart, rawInner.length, `expression exceeds ${MAX_CALC_CHARS} characters`);
+      failAt(this.s, block.contentStart, rawInner.length, "D2T012", `expression exceeds ${MAX_CALC_CHARS} characters`);
     }
     const lead = rawInner.length - rawInner.trimStart().length;
     const expr = rawInner.trim();
-    if (!expr) failAt(this.s, block.start, block.end - block.start, "empty calc expression");
+    if (!expr) failAt(this.s, block.start, block.end - block.start, "D2T301", "empty calc expression");
     this.defineScalar(container, name, "", block.start, block.end);
     const decl = container.vars.get(name);
     if (!decl) return;
@@ -619,6 +620,7 @@ function scopeFor(src: string, stack: Decl[], container: Container): CalcScope {
 }
 
 export interface CalcHint {
+  code: string;
   message: string;
   offset: number;
   length: number;
@@ -641,6 +643,7 @@ function resolveAll(src: string, root: Container, frees: FreeCalc[]): { reps: { 
       reps.push({ start: free.start, end: free.end, text: boundedCalcText(src, free.start, free.end - free.start, free.field, value) });
       if (typeof value === "number" && free.field && INTEGER_FIELDS.has(free.field) && !Number.isInteger(cleanNumber(value))) {
         hints.push({
+          code: "D2T321",
           message: `\`${free.field}\` must be an integer; use round()`,
           offset: free.start,
           length: Math.max(1, free.end - free.start),
@@ -649,7 +652,7 @@ function resolveAll(src: string, root: Container, frees: FreeCalc[]): { reps: { 
     } catch (err) {
       if (!(err instanceof CalcError)) throw err;
       if (err.message.startsWith("Calc cycle")) throw err;
-      failAt(src, free.contentStart + err.offset, err.length, `Calc error: ${err.message}`);
+      failAt(src, free.contentStart + err.offset, err.length, err.code, `Calc error: ${err.message}`);
     }
   }
   const collect = (container: Container) => {
@@ -679,7 +682,7 @@ function boundedCalcText(
   } catch (err) {
     if (err instanceof CalcError && err.message.startsWith("result exceeds")) {
       const who = name ? ` for \`${name}\`` : "";
-      failAt(src, offset, length, `Calc result${who} exceeds ${MAX_CALC_CHARS} characters`);
+      failAt(src, offset, length, "D2T300", `Calc result${who} exceeds ${MAX_CALC_CHARS} characters`);
     }
     throw err;
   }
@@ -703,7 +706,7 @@ function force(
   if (stack.includes(decl)) {
     const at = stack.indexOf(decl);
     const names = [...stack.slice(at).map((item) => item.name), decl.name];
-    failAt(src, decl.start, decl.end - decl.start, `Calc cycle: ${names.join(" → ")}`);
+    failAt(src, decl.start, decl.end - decl.start, "D2T319", `Calc cycle: ${names.join(" → ")}`);
   }
   stack.push(decl);
   try {
@@ -713,7 +716,7 @@ function force(
         value = parseLiteral(decl.raw);
       } catch (err) {
         if (!(err instanceof CalcError)) throw err;
-        failAt(src, decl.start, Math.max(1, decl.end - decl.start), `Calc error in \`${decl.name}\`: ${err.message}`);
+        failAt(src, decl.start, Math.max(1, decl.end - decl.start), err.code, `Calc error in \`${decl.name}\`: ${err.message}`);
       }
     } else {
       try {
@@ -722,7 +725,7 @@ function force(
         if (!(err instanceof CalcError)) throw err;
         if (err.message.startsWith("Calc cycle")) throw err;
         const offset = decl.contentStart + err.offset;
-        failAt(src, offset, err.length, `Calc error in \`${decl.name}\`: ${err.message}`);
+        failAt(src, offset, err.length, err.code, `Calc error in \`${decl.name}\`: ${err.message}`);
       }
     }
     decl.ready = true;
