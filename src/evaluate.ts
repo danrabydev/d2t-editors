@@ -759,13 +759,44 @@ function valuesEqual(left: CalcValue | undefined, right: CalcValue | undefined):
   if (typeof left === "boolean") return valuesEqual(left ? 1 : 0, right);
   if (typeof right === "boolean") return valuesEqual(left, right ? 1 : 0);
   if (typeof left === "number" && typeof right === "number") return left === right;
-  if (typeof left === "string" && typeof right === "string") return left === right;
+  if (typeof left === "string" && typeof right === "string") {
+    const leftColor = comparableColor(left);
+    const rightColor = comparableColor(right);
+    if (leftColor && rightColor) return leftColor.hex === rightColor.hex;
+    return left === right;
+  }
   if (typeof left === "number" && typeof right === "string") return left === jsToNumber(right);
   if (typeof left === "string" && typeof right === "number") return jsToNumber(left) === right;
   if (isDuration(left) && isDuration(right)) return toMs(left) === toMs(right);
   if (isRate(left) && isRate(right)) return left.amount === right.amount;
   if (isColor(left) && isColor(right)) return left.hex === right.hex;
+  const leftColor = comparableColor(left);
+  const rightColor = comparableColor(right);
+  if (leftColor && rightColor) return leftColor.hex === rightColor.hex;
   return false;
+}
+
+/** A CSS color name or a `#hex` string, compared by canonical hex in `==` / `!=`. */
+function comparableColor(value: CalcValue | undefined): CalcColor | null {
+  if (value === undefined) return null;
+  if (isColor(value)) return value;
+  if (typeof value !== "string") return null;
+  return colorFromText(value);
+}
+
+function colorFromText(text: string): CalcColor | null {
+  const raw = text.trim();
+  if (raw.toLowerCase() === "transparent") return null;
+  if (/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(raw)) {
+    try {
+      return colorFromHex(raw);
+    } catch {
+      return null;
+    }
+  }
+  if (!/^[A-Za-z]+$/.test(raw)) return null;
+  const hex = NAMED[raw.toLowerCase()];
+  return hex ? { type: "color", hex } : null;
 }
 
 /** `===`. Same kind and same value, with no coercion. `1s === 1000ms` is false. */
@@ -1224,8 +1255,6 @@ export function parseLiteral(raw: string): CalcValue | undefined {
   if (rate) return { type: "rate", amount: clean(Number(rate[1])) };
   if (NUMBER.test(text)) return clean(Number(text));
   if (text.toLowerCase() === "transparent") throw new CalcError(ALPHA_ERROR);
-  const named = NAMED[text.toLowerCase()];
-  if (named && /^[A-Za-z]+$/.test(text)) return { type: "color", hex: named };
   if (/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(text)) return colorFromHex(text);
   return text;
 }
