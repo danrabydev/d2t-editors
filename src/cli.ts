@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { writeAtomic } from "./atomic-write.ts";
 import { pathToFileURL } from "node:url";
 import { compile, formatDiagnostic, MAX_SOURCE_BYTES, type CompileResult } from "./compiler.ts";
 import { escapesRoot, insideRoot } from "./confine.ts";
@@ -186,13 +187,6 @@ function confined(dest: string, root: string) {
   if (escapesRoot(rel)) {
     throw new Error(`refusing to write ${dest} outside ${resolvedRoot}`);
   }
-}
-
-function writeAtomic(file: string, text: string) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, text);
-  fs.renameSync(tmp, file);
 }
 
 function findD2(): string | null {

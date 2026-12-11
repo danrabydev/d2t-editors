@@ -20,6 +20,7 @@ import { linkImports } from "../../../src/imports.ts";
 import { escapesRoot, relativeUri, normalizeUri } from "../../../src/resource-path.ts";
 import { formatOnWeb, validateOnWeb, WebPreview, type WebPreviewSnapshot } from "./preview-browser.ts";
 import { extensionHost, readThrough, resourceId, setWorkspaceLog, statWorkspace } from "./web-host.ts";
+import { editorSitesAsync } from "../../../src/site-cache.ts";
 import { peelTemplates, templateCallSpans, templateSites, type ForeignTemplate } from "../../../src/templates.ts";
 import { parseCodeLensSettings, showCodeLens, type CodeLensSettings } from "./code-lens.ts";
 import { formatD2css, utf8ByteLength } from "./format-d2css.ts";
@@ -604,9 +605,16 @@ class TemplateLens implements vscode.CodeLensProvider, vscode.Disposable {
     const text = document.getText();
     const cuts = peelTemplates(text).cuts;
     const id = resourceId(document.uri);
-    const linked = await withDocument(document, (host) => linkImports(text, id, undefined, host));
+    const sites = (
+      await editorSitesAsync({ document: id, version: document.version }, () =>
+        withDocument(document, (host) => {
+          const linked = linkImports(text, id, undefined, host);
+          return { text, foreign: linked.foreign };
+        }),
+      )
+    ).sites;
     const lenses: vscode.CodeLens[] = [];
-    for (const site of templateSites(text, linked.foreign)) {
+    for (const site of sites) {
       const inside = cuts.some((cut) => site.start >= cut.start && site.start < cut.end);
       const kind = site.definition < 0 ? "missing" : "edit";
       if (!showCodeLens(kind, inside, prefs)) continue;
@@ -632,8 +640,15 @@ class TemplateHover implements vscode.HoverProvider {
   async provideHover(document: vscode.TextDocument, position: vscode.Position): Promise<vscode.Hover | null> {
     const offset = document.offsetAt(position);
     const id = resourceId(document.uri);
-    const linked = await withDocument(document, (host) => linkImports(document.getText(), id, undefined, host));
-    const site = templateSites(document.getText(), linked.foreign).find((item) => offset >= item.start && offset < item.end);
+    const text = document.getText();
+    const site = (
+      await editorSitesAsync({ document: id, version: document.version }, () =>
+        withDocument(document, (host) => {
+          const linked = linkImports(text, id, undefined, host);
+          return { text, foreign: linked.foreign };
+        }),
+      )
+    ).sites.find((item) => offset >= item.start && offset < item.end);
     if (!site) return null;
     const md = new vscode.MarkdownString();
     if (site.signature) md.appendMarkdown(`\`${site.signature}\`\n\n`);

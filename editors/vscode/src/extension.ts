@@ -10,6 +10,7 @@ import { escapesRoot } from "../../../src/confine.ts";
 import type { Host } from "../../../src/host.ts";
 import { diagnosticsFromReport, engineFiles, formatWithEngine } from "../../../src/d2-text.ts";
 import { formatWithD2Async, lintGeneratedAsync } from "../../../src/lint.ts";
+import { editorSites } from "../../../src/site-cache.ts";
 import { peelTemplates, templateCallSpans, templateSites, type ForeignTemplate } from "../../../src/templates.ts";
 import { parseCodeLensSettings, showCodeLens, type CodeLensSettings } from "./code-lens.ts";
 import { d2tForStylesheet, isD2cssFile, isD2tFile, parseCompileOn, shouldCompile, siblingName, type Trigger } from "./policy.ts";
@@ -615,8 +616,11 @@ class TemplateLens implements vscode.CodeLensProvider, vscode.Disposable {
     const cuts = peelTemplates(text).cuts;
     const lenses: vscode.CodeLens[] = [];
     const id = resourceId(document.uri);
-    const linked = linkImports(text, id, undefined, extensionHost({ path: id, text }));
-    for (const site of templateSites(text, linked.foreign)) {
+    const sites = editorSites({ document: id, version: document.version }, () => {
+      const linked = linkImports(text, id, undefined, extensionHost({ path: id, text }));
+      return { text, foreign: linked.foreign };
+    }).sites;
+    for (const site of sites) {
       const inside = cuts.some((cut) => site.start >= cut.start && site.start < cut.end);
       const kind = site.definition < 0 ? "missing" : "edit";
       if (!showCodeLens(kind, inside, prefs)) continue;
@@ -642,8 +646,11 @@ class TemplateHover implements vscode.HoverProvider {
   provideHover(document: vscode.TextDocument, position: vscode.Position): vscode.Hover | null {
     const offset = document.offsetAt(position);
     const id = resourceId(document.uri);
-    const linked = linkImports(document.getText(), id, undefined, extensionHost({ path: id, text: document.getText() }));
-    const site = templateSites(document.getText(), linked.foreign).find((item) => offset >= item.start && offset < item.end);
+    const text = document.getText();
+    const site = editorSites({ document: id, version: document.version }, () => {
+      const linked = linkImports(text, id, undefined, extensionHost({ path: id, text }));
+      return { text, foreign: linked.foreign };
+    }).sites.find((item) => offset >= item.start && offset < item.end);
     if (!site) return null;
     const body = site.expanded.trim() || "(empty)";
     const md = new vscode.MarkdownString();

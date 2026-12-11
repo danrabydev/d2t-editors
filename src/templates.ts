@@ -2608,6 +2608,7 @@ export function templateSites(source: string, foreign: ForeignTemplate[] = []): 
     });
   }
   const sites: TemplateSite[] = [];
+  const state = freshState(source);
   let i = 0;
   while (i < source.length) {
     if (source[i] === "#") {
@@ -2628,8 +2629,9 @@ export function templateSites(source: string, foreign: ForeignTemplate[] = []): 
           continue;
         }
         if (!isParamHole(call, owner) && !isLoopBinding(source, call) && !/^[0-9]+$/.test(call.name)) {
+          if (state.budget.expansionError || state.budget.byteError) break;
           const local: Diagnostic[] = [];
-          const piece = applyCall(call, (n) => n, [], source, found.templates, local, [], 0);
+          const piece = applyCall(call, (n) => n, [], source, found.templates, local, [], 0, () => null, null, state);
           const def = found.templates.get(call.name);
           sites.push({
             start: i,

@@ -94,8 +94,8 @@ A `"""` block comment is in the grammar as a comment. Holes inside one still exp
 
 | Limit | Value | Where |
 | --- | --- | --- |
-| Source bytes | 1,000,000 | `compiler.ts:83` |
-| Expanded output | 1,000,000 | `loops.ts:9` |
+| Source, spliced input, and spliced output | 1,000,000 | `limits.ts` |
+| Expanded template output | 1,000,000 | `loops.ts:9` |
 | Expansions (calls, loop iterations, `[[if]]`, each live comment hole) | 10,000 | `loops.ts:8` |
 | Template and `[[if]]` depth | 32 | `templates.ts:28` |
 | Loop nesting | 8 | `loops.ts:7` |
@@ -103,9 +103,11 @@ A `"""` block comment is in the grammar as a comment. Holes inside one still exp
 | Path segments | 32 | `data.ts:5` |
 | Array index | 0 … 100,000 | `data.ts:6` |
 | Calc characters / depth | 1,000 / 32 | `evaluate.ts:6` |
-| JSON bytes / depth | 1,000,000 / 32 | `json-vars.ts:13` |
+| JSON file bytes / depth | 1,000,000 / 32 | `json-vars.ts` |
+| Lint validate | 30s | `lint.ts` |
+| Editor template-site cache | 8 document versions | `site-cache.ts` |
 
-Hitting a budget adds an error and stops that expansion. A repeated condition error inside one loop is reported once (`templates.ts:686`).
+Hitting a budget adds an error and stops that expansion. Import fan-out and repeated JSON splices count toward the same 1,000,000 byte input and output caps, and a `RangeError` at the compile boundary becomes a diagnostic. CodeLens and hover share one expansion budget and a versioned cache. A repeated condition error inside one loop is reported once (`templates.ts:686`).
 
 ## Errors
 
