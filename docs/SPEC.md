@@ -151,7 +151,7 @@ Status: implemented. `parseLiteral` leaves a CSS color name as a string. `#hex` 
 
 Block comments stay in the grammar as comments (issue #71). Holes inside them keep expanding in loop and template bodies. A substituted value that contains `"""` is escaped so it cannot terminate the comment. An unterminated `"""` is an error.
 
-Status: expansion, escaping, and the unterminated-block error are implemented. A substituted `"""` is written as `""\"` so it cannot close the comment. An unterminated `"""` is an error mapped back to the opening. The diagram parser already skips a closed block (`compiler.ts`). The editor grammar does not: `editors/vscode/syntaxes/d2t.tmLanguage.json` still matches only `#.*$` as a comment, so scoping `"""` there is still step 8.
+Status: implemented. Expansion, escaping, and the unterminated-block error are in the preprocessor. A substituted `"""` is written as `""\"` so it cannot close the comment. An unterminated `"""` is an error mapped back to the opening. The diagram parser skips a closed block (`compiler.ts`). The editor grammar scopes `"""` … `"""` as `comment.block.d2t` and still highlights a `[[` hole inside it (`editors/vscode/syntaxes/d2t.tmLanguage.json`). TextMate cannot tell a loop or template body from other text, so the hole highlight is not limited to those bodies; expansion still is. A `#>` line is `comment.line.live.number-sign.d2t`. An unclosed quote stops at the newline, and a block string starts and ends where the lexer does.
 
 ### (g) One var table
 
