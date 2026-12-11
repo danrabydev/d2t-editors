@@ -3,6 +3,8 @@
  * Values come from the expression itself. Nothing here calls eval or Function.
  */
 
+import { locateOffset } from "./lexer.ts";
+
 export const MAX_CALC_CHARS = 1000;
 export const MAX_CALC_DEPTH = 32;
 
@@ -55,16 +57,7 @@ export class CalcError extends Error {
 }
 
 export function offsetToLine(src: string, offset: number): { line: number; column: number } {
-  let line = 1;
-  let column = 1;
-  const end = Math.max(0, Math.min(offset, src.length));
-  for (let i = 0; i < end; i++) {
-    if (src[i] === "\n") {
-      line++;
-      column = 1;
-    } else column++;
-  }
-  return { line, column };
+  return locateOffset(src, offset);
 }
 
 function problem(src: string, offset: number, message: string, length = 1): CalcError {

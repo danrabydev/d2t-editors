@@ -23,6 +23,7 @@ import { CalcError, resolveCalcDetailed } from "./calc.ts";
 import type { Host } from "./host.ts";
 import { linkImports, type ReadFile } from "./imports.ts";
 import { loadJsonVars, unmaskJsonText } from "./json-vars.ts";
+import { LineIndex } from "./lexer.ts";
 import { expandTemplates, locate } from "./templates.ts";
 
 export interface Diagnostic {
@@ -256,9 +257,11 @@ class Parser {
   i = 0;
   depth = 0;
   readonly s: string;
+  private readonly lines: LineIndex;
 
   constructor(s: string) {
     this.s = s;
+    this.lines = new LineIndex(s);
   }
 
   get n() {
@@ -270,16 +273,7 @@ class Parser {
   }
 
   pos(offset: number) {
-    let line = 1;
-    let column = 1;
-    const end = Math.min(offset, this.n);
-    for (let p = 0; p < end; p++) {
-      if (this.s[p] === "\n") {
-        line++;
-        column = 1;
-      } else column++;
-    }
-    return { line, column };
+    return this.lines.locate(Math.max(0, Math.min(offset, this.n)));
   }
 
   diag(offset: number, length: number, severity: Diagnostic["severity"], message: string) {

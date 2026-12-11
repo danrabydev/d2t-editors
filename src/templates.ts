@@ -1,4 +1,5 @@
 import { blockStringEnd } from "./block-closer.ts";
+import { callSpan, controlHeaderEnd, lex, locateOffset } from "./lexer.ts";
 import { calcBlockExpr, prepareCalcScopes, rootCalcScope, type CalcProgram } from "./calc.ts";
 import type { Diagnostic } from "./compiler.ts";
 import { DataPathError, MAX_PATH_DEPTH, descend, parseValueAt, pathSegments, readPath, scalarData, type DataValue } from "./data.ts";
@@ -2045,16 +2046,7 @@ function errorAt(source: string, offset: number, length: number, message: string
 }
 
 export function locate(source: string, offset: number): { line: number; column: number } {
-  let line = 1;
-  let column = 1;
-  const n = Math.min(Math.max(0, offset), source.length);
-  for (let i = 0; i < n; i++) {
-    if (source[i] === "\n") {
-      line++;
-      column = 1;
-    } else column++;
-  }
-  return { line, column };
+  return locateOffset(source, offset);
 }
 
 function mergeCuts(cuts: Cut[]): Cut[] {
@@ -2309,63 +2301,49 @@ export function peelTemplates(source: string): {
 export function maskTemplateCalls(source: string): { text: string; slots: string[] } {
   const slots: string[] = [];
   let out = "";
-  let i = 0;
-  const tokenFor = (start: number, end: number) => {
+  const take = (start: number, end: number) => {
     const token = `d2th${slots.length}end`;
     slots.push(source.slice(start, end));
-    out += token;
-    i = end;
+    return token;
   };
-  while (i < source.length) {
-    const ch = source[i];
-    if (ch === '"' || ch === "'") {
-      out += ch;
-      i++;
-      while (i < source.length && source[i] !== ch && source[i] !== "\n") {
-        if (source[i] === "\\") {
-          out += source.slice(i, i + 2);
-          i += 2;
-          continue;
-        }
-        if (source.startsWith("[[", i)) {
-          const call = readCall(source, i);
-          if (call) {
-            tokenFor(i, call.end);
-            continue;
-          }
-        }
-        out += source[i];
-        i++;
-      }
-      if (source[i] === ch) {
-        out += ch;
-        i++;
-      }
+  for (const tok of lex(source)) {
+    if (tok.kind === "hole") {
+      out += take(tok.start, tok.end);
       continue;
     }
-    if (ch === "#") {
-      const start = i;
-      while (i < source.length && source[i] !== "\n") i++;
-      out += source.slice(start, i);
+    if (tok.kind === "string") {
+      out += maskQuoted(source, tok.start, tok.end, take);
       continue;
     }
-    const block = endBlockString(source, i);
-    if (block > i) {
-      out += source.slice(i, block);
-      i = block;
-      continue;
-    }
+    out += source.slice(tok.start, tok.end);
+  }
+  return { text: out, slots };
+}
+
+/** A quoted string, with holes inside it masked. The quote marks stay. */
+function maskQuoted(source: string, start: number, end: number, take: (start: number, end: number) => string): string {
+  let out = "";
+  let i = start;
+  while (i < end) {
     if (source.startsWith("[[", i)) {
-      const call = readCall(source, i);
-      if (call) {
-        tokenFor(i, call.end);
+      const header = controlHeaderEnd(source, i);
+      const call = callSpan(source, i);
+      const hole = header > i ? header : call;
+      if (hole > i && hole <= end) {
+        out += take(i, hole);
+        i = hole;
         continue;
       }
+    }
+    if (source[i] === "\\") {
+      out += source.slice(i, Math.min(end, i + 2));
+      i += 2;
+      continue;
     }
     out += source[i];
     i++;
   }
-  return { text: out, slots };
+  return out;
 }
 
 export function unmaskTemplateCalls(formatted: string, slots: string[]): string | null {
