@@ -34,7 +34,14 @@ export interface PreviewHost {
   hostFor(file: string, text: string): Host;
   /** Render SVG through the host's renderer chain. */
   renderDiagram(d2: string, cwd: string, signal?: AbortSignal, target?: string): Promise<RenderResult>;
-  toDiagnostic(d: { line: number; column: number; length: number; message: string; severity: string }): vscode.Diagnostic;
+  toDiagnostic(d: {
+    line: number;
+    column: number;
+    length: number;
+    message: string;
+    severity: string;
+    related?: { message: string; file?: string; line: number; column: number; length: number }[];
+  }): vscode.Diagnostic;
   /** Called once, when the preview is opened and d2 cannot be used. */
   unavailable(found: Extract<D2Resolution, { ok: false }>): void;
   /** PNG, PDF, or another render the bundled SVG renderer cannot do. */

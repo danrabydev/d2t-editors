@@ -464,10 +464,26 @@ async function deleteIfPresent(uri: vscode.Uri) {
   }
 }
 
-function toDiagnostic(d: { line: number; column: number; length: number; message: string; severity: string }): vscode.Diagnostic {
+function toDiagnostic(d: {
+  line: number;
+  column: number;
+  length: number;
+  message: string;
+  severity: string;
+  related?: { message: string; file?: string; line: number; column: number; length: number }[];
+}): vscode.Diagnostic {
   const start = new vscode.Position(Math.max(0, d.line - 1), Math.max(0, d.column - 1));
   const end = new vscode.Position(start.line, start.character + Math.max(1, d.length));
-  return new vscode.Diagnostic(new vscode.Range(start, end), formatDiagnostic(d as Parameters<typeof formatDiagnostic>[0]), d.severity === "error" ? vscode.DiagnosticSeverity.Error : vscode.DiagnosticSeverity.Warning);
+  const diag = new vscode.Diagnostic(new vscode.Range(start, end), formatDiagnostic(d as Parameters<typeof formatDiagnostic>[0]), d.severity === "error" ? vscode.DiagnosticSeverity.Error : vscode.DiagnosticSeverity.Warning);
+  const related = (d.related ?? []).filter((item) => item.file);
+  if (related.length) {
+    diag.relatedInformation = related.map((item) => {
+      const from = new vscode.Position(Math.max(0, item.line - 1), Math.max(0, item.column - 1));
+      const to = new vscode.Position(from.line, from.character + Math.max(1, item.length));
+      return new vscode.DiagnosticRelatedInformation(new vscode.Location(vscode.Uri.file(item.file as string), new vscode.Range(from, to)), item.message);
+    });
+  }
+  return diag;
 }
 
 function note(uri: vscode.Uri, message: string): vscode.Diagnostic {

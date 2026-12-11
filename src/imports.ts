@@ -1,7 +1,7 @@
 import type { Diagnostic } from "./compiler.ts";
 import { importPath } from "./import-path.ts";
 import { readReasonText, readResource, type Host } from "./host.ts";
-import { lex } from "./lexer.ts";
+import { lex, locateOffset } from "./lexer.ts";
 import { locate, peelTemplates, type ForeignTemplate } from "./templates.ts";
 
 export type ReadFile = (
@@ -164,7 +164,17 @@ function loadText(file: string, text: string, stack: string[], cache: Map<string
   }
   const templates = incoming.filter((tpl) => !locals.some((own) => own.name === tpl.name));
   for (const own of locals) {
-    templates.push({ name: own.name, text: own.text, file, nameAt: own.at, params: own.params });
+    const at = locateOffset(text, own.at);
+    templates.push({
+      name: own.name,
+      text: own.text,
+      origin: own.origin,
+      file,
+      nameAt: own.at,
+      line: at.line,
+      column: at.column,
+      params: own.params,
+    });
   }
   return {
     spread: tidy(peelTemplates(applyHits(text, replacements).text).body),

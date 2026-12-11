@@ -24,7 +24,16 @@ import type { Host } from "./host.ts";
 import { linkImports, type ReadFile } from "./imports.ts";
 import { loadJsonVars, unmaskJsonText } from "./json-vars.ts";
 import { LineIndex } from "./lexer.ts";
-import { expandTemplates, locate } from "./templates.ts";
+import { expandTemplates, locate, retargetLoopOffset } from "./templates.ts";
+
+export interface DiagnosticLink {
+  message: string;
+  file?: string;
+  line: number;
+  column: number;
+  offset: number;
+  length: number;
+}
 
 export interface Diagnostic {
   severity: "error" | "warning";
@@ -33,6 +42,8 @@ export interface Diagnostic {
   column: number;
   offset: number;
   length: number;
+  /** Another place that explains this error, such as the imported template. */
+  related?: DiagnosticLink[];
 }
 
 export interface CompiledObject {
@@ -1721,42 +1732,39 @@ function createImplicit(build: Build, leaf: string, parentId: string, offset: nu
 function withCalc(result: CompileResult): CompileResult {
   try {
     const resolved = resolveCalcDetailed(result.d2);
-    const hints = resolved.hints.map((hint) => {
-      const at = locate(result.d2, hint.offset);
-      return {
-        severity: "error" as const,
-        message: hint.message,
-        line: at.line,
-        column: at.column,
-        offset: hint.offset,
-        length: hint.length,
-      };
-    });
-    const d2 = resolved.text;
-    if (d2 === result.d2 && hints.length === 0) return result;
-    const diagnostics = hints.length ? [...result.diagnostics, ...hints] : result.diagnostics;
-    return {
-      ...result,
-      d2,
-      passthrough: false,
-      ok: result.ok && hints.length === 0,
-      diagnostics,
-    };
+    if (resolved.text === result.d2) return result;
+    return { ...result, d2: resolved.text, passthrough: false };
   } catch (err) {
     if (!(err instanceof CalcError)) throw err;
-    const diagnostics = [
-      ...result.diagnostics,
-      {
-        severity: "error" as const,
-        message: err.message,
-        line: err.line,
-        column: err.column,
-        offset: err.offset,
-        length: err.length,
-      },
-    ];
-    return { ...result, ok: false, diagnostics };
+    return result;
   }
+}
+
+/** Calc problems in the expanded text, already moved onto the .d2t offsets. */
+function calcSourceDiagnostics(expansion: ReturnType<typeof expandTemplates>): Diagnostic[] {
+  if (!expansion.text.includes("calc")) return [];
+  const problems: { message: string; offset: number; length: number }[] = [];
+  try {
+    const resolved = resolveCalcDetailed(expansion.text);
+    for (const hint of resolved.hints) problems.push({ message: hint.message, offset: hint.offset, length: hint.length });
+  } catch (err) {
+    if (!(err instanceof CalcError)) throw err;
+    problems.push({ message: err.message, offset: err.offset, length: err.length });
+  }
+  return problems.map((problem) => {
+    const linked = expansion.mapOffset(problem.offset);
+    const placed = retargetLoopOffset(linked, expansion.loops, expansion.headers);
+    const call = expansion.foreignCalls.find((item) => item.at === placed.offset);
+    return {
+      severity: "error" as const,
+      message: problem.message,
+      line: 1,
+      column: 1,
+      offset: placed.offset,
+      length: placed.length ?? problem.length,
+      related: call ? [call.related] : undefined,
+    };
+  });
 }
 
 /** D2 accepts a UTF-16 LE diagram. The bytes arrive as a string that starts with U+00FF U+00FE. */
@@ -1798,6 +1806,7 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
   const json = loadJsonVars(normalized, options.filename, options.host ? undefined : options.readFile, options.host);
   const linked = linkImports(json.text, options.filename, options.host ? undefined : options.readFile, options.host);
   const expansion = expandTemplates(linked.text, linked.foreign);
+  expansion.diagnostics.push(...calcSourceDiagnostics(expansion));
   const parser = new Parser(expansion.text);
   const entries = parser.parseEntries(false);
   const build: Build = {

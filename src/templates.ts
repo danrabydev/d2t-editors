@@ -40,10 +40,22 @@ export interface Piece {
   path?: string;
 }
 
+export interface LoopSpan {
+  header: number;
+  headerEnd: number;
+  bodyStart: number;
+  bodyEnd: number;
+  /** True when the loop runs more than once, so a body error is reported on the header. */
+  repeated: boolean;
+}
+
 export interface Expansion {
   text: string;
   diagnostics: Diagnostic[];
   mapOffset: (offset: number) => number;
+  loops: LoopSpan[];
+  headers: { start: number; end: number }[];
+  foreignCalls: { at: number; related: NonNullable<Diagnostic["related"]>[number] }[];
 }
 
 interface Param {
@@ -62,6 +74,8 @@ interface Template {
   at: number;
   file?: string;
   nameAt?: number;
+  nameLine?: number;
+  nameColumn?: number;
   /** Null when the template has no `(...)` signature. */
   params: Param[] | null;
   /** Body range in this buffer. -1 for a template brought in from another file. */
@@ -69,13 +83,17 @@ interface Template {
   bodyEnd: number;
 }
 
-/** A template brought in by `...@file.d2t`. `at` is only used when the body must be blamed on this buffer. */
+/** A template brought in by `...@file.d2t`. Errors in its body are reported at the call. */
 export interface ForeignTemplate {
   name: string;
   text: string;
+  /** Body-index to offset in `file`. Omitted when the body cannot be mapped. */
+  origin?: number[];
   file: string;
   /** Offset of the template name in `file`. */
   nameAt: number;
+  line: number;
+  column: number;
   params?: Param[] | null;
 }
 
@@ -123,6 +141,9 @@ interface ExpandState {
   /** Call site in the compiling file while a template body expands. Null in the file itself. */
   varsAt: number | null;
   scopes: CalcProgram | null;
+  loopsSpans: LoopSpan[];
+  headers: { start: number; end: number }[];
+  foreignCalls: { at: number; related: NonNullable<Diagnostic["related"]>[number] }[];
 }
 
 function freshState(source: string): ExpandState {
@@ -133,6 +154,9 @@ function freshState(source: string): ExpandState {
     vars: collectVars(source),
     varsAt: null,
     scopes: prepareCalcScopes(source),
+    loopsSpans: [],
+    headers: [],
+    foreignCalls: [],
   };
 }
 
@@ -157,17 +181,19 @@ export function expandTemplates(source: string, foreign: ForeignTemplate[] = [])
     found.templates.set(extra.name, {
       name: extra.name,
       text: extra.text,
-      origin: extra.text.split("").map(() => -1),
+      origin: extra.origin ?? extra.text.split("").map(() => -1),
       at: -1,
       file: extra.file,
       nameAt: extra.nameAt,
+      nameLine: extra.line,
+      nameColumn: extra.column,
       params: extra.params ?? null,
       bodyStart: -1,
       bodyEnd: -1,
     });
   }
   if (found.templates.size === 0 && !source.includes("[[")) {
-    return { text: source, diagnostics, mapOffset: (offset) => offset };
+    return { text: source, diagnostics, mapOffset: (offset) => offset, loops: [], headers: [], foreignCalls: [] };
   }
   const evalExpr = makeEval(source);
   const state = freshState(source);
@@ -309,7 +335,10 @@ export function expandTemplates(source: string, foreign: ForeignTemplate[] = [])
 
   return {
     text,
-    diagnostics,
+    diagnostics: collapseLoopDiagnostics(diagnostics, state.loopsSpans, state.headers),
+    loops: state.loopsSpans,
+    headers: state.headers,
+    foreignCalls: state.foreignCalls,
     mapOffset(offset: number) {
       if (!segs.length) return 0;
       let lo = 0;
@@ -360,9 +389,28 @@ function render(
   }
   const prevVars = state.varsAt;
   if (state.varsAt === null) state.varsAt = at;
+  const diagFrom = diagnostics.length;
+  const foreign = Boolean(tpl.file);
+  if (foreign && tpl.file) {
+    state.foreignCalls.push({
+      at,
+      related: {
+        message: `template ${tpl.name}`,
+        file: tpl.file,
+        line: tpl.nameLine ?? 1,
+        column: tpl.nameColumn ?? 1,
+        offset: tpl.nameAt ?? 0,
+        length: Math.max(1, tpl.name.length),
+      },
+    });
+  }
   try {
   const body = tpl.text;
-  const map = (index: number) => tpl.origin[index] ?? tpl.at;
+  const map = (index: number) => {
+    if (foreign) return at;
+    const origin = tpl.origin[index];
+    return origin == null || origin < 0 ? tpl.at : origin;
+  };
   const out: string[] = [];
   const origin: number[] = [];
   const pushPiece = (piece: Piece, fallback: number) => {
@@ -501,6 +549,21 @@ function render(
     out.push(body[i]);
     origin.push(map(i));
     i++;
+  }
+  if (foreign && tpl.file) {
+    const link = {
+      message: `template ${tpl.name}`,
+      file: tpl.file,
+      line: tpl.nameLine ?? 1,
+      column: tpl.nameColumn ?? 1,
+      offset: tpl.nameAt ?? 0,
+      length: Math.max(1, tpl.name.length),
+    };
+    for (let n = diagFrom; n < diagnostics.length; n++) {
+      const item = diagnostics[n];
+      if (!item || item.related) continue;
+      diagnostics[n] = { ...item, related: [link] };
+    }
   }
   return { text: out.join(""), origin };
   } finally {
@@ -699,6 +762,8 @@ function expandIf(text: string, at: number, map: (index: number) => number, env:
     reportOnce(env, reportAt, 4, "Unclosed [[if]]");
     return { text: "", origin: [] };
   }
+  const headerEnd = map(form.branches[0]?.bodyStart ?? at + 4);
+  if (reportAt >= 0 && headerEnd > reportAt) env.state.headers.push({ start: reportAt, end: headerEnd });
   for (const err of form.errors) {
     const atErr = map(err.at);
     reportOnce(env, atErr < 0 ? 0 : atErr, err.length, err.message);
@@ -797,6 +862,18 @@ function expandFor(text: string, at: number, map: (index: number) => number, env
   }
   const items = loopItems(text, loop, map, env);
   if (!items) return { text: "", origin: [] };
+  const header = map(loop.headerAt);
+  const headerEnd = map(loop.bodyStart);
+  const bodyEnd = map(loop.bodyEnd);
+  if (header >= 0 && headerEnd > header) {
+    env.state.loopsSpans.push({
+      header,
+      headerEnd,
+      bodyStart: headerEnd,
+      bodyEnd: Math.max(headerEnd, bodyEnd),
+      repeated: items.length > 1,
+    });
+  }
   if (items.length > MAX_LOOP_ITERS) {
     env.diagnostics.push(errorAt(env.file, reportAt, loop.bodyStart - at, `Loop exceeds ${MAX_LOOP_ITERS} iterations`));
     return { text: "", origin: [] };
@@ -847,21 +924,22 @@ function expandFor(text: string, at: number, map: (index: number) => number, env
 function loopItems(text: string, loop: LoopForm, map: (index: number) => number, env: WalkEnv): DataValue[] | null {
   const at = map(loop.headerAt);
   const reportAt = at < 0 ? 0 : at;
+  const headerLen = Math.max(loop.variable?.length ?? 1, map(loop.bodyStart) - reportAt);
   if (loop.variable) {
     try {
       const value = resolveLoopSource(loop.variable, env, reportAt);
       if (!value) {
-        env.diagnostics.push(errorAt(env.file, reportAt, loop.variable.length, `Unknown loop variable [[${loop.variable}]]`));
+        env.diagnostics.push(errorAt(env.file, reportAt, headerLen, `Unknown loop variable [[${loop.variable}]]`));
         return null;
       }
       if (value.type !== "array") {
-        env.diagnostics.push(errorAt(env.file, reportAt, loop.variable.length, `Loop variable [[${loop.variable}]] is not an array`));
+        env.diagnostics.push(errorAt(env.file, reportAt, headerLen, `Loop variable [[${loop.variable}]] is not an array`));
         return null;
       }
       return value.items;
     } catch (err) {
       if (!(err instanceof DataPathError)) throw err;
-      env.diagnostics.push(errorAt(env.file, reportAt, loop.variable.length, err.message));
+      env.diagnostics.push(errorAt(env.file, reportAt, headerLen, err.message));
       return null;
     }
   }
@@ -2040,6 +2118,44 @@ function inside(source: string, start: number, end: number, cuts: Cut[]): string
   return out;
 }
 
+export function retargetLoopOffset(
+  offset: number,
+  loops: LoopSpan[],
+  headers: { start: number; end: number }[],
+): { offset: number; length: number | null } {
+  for (const header of headers) {
+    if (offset >= header.start && offset < header.end) return { offset, length: null };
+  }
+  let best: LoopSpan | undefined;
+  for (const span of loops) {
+    if (!span.repeated || offset < span.bodyStart || offset >= span.bodyEnd) continue;
+    if (!best || span.bodyEnd - span.bodyStart <= best.bodyEnd - best.bodyStart) best = span;
+  }
+  if (!best) return { offset, length: null };
+  return { offset: best.header, length: Math.max(1, best.headerEnd - best.header) };
+}
+
+function collapseLoopDiagnostics(
+  diags: Diagnostic[],
+  loops: LoopSpan[],
+  headers: { start: number; end: number }[],
+): Diagnostic[] {
+  const seen = new Set<string>();
+  const out: Diagnostic[] = [];
+  for (const diag of diags) {
+    const placed = retargetLoopOffset(diag.offset, loops, headers);
+    const offset = placed.offset;
+    const length = placed.length ?? diag.length;
+    if (placed.length != null) {
+      const key = `${offset}\0${diag.message}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+    }
+    out.push(offset === diag.offset && length === diag.length ? diag : { ...diag, offset, length });
+  }
+  return out;
+}
+
 function errorAt(source: string, offset: number, length: number, message: string): Diagnostic {
   const p = locate(source, offset);
   return { severity: "error", message, line: p.line, column: p.column, offset, length };
@@ -2266,6 +2382,7 @@ export interface PeeledTemplate {
   name: string;
   text: string;
   at: number;
+  origin: number[];
   params: Param[] | null;
 }
 
@@ -2288,7 +2405,13 @@ export function peelTemplates(source: string): {
   body += source.slice(cursor);
   return {
     body,
-    templates: [...found.templates.values()].map((tpl) => ({ name: tpl.name, text: tpl.text, at: tpl.at, params: tpl.params })),
+    templates: [...found.templates.values()].map((tpl) => ({
+      name: tpl.name,
+      text: tpl.text,
+      at: tpl.at,
+      origin: tpl.origin,
+      params: tpl.params,
+    })),
     diagnostics,
     cuts,
   };
