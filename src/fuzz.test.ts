@@ -9,13 +9,6 @@ import type { ReadFile } from "./imports.ts";
 import { lex, type Token } from "./lexer.ts";
 import { formatWithD2 } from "./lint.ts";
 
-/**
- * TODO(step 8): `"""` is a block comment in the lexer and not in the TextMate
- * grammar (`#.*$` only). Keep this true until the grammar scopes `"""`, then
- * flip it so those spans must agree instead of being recorded as a gap.
- */
-const TRIPLE_QUOTE_IS_NOT_A_GRAMMAR_COMMENT = true;
-
 const SEEDS = [1, 2, 7, 11, 42, 99, 256, 1024, 0xd27, 0x5eed, 2026, 65535];
 
 function readFiles(files: Record<string, string>): ReadFile {
@@ -212,101 +205,118 @@ function hostSpan(spans: GrammarSpan[], index: number): GrammarSpan | undefined 
   return spans.find((span) => span.start <= index && index < span.end);
 }
 
-/**
- * TODO: the grammar string rule requires a closing quote. The lexer also
- * emits a string that stops at a newline. Flip this off if the grammar
- * starts matching those spans.
- */
-const UNCLOSED_STRING_IS_NOT_A_GRAMMAR_STRING = true;
-
-/**
- * TODO: the grammar string pattern only treats `\.` as an escape. The lexer
- * skips the character after any backslash, so a string like `"a\[[b"` is one
- * lexer string and not one grammar string.
- */
-const STRING_ESCAPES_DIFFER = true;
-
-/**
- * TODO: a block string in the grammar starts only after `:` `{` `;` `&` or
- * at the beginning of a line, and its end pattern closes on `fence|` even
- * when the next character is not a block terminator. The lexer is stricter
- * about the closer and looser about where a fence may start.
- */
-const BLOCK_FENCE_RULES_DIFFER = true;
-
-function compareScopes(source: string, strict: boolean) {
-  let tripleGaps = 0;
-  {
-    const spans = grammarSpans(source);
-    const tokens = lex(source);
-    const inTriple = (index: number) => tokens.some((token) => token.kind === "blockComment" && index >= token.start && index < token.end);
-    for (const token of tokens) {
-      const where = JSON.stringify(source.slice(token.start, Math.min(source.length, token.end)).slice(0, 80));
-      if (token.kind === "blockComment") {
-        const asComment = covered(spans, token, "comment");
-        if (TRIPLE_QUOTE_IS_NOT_A_GRAMMAR_COMMENT) {
-          assert.equal(asComment, false, `TODO(step 8): """ at ${token.start} should become a grammar comment. Flip TRIPLE_QUOTE_IS_NOT_A_GRAMMAR_COMMENT.\n${where}`);
-          tripleGaps++;
-        } else {
-          assert.equal(asComment, true, where);
-        }
-        continue;
-      }
-      if (token.kind === "comment") {
-        if (covered(spans, token, "comment")) continue;
-        const host = hostSpan(spans, token.start);
-        const fromTriple = Boolean(host && inTriple(host.start));
-        if (fromTriple && TRIPLE_QUOTE_IS_NOT_A_GRAMMAR_COMMENT) {
-          assert.equal(covered(spans, token, "comment"), false, `TODO(step 8): comment at ${token.start} sits in a span opened by """`);
-          continue;
-        }
-        if (host?.scope === "string" && UNCLOSED_STRING_IS_NOT_A_GRAMMAR_STRING) {
-          assert.equal(covered(spans, token, "comment"), false, `TODO: comment at ${token.start} is inside a grammar string that crossed a newline`);
-          continue;
-        }
-        if (host?.scope === "block-string" && BLOCK_FENCE_RULES_DIFFER) {
-          assert.equal(covered(spans, token, "comment"), false, `TODO: comment at ${token.start} is inside a grammar block string the lexer already closed`);
-          continue;
-        }
-        assert.equal(covered(spans, token, "comment"), true, `comment at ${token.start} ${where}`);
-      } else if (token.kind === "string") {
-        if (covered(spans, token, "string")) continue;
-        const closed = token.end - token.start >= 2 && source[token.end - 1] === source[token.start];
-        const escaped = source.slice(token.start, token.end).includes("\\");
-        if (!strict) {
-          assert.equal(covered(spans, token, "string"), false, `TODO: string at ${token.start} is a quote-pairing gap (unclosed, escaped, or split by """)`);
-          continue;
-        }
-        if (!closed && UNCLOSED_STRING_IS_NOT_A_GRAMMAR_STRING) {
-          assert.equal(covered(spans, token, "string"), false, `TODO: unclosed string at ${token.start} should stay unmatched until the grammar accepts it`);
-          continue;
-        }
-        if (!strict && escaped && STRING_ESCAPES_DIFFER) {
-          assert.equal(covered(spans, token, "string"), false, `TODO: escaped string at ${token.start} should stay unmatched until the grammar escape matches the lexer`);
-          continue;
-        }
-        assert.equal(covered(spans, token, "string"), true, `string at ${token.start} ${where}`);
-      } else if (token.kind === "blockString") {
-        if (covered(spans, token, "block-string")) continue;
-        if (!strict && BLOCK_FENCE_RULES_DIFFER) {
-          assert.equal(covered(spans, token, "block-string"), false, `TODO: block string at ${token.start} differs because the fence rules differ`);
-          continue;
-        }
-        assert.equal(covered(spans, token, "block-string"), true, `block string at ${token.start} ${where}`);
-      }
-    }
-  }
-  return tripleGaps;
+function closedString(source: string, token: Token): boolean {
+  return token.end - token.start >= 2 && source[token.end - 1] === source[token.start];
 }
 
-test("grammar comment and string scopes agree with the lexer, except known gaps", () => {
-  const fixtures = ['# tail\n', '"a\\nb"\n', "'q'\n", "x: |md\nhi\n|\n", '"""\nsecret\n"""\n'];
-  let tripleGaps = 0;
-  for (const source of fixtures) tripleGaps += compareScopes(source, true);
-  for (const seed of SEEDS) {
-    const random = rng(seed);
-    for (let i = 0; i < 4; i++) tripleGaps += compareScopes(structuredSample(random).source, true);
-    for (let i = 0; i < 4; i++) tripleGaps += compareScopes(randomSample(random).source, false);
+/** The token starts inside a `"""` run, which the grammar splits into strings. */
+function overlapsTriple(source: string, index: number): boolean {
+  for (let i = Math.max(0, index - 2); i <= index; i++) {
+    if (source.startsWith('"""', i) && index < i + 3) return true;
   }
-  assert.ok(tripleGaps > 0, "the triple-quote gap was not exercised");
+  return false;
+}
+
+/**
+ * A disagreement the grammar still has. The fixtures below assert each shape,
+ * so the test fails when that disagreement disappears or its span changes.
+ * TODO(step 8): delete the triple-quote case when `"""` is a comment scope.
+ */
+function stringGap(source: string, span: GrammarSpan): "triple-quote" | "unclosed-string" | null {
+  const body = source.slice(span.start, span.end);
+  if (body.includes('"""') || overlapsTriple(source, span.start)) return "triple-quote";
+  if (body.includes("\n")) return "unclosed-string";
+  return null;
+}
+
+function knownGap(source: string, token: Token, spans: GrammarSpan[]): "triple-quote" | "unclosed-string" | "block-fence" | null {
+  if (token.kind === "blockComment") return covered(spans, token, "comment") ? null : "triple-quote";
+  const host = hostSpan(spans, token.start);
+  if (token.kind === "string" && !covered(spans, token, "string")) {
+    if (!closedString(source, token)) return "unclosed-string";
+    if (overlapsTriple(source, token.start)) return "triple-quote";
+    if (host?.scope === "string") return stringGap(source, host);
+    return null;
+  }
+  if (token.kind === "blockString" && !covered(spans, token, "block-string")) {
+    if (host?.scope === "string") {
+      const gap = stringGap(source, host);
+      if (gap) return gap;
+    }
+    const began = matchAt(grammar.repository["block-string"].begin, source, token.start);
+    if (!began) return "block-fence";
+    const fence = spans.find((span) => span.scope === "block-string" && span.start === token.start);
+    if (fence && fence.end < token.end) return "block-fence";
+    return null;
+  }
+  if (token.kind === "comment" && !covered(spans, token, "comment")) {
+    if (!host) return null;
+    if (host.scope === "block-string") return "block-fence";
+    if (host.scope === "string") return stringGap(source, host);
+  }
+  return null;
+}
+
+function compareScopes(source: string) {
+  const spans = grammarSpans(source);
+  for (const token of lex(source)) {
+    if (token.kind !== "comment" && token.kind !== "string" && token.kind !== "blockString" && token.kind !== "blockComment") continue;
+    if (knownGap(source, token, spans)) continue;
+    const scope = token.kind === "comment" || token.kind === "blockComment" ? "comment" : token.kind === "string" ? "string" : "block-string";
+    const where = JSON.stringify(source.slice(token.start, Math.min(source.length, token.end)).slice(0, 80));
+    assert.equal(covered(spans, token, scope), true, `${token.kind} at ${token.start} ${where}`);
+  }
+}
+
+test("known grammar gaps keep the shape step 8 can flip", () => {
+  // TODO(step 8): """ is one lexer block comment. The grammar has no comment
+  // span there; it splits the quotes into strings. This fails when that
+  // comment scope appears, or when the string split changes.
+  const triple = '"""\nsecret\n"""\n';
+  const block = lex(triple).find((token) => token.kind === "blockComment");
+  assert.ok(block);
+  assert.equal(triple.slice(block.start, block.end), '"""\nsecret\n"""');
+  const tripleSpans = grammarSpans(triple);
+  assert.equal(tripleSpans.some((span) => span.scope === "comment"), false);
+  assert.deepEqual(
+    tripleSpans.map((span) => span.scope),
+    ["string", "string", "string"],
+  );
+
+  // The grammar string rule requires a closing quote. The lexer stops at the newline.
+  const open = '"unterminated\nnext\n';
+  const openTok = lex(open).find((token) => token.kind === "string");
+  assert.ok(openTok);
+  assert.equal(open.slice(openTok.start, openTok.end), '"unterminated');
+  assert.equal(grammarSpans(open).some((span) => span.scope === "string"), false);
+
+  // The grammar closes on the next `|`. The lexer keeps going when that `|` is not a block terminator.
+  const calc = "|calc 1|G\n";
+  const calcTok = lex(calc).find((token) => token.kind === "blockString");
+  assert.ok(calcTok);
+  assert.equal(calc.slice(calcTok.start, calcTok.end), "|calc 1|G");
+  const calcSpan = grammarSpans(calc).find((span) => span.scope === "block-string");
+  assert.ok(calcSpan);
+  assert.equal(calc.slice(calcSpan.start, calcSpan.end), "|calc 1|");
+
+  // A fence that does not follow `:` `{` `;` `&` or a line start is a lexer block string only.
+  const mid = "foo |md\nhi\n|\n";
+  const midTok = lex(mid).find((token) => token.kind === "blockString");
+  assert.ok(midTok);
+  assert.equal(mid.slice(midTok.start, midTok.end), "|md\nhi\n|");
+  assert.equal(covered(grammarSpans(mid), midTok, "block-string"), false);
+
+  // Not a gap: a backslash inside a closed string matches in both.
+  const escaped = '"a\\[[b"\n';
+  const esc = lex(escaped).find((token) => token.kind === "string");
+  assert.ok(esc);
+  assert.equal(covered(grammarSpans(escaped), esc, "string"), true);
+});
+
+test("grammar comment and string scopes agree with the lexer, except known gaps", () => {
+  const inputs = ['# tail\n', '"a\\nb"\n', "'q'\n", "x: |md\nhi\n|\n"];
+  for (const seed of SEEDS) {
+    for (const sample of samplesFor(seed)) inputs.push(sample.source);
+  }
+  for (const source of inputs) compareScopes(source);
 });
