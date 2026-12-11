@@ -2819,15 +2819,28 @@ export function peelTemplates(source: string): {
   };
 }
 
+/** A marker that does not occur in `source`, so user text cannot look like a placeholder. */
+function absentSentinel(source: string): string {
+  for (let n = 0; ; n++) {
+    const sentinel = `d2t${n.toString(36)}m`;
+    if (!source.includes(sentinel)) return sentinel;
+  }
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[\\^$*+?.()|[\]{}]/g, "\\$&");
+}
+
 /**
  * Replace `[[...]]` calls with tokens `d2 fmt` will not rewrite.
  * d2 fmt treats `#` inside a call as a comment and turns `"#c4552a"` into `" # c4552a"`.
  */
-export function maskTemplateCalls(source: string): { text: string; slots: string[] } {
+export function maskTemplateCalls(source: string): { text: string; slots: string[]; sentinel: string } {
+  const sentinel = absentSentinel(source);
   const slots: string[] = [];
   let out = "";
   const take = (start: number, end: number) => {
-    const token = `d2th${slots.length}end`;
+    const token = `${sentinel}${slots.length}e`;
     slots.push(source.slice(start, end));
     return token;
   };
@@ -2842,7 +2855,7 @@ export function maskTemplateCalls(source: string): { text: string; slots: string
     }
     out += source.slice(tok.start, tok.end);
   }
-  return { text: out, slots };
+  return { text: out, slots, sentinel };
 }
 
 /** `#>` or `# >`: d2 fmt inserts a space and would change the compiled comment text. */
@@ -2879,12 +2892,25 @@ function maskQuoted(source: string, start: number, end: number, take: (start: nu
   return out;
 }
 
-export function unmaskTemplateCalls(formatted: string, slots: string[]): string | null {
-  let text = formatted;
-  for (let n = 0; n < slots.length; n++) {
-    const token = `d2th${n}end`;
-    if (!text.includes(token)) return null;
-    text = text.replaceAll(token, () => slots[n]);
-  }
+/** One pass. The replacer return value is inserted literally, so restored text is not scanned again. */
+export function unmaskTemplateCalls(formatted: string, slots: string[], sentinel: string): string | null {
+  const re = new RegExp(`${escapeRegExp(sentinel)}(\\d+)e`, "g");
+  const seen = new Set<number>();
+  let ok = true;
+  const text = formatted.replace(re, (full, digits: string) => {
+    if (!/^\d+$/.test(digits)) {
+      ok = false;
+      return full;
+    }
+    const n = Number(digits);
+    const value = slots[n];
+    if (value === undefined) {
+      ok = false;
+      return full;
+    }
+    seen.add(n);
+    return value;
+  });
+  if (!ok || seen.size !== slots.length) return null;
   return text;
 }

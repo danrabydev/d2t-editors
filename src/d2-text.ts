@@ -14,7 +14,7 @@ export async function formatWithEngine(engine: WasmD2, source: string): Promise<
   const masked = maskTemplateCalls(source);
   try {
     const formatted = await engine.format(masked.text);
-    const text = unmaskTemplateCalls(formatted, masked.slots);
+    const text = unmaskTemplateCalls(formatted, masked.slots, masked.sentinel);
     if (text == null) return { ok: false, error: "d2 fmt dropped a template call" };
     return { ok: true, text };
   } catch (err) {

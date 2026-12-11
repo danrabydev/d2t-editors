@@ -112,7 +112,13 @@ test("compile time scales roughly linearly per KB", () => {
 test("format document is idempotent and preserves compiled output", { skip: !TEST_D2 && !REQUIRE_D2 }, () => {
   assert.ok(TEST_D2, "D2T_REQUIRE_D2=1 but no runnable d2 was found");
   const bin = TEST_D2 as string;
-  const corpus: string[] = ["a: A\nb: B\na -> b\n"];
+  const planted = "shape: d2th0end\n#> kept [[x]]\n# > see d2th1end\n[[box]]\n";
+  const plantedFmt = formatWithD2(planted, bin);
+  assert.equal(plantedFmt.ok, true, plantedFmt.ok ? "" : plantedFmt.error);
+  if (plantedFmt.ok) {
+    assert.equal(compile(plantedFmt.text, { banner: false }).d2, compile(planted, { banner: false }).d2);
+  }
+  const corpus: string[] = ["a: A\nb: B\na -> b\n", planted];
   for (const seed of SEEDS) {
     for (const sample of samplesFor(seed)) {
       if (sample.source.includes("...@") || sample.source.includes("@data.json")) continue;

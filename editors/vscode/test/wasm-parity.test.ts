@@ -53,7 +53,7 @@ test("bundled D2 format and validate match the d2 binary on the extension exampl
       const fmt: { status: number | null; stdout: string } = spawnSync(TEST_D2, ["fmt", "-"], { input: masked.text, encoding: "utf8" });
       const wasm = await engine.format(masked.text);
       if (fmt.status === 0) {
-        assert.equal(unmaskTemplateCalls(wasm, masked.slots), unmaskTemplateCalls(fmt.stdout ?? "", masked.slots), file);
+        assert.equal(unmaskTemplateCalls(wasm, masked.slots, masked.sentinel), unmaskTemplateCalls(fmt.stdout ?? "", masked.slots, masked.sentinel), file);
       }
       const report = await engine.validate(compiled.d2);
       const check = spawnSync(TEST_D2, ["validate", "-"], { input: compiled.d2, encoding: "utf8" });
