@@ -23,6 +23,8 @@ import { CalcError, resolveCalcDetailed } from "./calc.ts";
 import type { Host } from "./host.ts";
 import { linkImports, type ReadFile } from "./imports.ts";
 import { loadJsonVars, unmaskJsonText } from "./json-vars.ts";
+import { MAX_SOURCE_BYTES } from "./limits.ts";
+import { isSizeFailure } from "./size-failure.ts";
 import { LineIndex } from "./lexer.ts";
 import { expandTemplates, locate, retargetLoopOffset } from "./templates.ts";
 
@@ -92,7 +94,7 @@ export interface CompileResult {
   templateOnly: boolean;
 }
 
-export const MAX_SOURCE_BYTES = 1_000_000;
+export { MAX_SOURCE_BYTES };
 const MAX_BLOCK_DEPTH = 64;
 
 export interface CompileOptions {
@@ -1777,7 +1779,42 @@ function decodeUtf16Le(source: string): string {
   return out.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
 }
 
+export function sizeFailureResult(err: unknown): CompileResult | undefined {
+  if (!isSizeFailure(err)) return undefined;
+  return {
+    ok: false,
+    passthrough: false,
+    d2: "",
+    diagnostics: [
+      {
+        severity: "error",
+        message: `Compile stopped: ${err.message}`,
+        line: 1,
+        column: 1,
+        offset: 0,
+        length: 1,
+      },
+    ],
+    objects: [],
+    links: [],
+    symbols: [],
+    imports: [],
+    dependencies: [],
+    templateOnly: false,
+  };
+}
+
 export function compile(source: string, options: CompileOptions = {}): CompileResult {
+  try {
+    return compileInner(source, options);
+  } catch (err) {
+    const failed = sizeFailureResult(err);
+    if (failed) return failed;
+    throw err;
+  }
+}
+
+function compileInner(source: string, options: CompileOptions = {}): CompileResult {
   source = decodeUtf16Le(source);
   if (source.length > MAX_SOURCE_BYTES) {
     return {

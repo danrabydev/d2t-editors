@@ -8,6 +8,9 @@ import type { Diagnostic } from "./compiler.ts";
 import { importPath } from "./import-path.ts";
 import { readReasonText, readResource, type Host } from "./host.ts";
 import type { ReadFile } from "./imports.ts";
+import { MAX_SOURCE_BYTES } from "./limits.ts";
+import { isSizeFailure } from "./size-failure.ts";
+import { takeWithinOutput } from "./splice-budget.ts";
 import { locate } from "./templates.ts";
 
 const MAX_JSON_BYTES = 1_000_000;
@@ -50,16 +53,45 @@ export function loadJsonVars(
   readFile: ReadFile | undefined,
   host?: Host,
 ): JsonVars {
+  try {
+    return loadJsonVarsBody(source, filename, readFile, host);
+  } catch (err) {
+    if (!isSizeFailure(err)) throw err;
+    return {
+      text: source,
+      mapOffset: (offset) => offset,
+      diagnostics: [diag(source, 0, 1, `Compile stopped: ${err.message}`)],
+      files: [],
+    };
+  }
+}
+
+function loadJsonVarsBody(
+  source: string,
+  filename: string | undefined,
+  readFile: ReadFile | undefined,
+  host?: Host,
+): JsonVars {
   const hits = scan(source);
   if (!hits.length) return { text: source, mapOffset: (offset) => offset, diagnostics: [], files: [] };
   const diagnostics: Diagnostic[] = [];
   const files: string[] = [];
   const reps: { start: number; end: number; text: string }[] = [];
+  let inputBytes = source.length;
   for (const hit of hits) {
     const loaded = loadOne(hit, source, filename, readFile, host, diagnostics, files);
-    reps.push({ start: hit.start, end: hit.end, text: loaded });
+    inputBytes += loaded.bytes;
+    if (inputBytes > MAX_SOURCE_BYTES) {
+      diagnostics.push(diag(source, hit.start, hit.end - hit.start, `Input exceeds ${MAX_SOURCE_BYTES} bytes`));
+      break;
+    }
+    reps.push({ start: hit.start, end: hit.end, text: loaded.text });
   }
-  const applied = apply(source, reps);
+  const capped = takeWithinOutput(source, reps, (rep) => rep.text, MAX_SOURCE_BYTES);
+  if (capped.overflow) {
+    diagnostics.push(diag(source, capped.overflow.start, capped.overflow.end - capped.overflow.start, `Expanded output exceeds ${MAX_SOURCE_BYTES} bytes`));
+  }
+  const applied = apply(source, capped.kept);
   return { text: applied.text, mapOffset: applied.mapOffset, diagnostics, files };
 }
 
@@ -71,11 +103,11 @@ function loadOne(
   host: Host | undefined,
   diagnostics: Diagnostic[],
   files: string[],
-): string {
+): { text: string; bytes: number } {
   const fallback = hit.kind === "spread" ? "{}" : '""';
-  const fail = (message: string): string => {
+  const fail = (message: string, bytes = 0): { text: string; bytes: number } => {
     diagnostics.push(diag(source, hit.start, hit.end - hit.start, message));
-    return fallback;
+    return { text: fallback, bytes };
   };
   if (!filename) return fail(`A .json import needs a filename so its path can be resolved`);
   let resolved = "";
@@ -99,23 +131,23 @@ function loadOne(
   try {
     parsed = JSON.parse(text);
   } catch (err) {
-    return fail(`Cannot load "${hit.spec}": ${jsonPosition(text, err)}`);
+    return fail(`Cannot load "${hit.spec}": ${jsonPosition(text, err)}`, text.length);
   }
   const root = rootName(hit.spec);
   try {
     if (hit.kind === "spread") {
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        return fail(`Cannot load "${hit.spec}": vars spread needs a JSON object`);
+        return fail(`Cannot load "${hit.spec}": vars spread needs a JSON object`, text.length);
       }
       const obj = parsed as Record<string, unknown>;
       const parts = Object.keys(obj).map(
         (key) => `${emitKey(key)}: ${emitValue(obj[key], key, 1)}`,
       );
-      return `{${parts.join("; ")}}`;
+      return { text: `{${parts.join("; ")}}`, bytes: text.length };
     }
-    return emitValue(parsed, root, 1);
+    return { text: emitValue(parsed, root, 1), bytes: text.length };
   } catch (err) {
-    if (err instanceof JsonVarsError) return fail(`Cannot load "${hit.spec}": ${err.message}`);
+    if (err instanceof JsonVarsError) return fail(`Cannot load "${hit.spec}": ${err.message}`, text.length);
     throw err;
   }
 }

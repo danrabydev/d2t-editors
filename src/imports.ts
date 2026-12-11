@@ -2,6 +2,9 @@ import type { Diagnostic } from "./compiler.ts";
 import { importPath } from "./import-path.ts";
 import { readReasonText, readResource, type Host } from "./host.ts";
 import { lex, locateOffset } from "./lexer.ts";
+import { MAX_SOURCE_BYTES } from "./limits.ts";
+import { isSizeFailure } from "./size-failure.ts";
+import { takeWithinOutput } from "./splice-budget.ts";
 import { locate, peelTemplates, type ForeignTemplate } from "./templates.ts";
 
 export type ReadFile = (
@@ -32,6 +35,8 @@ interface Loaded {
   diagnostics: Diagnostic[];
   imports: string[];
   replacements: { start: number; end: number; insert: string }[];
+  /** Byte size of this file. Repeated splices add it again. */
+  bytes: number;
 }
 
 const MAX_DEPTH = 32;
@@ -45,6 +50,23 @@ const MAX_DEPTH = 32;
  * the same name, the earlier import wins. Both cases are warnings.
  */
 export function linkImports(source: string, filename: string | undefined, readFile: ReadFile | undefined, host?: Host): LinkedSource {
+  try {
+    return linkImportsBody(source, filename, readFile, host);
+  } catch (err) {
+    if (!isSizeFailure(err)) throw err;
+    return {
+      text: source,
+      mapOffset: (offset) => offset,
+      isInserted: () => false,
+      foreign: [],
+      diagnostics: [diag(source, 0, 1, "error", `Compile stopped: ${err.message}`)],
+      imports: [],
+      templateOnly: false,
+    };
+  }
+}
+
+function linkImportsBody(source: string, filename: string | undefined, readFile: ReadFile | undefined, host?: Host): LinkedSource {
   const blank = (diagnostics: Diagnostic[] = []): LinkedSource => ({
     text: source,
     mapOffset: (offset) => offset,
@@ -83,6 +105,7 @@ function loadText(file: string, text: string, stack: string[], cache: Map<string
   const cuts = peelTemplates(text).cuts;
   const hits = scanImports(text).filter((hit) => !cuts.some((cut) => hit.start >= cut.start && hit.start < cut.end));
   const diagnostics: Diagnostic[] = [];
+  let inputBytes = text.length;
   const imports: string[] = [];
   const incoming: ForeignTemplate[] = [];
   const replacements: { start: number; end: number; insert: string }[] = [];
@@ -116,14 +139,20 @@ function loadText(file: string, text: string, stack: string[], cache: Map<string
       diagnostics.push(diag(text, hit.start, hit.end - hit.start, "error", `Cannot import "${hit.spec}": ${readReasonText(got.reason)}`));
       continue;
     }
-    if (got.text.length > 1_000_000) {
-      diagnostics.push(diag(text, hit.start, hit.end - hit.start, "error", `Cannot import "${hit.spec}": file exceeds 1000000 bytes`));
+    if (got.text.length > MAX_SOURCE_BYTES) {
+      diagnostics.push(diag(text, hit.start, hit.end - hit.start, "error", `Cannot import "${hit.spec}": file exceeds ${MAX_SOURCE_BYTES} bytes`));
       continue;
     }
     let child = cache.get(resolved);
     if (!child) {
       child = loadText(resolved, got.text, [...stack, resolved], cache, readFile, host, depth + 1);
+      child.bytes = got.text.length;
       cache.set(resolved, child);
+    }
+    inputBytes += child.bytes;
+    if (inputBytes > MAX_SOURCE_BYTES) {
+      diagnostics.push(diag(text, hit.start, hit.end - hit.start, "error", `Input exceeds ${MAX_SOURCE_BYTES} bytes`));
+      break;
     }
     for (const dep of child.imports) if (!imports.includes(dep)) imports.push(dep);
     const childError = child.diagnostics.find((item) => item.severity === "error");
@@ -176,12 +205,19 @@ function loadText(file: string, text: string, stack: string[], cache: Map<string
       params: own.params,
     });
   }
+  const capped = takeWithinOutput(text, replacements, (rep) => rep.insert, MAX_SOURCE_BYTES);
+  if (capped.overflow) {
+    diagnostics.push(
+      diag(text, capped.overflow.start, capped.overflow.end - capped.overflow.start, "error", `Expanded output exceeds ${MAX_SOURCE_BYTES} bytes`),
+    );
+  }
   return {
-    spread: tidy(peelTemplates(applyHits(text, replacements).text).body),
+    spread: tidy(peelTemplates(applyHits(text, capped.kept).text).body),
     templates,
     diagnostics,
     imports,
-    replacements,
+    replacements: capped.kept,
+    bytes: 0,
   };
 }
 

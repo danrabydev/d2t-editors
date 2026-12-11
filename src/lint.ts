@@ -55,10 +55,19 @@ export function lintGenerated(d2: string, bin: string, nearFile?: string): Diagn
   }
 }
 
-function runValidate(bin: string, args: string[], input?: string): Diagnostic[] {
-  const run = spawnSync(bin, args, { input, encoding: "utf8", shell: false });
+export const LINT_TIMEOUT_MS = 30_000;
+
+/** Run an external d2 command. A timeout is a diagnostic, not a silent miss. */
+export function diagnoseExternal(bin: string, args: string[], timeoutMs: number, input?: string): Diagnostic[] {
+  const run = spawnSync(bin, args, { input, encoding: "utf8", shell: false, timeout: timeoutMs });
+  const code = run.error && (run.error as NodeJS.ErrnoException).code;
+  if (code === "ETIMEDOUT") return [atTop(`d2: validate timed out after ${timeoutMs}ms`)];
   if (run.error) return [];
   return parseValidate(run.status, run.stdout || "", run.stderr || "");
+}
+
+function runValidate(bin: string, args: string[], input?: string): Diagnostic[] {
+  return diagnoseExternal(bin, args, LINT_TIMEOUT_MS, input);
 }
 
 function parseValidate(status: number | null, stdout: string, stderr: string): Diagnostic[] {
