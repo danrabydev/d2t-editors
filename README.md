@@ -14,7 +14,7 @@ You need Node.js 22.18 or newer (type stripping). There is no install step. Save
 
 `d2` is optional for compiling. When it's on `PATH` (or `D2_BIN` points at it), d2t runs `d2 validate` before it writes a `.d2` and skips the write if d2 reports an error. The VS Code extension has its own `d2t.d2Path` setting for this. `--render` needs `d2` either way.
 
-The one-page reference is [editors/vscode/CHEATSHEET.md](editors/vscode/CHEATSHEET.md), and the [PDF](https://github.com/danrabydev/d2t-editors/raw/main/docs/d2t-cheatsheet.pdf) is the same page.
+The one-page reference is [editors/vscode/CHEATSHEET.md](editors/vscode/CHEATSHEET.md), and the [PDF](https://github.com/danrabydev/d2t-editors/raw/main/docs/d2t-cheatsheet.pdf) is the same page. The language is specified in [docs/SPEC.md](docs/SPEC.md).
 
 ## Templates
 
