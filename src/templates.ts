@@ -2832,7 +2832,7 @@ export function maskTemplateCalls(source: string): { text: string; slots: string
     return token;
   };
   for (const tok of lex(source)) {
-    if (tok.kind === "hole") {
+    if (tok.kind === "hole" || (tok.kind === "comment" && liveCommentMarker(source, tok.start, tok.end))) {
       out += take(tok.start, tok.end);
       continue;
     }
@@ -2843,6 +2843,14 @@ export function maskTemplateCalls(source: string): { text: string; slots: string
     out += source.slice(tok.start, tok.end);
   }
   return { text: out, slots };
+}
+
+/** `#>` or `# >`: d2 fmt inserts a space and would change the compiled comment text. */
+function liveCommentMarker(source: string, start: number, end: number): boolean {
+  if (source[start] !== "#") return false;
+  let i = start + 1;
+  while (i < end && (source[i] === " " || source[i] === "\t")) i++;
+  return i < end && source[i] === ">";
 }
 
 /** A quoted string, with holes inside it masked. The quote marks stay. */
