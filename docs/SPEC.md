@@ -149,7 +149,7 @@ Status: not yet implemented on main (current: `parseLiteral` turns a CSS color n
 
 Block comments stay in the grammar as comments (issue #71). Holes inside them keep expanding in loop and template bodies. A substituted value that contains `"""` is escaped so it cannot terminate the comment. An unterminated `"""` is an error.
 
-Status: not yet implemented on main (current: holes inside `"""` do expand, because the expander pairs quotes on one line and never sees the block, `templates.ts:1211` and `comments.test.ts:66`; a substituted `"""` is not escaped, and an unterminated block is not an error). The diagram parser already skips a closed block (`compiler.ts:312`).
+Status: not yet implemented on main (current: holes inside `"""` do expand, because the expander pairs quotes on one line and never sees the block, `templates.ts:1211` and `comments.test.ts:66`; a substituted `"""` is not escaped, and an unterminated block is not an error). The diagram parser already skips a closed block (`compiler.ts:312`). The editor grammar does not: `editors/vscode/syntaxes/d2t.tmLanguage.json` still matches only `#.*$` as a comment, so `"""` is not scoped as a comment there.
 
 ### (g) One var table
 
