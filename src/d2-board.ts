@@ -2005,6 +2005,7 @@ function absorbImports(
       if (imported.imports.some((item) => !item.file.endsWith(".d2t"))) {
         diagnostics.push({
           severity: "warning",
+          code: "D2T120",
           message: `stylesheet: import nesting exceeds ${MAX_IMPORT_DEPTH}`,
           line: 1,
           column: 1,

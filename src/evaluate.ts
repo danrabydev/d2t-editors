@@ -45,14 +45,17 @@ export class CalcError extends Error {
   readonly column: number;
   readonly offset: number;
   readonly length: number;
+  /** Stable diagnostic code, set where the error is raised. */
+  code: string;
 
-  constructor(message: string, line = 1, column = 1, offset = 0, length = 1) {
+  constructor(message: string, line = 1, column = 1, offset = 0, length = 1, code = "D2T900") {
     super(message);
     this.name = "CalcError";
     this.line = line;
     this.column = column;
     this.offset = offset;
     this.length = length;
+    this.code = code;
   }
 }
 
@@ -60,9 +63,9 @@ export function offsetToLine(src: string, offset: number): { line: number; colum
   return locateOffset(src, offset);
 }
 
-function problem(src: string, offset: number, message: string, length = 1): CalcError {
+function problem(src: string, offset: number, code: string, message: string, length = 1): CalcError {
   const at = offsetToLine(src, offset);
-  return new CalcError(message, at.line, at.column, offset, length);
+  return new CalcError(message, at.line, at.column, offset, length, code);
 }
 
 export interface Token {
@@ -260,7 +263,7 @@ function isIdentPart(c: string): boolean {
 }
 
 function clean(n: number): number {
-  if (!Number.isFinite(n)) throw new CalcError("result is not a finite number");
+  if (!Number.isFinite(n)) throw new CalcError("result is not a finite number", 1, 1, 0, 1, "D2T300");
   if (Object.is(n, -0)) return 0;
   const rounded = Math.round(n);
   if (Math.abs(n - rounded) < 1e-9) return rounded;
@@ -295,7 +298,7 @@ export function formatCalcValue(value: CalcValue | undefined): string {
   if (typeof value === "boolean") return value ? "true" : "false";
   if (typeof value === "string") {
     if (value.length > MAX_CALC_CHARS) {
-      throw new CalcError(`result exceeds ${MAX_CALC_CHARS} characters`);
+      throw new CalcError(`result exceeds ${MAX_CALC_CHARS} characters`, 1, 1, 0, 1, "D2T300");
     }
     return quoteD2(value);
   }
@@ -303,12 +306,12 @@ export function formatCalcValue(value: CalcValue | undefined): string {
   if (value.type === "rate") return `${formatNumber(value.amount)}/s`;
   if (value.type === "color") return quoteD2(value.hex);
   const article = value.type === "array" ? "an" : "a";
-  throw new CalcError(`[[${value.path}]] is ${article} ${value.type}; compare a field or use it alone`);
+  throw new CalcError(`[[${value.path}]] is ${article} ${value.type}; compare a field or use it alone`, 1, 1, 0, 1, "D2T312");
 }
 
 export function tokenize(src: string): Token[] {
   if (src.length > MAX_CALC_CHARS) {
-    throw problem(src, 0, `expression exceeds ${MAX_CALC_CHARS} characters`, src.length);
+    throw problem(src, 0, "D2T012", `expression exceeds ${MAX_CALC_CHARS} characters`, src.length);
   }
   const tokens: Token[] = [];
   const n = src.length;
@@ -324,20 +327,20 @@ export function tokenize(src: string): Token[] {
       i += 2;
       while (isSpace(src[i] ?? "")) i++;
       const nameStart = i;
-      if (!isIdentStart(src[i] ?? "")) throw problem(src, pos, "empty variable name", 2);
+      if (!isIdentStart(src[i] ?? "")) throw problem(src, pos, "D2T302", "empty variable name", 2);
       while (isIdentPart(src[i] ?? "") || src[i] === "-") i++;
       while (src[i] === ".") {
         const dot = i;
         i++;
-        if (!isIdentStart(src[i] ?? "")) throw problem(src, dot, "invalid variable name", 1);
+        if (!isIdentStart(src[i] ?? "")) throw problem(src, dot, "D2T302", "invalid variable name", 1);
         while (isIdentPart(src[i] ?? "") || src[i] === "-") i++;
       }
       const name = src.slice(nameStart, i);
       if (name.split(".").some((seg) => seg.length === 0 || seg.startsWith("-") || seg.endsWith("-") || seg.includes("--"))) {
-        throw problem(src, nameStart, "invalid variable name", name.length);
+        throw problem(src, nameStart, "D2T302", "invalid variable name", name.length);
       }
       while (isSpace(src[i] ?? "")) i++;
-      if (src[i] !== "}") throw problem(src, pos, "unterminated variable", i - pos);
+      if (src[i] !== "}") throw problem(src, pos, "D2T302", "unterminated variable", i - pos);
       i++;
       tokens.push({ kind: "var", pos, end: i, text: name });
       continue;
@@ -349,7 +352,7 @@ export function tokenize(src: string): Token[] {
       while (i < n) {
         if (src[i] === "\\") {
           const nch = src[i + 1];
-          if (!nch || nch === "\n" || nch === "\r") throw problem(src, pos, "unterminated string", i - pos);
+          if (!nch || nch === "\n" || nch === "\r") throw problem(src, pos, "D2T303", "unterminated string", i - pos);
           const map: Record<string, string> = { n: "\n", t: "\t", r: "\r" };
           value += map[nch] ?? nch;
           i += 2;
@@ -369,7 +372,7 @@ export function tokenize(src: string): Token[] {
         value += src[i];
         i++;
       }
-      if (!closed) throw problem(src, pos, "unterminated string", i - pos);
+      if (!closed) throw problem(src, pos, "D2T303", "unterminated string", i - pos);
       tokens.push({ kind: "string", pos, end: i, text: src.slice(pos, i), str: value });
       continue;
     }
@@ -378,7 +381,7 @@ export function tokenize(src: string): Token[] {
       while (/[0-9a-fA-F]/.test(src[j] ?? "")) j++;
       const len = j - (i + 1);
       if (len !== 3 && len !== 4 && len !== 6 && len !== 8) {
-        throw problem(src, pos, "invalid hex color", Math.max(1, j - pos));
+        throw problem(src, pos, "D2T304", "invalid hex color", Math.max(1, j - pos));
       }
       tokens.push({ kind: "color", pos, end: j, text: src.slice(pos, j) });
       i = j;
@@ -447,7 +450,7 @@ export function tokenize(src: string): Token[] {
       i++;
       continue;
     }
-    throw problem(src, pos, `unexpected character ${JSON.stringify(c)}`);
+    throw problem(src, pos, "D2T305", `unexpected character ${JSON.stringify(c)}`);
   }
   return tokens;
 }
@@ -475,14 +478,14 @@ function expandHex(body: string): { hex: string; alpha: number } {
 export function colorFromHex(text: string, pos = 0, src = text): CalcColor {
   const body = text.startsWith("#") ? text.slice(1) : text;
   const { hex, alpha } = expandHex(body);
-  if (alpha < 1 - 1e-9) throw problem(src, pos, ALPHA_ERROR, text.length);
+  if (alpha < 1 - 1e-9) throw problem(src, pos, "D2T306", ALPHA_ERROR, text.length);
   return { type: "color", hex };
 }
 
 function namedColor(name: string, pos: number, src: string): CalcColor {
-  if (name.toLowerCase() === "transparent") throw problem(src, pos, ALPHA_ERROR, name.length);
+  if (name.toLowerCase() === "transparent") throw problem(src, pos, "D2T306", ALPHA_ERROR, name.length);
   const hex = NAMED[name.toLowerCase()];
-  if (!hex) throw problem(src, pos, `unknown name "${name}"`, name.length);
+  if (!hex) throw problem(src, pos, "D2T307", `unknown name "${name}"`, name.length);
   return { type: "color", hex };
 }
 
@@ -499,13 +502,13 @@ class Parser {
 
   parse(): Ast {
     if (this.src.length > MAX_CALC_CHARS) {
-      throw problem(this.src, 0, `expression exceeds ${MAX_CALC_CHARS} characters`, this.src.length);
+      throw problem(this.src, 0, "D2T012", `expression exceeds ${MAX_CALC_CHARS} characters`, this.src.length);
     }
-    if (this.tokens.length === 0) throw problem(this.src, 0, "empty calc expression");
+    if (this.tokens.length === 0) throw problem(this.src, 0, "D2T301", "empty calc expression");
     const ast = this.parseTernary();
     if (!this.done()) {
       const tok = this.peek();
-      throw problem(this.src, tok.pos, `unexpected ${tok.text}`, tok.end - tok.pos);
+      throw problem(this.src, tok.pos, "D2T308", `unexpected ${tok.text}`, tok.end - tok.pos);
     }
     return ast;
   }
@@ -531,13 +534,13 @@ class Parser {
 
   private expect(text: string): void {
     const tok = this.peek();
-    if (!this.eat(text)) throw problem(this.src, tok.pos, `expected '${text}'`, Math.max(1, tok.end - tok.pos));
+    if (!this.eat(text)) throw problem(this.src, tok.pos, "D2T309", `expected '${text}'`, Math.max(1, tok.end - tok.pos));
   }
 
   private enter(pos: number): void {
     this.depth++;
     if (this.depth > MAX_CALC_DEPTH) {
-      throw problem(this.src, pos, `expression nesting exceeds ${MAX_CALC_DEPTH}`);
+      throw problem(this.src, pos, "D2T013", `expression nesting exceeds ${MAX_CALC_DEPTH}`);
     }
   }
 
@@ -687,7 +690,7 @@ class Parser {
       this.leave();
       return inner;
     }
-    throw problem(this.src, tok.pos, "expected an expression", Math.max(1, tok.end - tok.pos));
+    throw problem(this.src, tok.pos, "D2T309", "expected an expression", Math.max(1, tok.end - tok.pos));
   }
 
   private parseCall(name: Token): Ast {
@@ -922,15 +925,15 @@ function asColor(value: CalcValue, src: string, pos: number): string {
     if (/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(text)) {
       return colorFromHex(text, pos, src).hex;
     }
-    if (text.toLowerCase() === "transparent") throw problem(src, pos, ALPHA_ERROR, text.length);
+    if (text.toLowerCase() === "transparent") throw problem(src, pos, "D2T306", ALPHA_ERROR, text.length);
     const named = NAMED[text.toLowerCase()];
     if (named) return named;
   }
-  throw problem(src, pos, "expected a color");
+  throw problem(src, pos, "D2T309", "expected a color");
 }
 
 function asNumber(value: CalcValue, src: string, pos: number, what: string): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) throw problem(src, pos, `${what} must be a number`);
+  if (typeof value !== "number" || !Number.isFinite(value)) throw problem(src, pos, "D2T310", `${what} must be a number`);
   return value;
 }
 
@@ -964,7 +967,7 @@ function evalAst(ast: Ast, scope: CalcScope, src: string, names: CalcNames = "co
     case "rate": {
       const inner = evalAst(ast.expr, scope, src, names);
       if (inner === undefined) return undefined;
-      if (typeof inner !== "number") throw problem(src, ast.pos, "a rate (/s) needs a number");
+      if (typeof inner !== "number") throw problem(src, ast.pos, "D2T311", "a rate (/s) needs a number");
       return { type: "rate", amount: clean(inner) };
     }
     default:
@@ -979,7 +982,7 @@ function isAggregate(value: CalcValue | undefined): value is CalcAggregate {
 function rejectAggregate(value: CalcValue | undefined, src: string, pos: number): void {
   if (!isAggregate(value)) return;
   const article = value.type === "array" ? "an" : "a";
-  throw problem(src, pos, `[[${value.path}]] is ${article} ${value.type}; compare a field or use it alone`);
+  throw problem(src, pos, "D2T312", `[[${value.path}]] is ${article} ${value.type}; compare a field or use it alone`);
 }
 
 function evalUnary(ast: Extract<Ast, { type: "unary" }>, scope: CalcScope, src: string, names: CalcNames = "color"): CalcValue | undefined {
@@ -990,12 +993,12 @@ function evalUnary(ast: Extract<Ast, { type: "unary" }>, scope: CalcScope, src: 
   if (ast.op === "+") {
     if (typeof value === "number") return clean(value);
     if (isDuration(value) || isRate(value)) return value;
-    throw problem(src, ast.pos, "unary plus expects a number, duration, or rate");
+    throw problem(src, ast.pos, "D2T313", "unary plus expects a number, duration, or rate");
   }
   if (typeof value === "number") return clean(-value);
   if (isDuration(value)) return { type: "duration", amount: clean(-value.amount), unit: value.unit };
   if (isRate(value)) return { type: "rate", amount: clean(-value.amount) };
-  throw problem(src, ast.pos, "unary minus expects a number, duration, or rate");
+  throw problem(src, ast.pos, "D2T313", "unary minus expects a number, duration, or rate");
 }
 
 function evalBinary(ast: Extract<Ast, { type: "binary" }>, scope: CalcScope, src: string, names: CalcNames = "color"): CalcValue | undefined {
@@ -1029,7 +1032,7 @@ function compare(ast: Extract<Ast, { type: "binary" }>, left: CalcValue, right: 
   if (isDuration(left) && isDuration(right)) return rel(ast.op, toMs(left) - toMs(right));
   if (isRate(left) && isRate(right)) return rel(ast.op, left.amount - right.amount);
   if (isDuration(left) || isDuration(right) || isRate(left) || isRate(right) || isColor(left) || isColor(right)) {
-    throw problem(src, ast.pos, `cannot compare ${kindOf(left)} and ${kindOf(right)}`);
+    throw problem(src, ast.pos, "D2T314", `cannot compare ${kindOf(left)} and ${kindOf(right)}`);
   }
   if (typeof left === "string" && typeof right === "string") {
     const delta = left < right ? -1 : left > right ? 1 : 0;
@@ -1045,7 +1048,7 @@ function mix(left: CalcValue, right: CalcValue, src: string, pos: number): void 
   const l = kindOf(left);
   const r = kindOf(right);
   if ((l === "rate" && r === "duration") || (l === "duration" && r === "rate")) {
-    throw problem(src, pos, "cannot mix rate and duration");
+    throw problem(src, pos, "D2T315", "cannot mix rate and duration");
   }
 }
 
@@ -1056,16 +1059,16 @@ function arith(ast: Extract<Ast, { type: "binary" }>, left: CalcValue, right: Ca
     const l = jsToNumber(left);
     const r = jsToNumber(right);
     if (!Number.isFinite(l) || !Number.isFinite(r)) {
-      throw problem(src, ast.pos, `cannot ${op === "+" ? "add" : "use"} ${kindOf(left)} and ${kindOf(right)}`);
+      throw problem(src, ast.pos, "D2T316", `cannot ${op === "+" ? "add" : "use"} ${kindOf(left)} and ${kindOf(right)}`);
     }
     if (op === "+") return clean(l + r);
     if (op === "-") return clean(l - r);
     if (op === "*") return clean(l * r);
     if (op === "%") {
-      if (r === 0) throw problem(src, ast.pos, "modulo by zero");
+      if (r === 0) throw problem(src, ast.pos, "D2T317", "modulo by zero");
       return clean(l % r);
     }
-    if (r === 0) throw problem(src, ast.pos, "division by zero");
+    if (r === 0) throw problem(src, ast.pos, "D2T317", "division by zero");
     return clean(l / r);
   }
   if (isDuration(left) && isDuration(right) && (op === "+" || op === "-")) {
@@ -1075,11 +1078,11 @@ function arith(ast: Extract<Ast, { type: "binary" }>, left: CalcValue, right: Ca
   }
   if (isDuration(left) && isDuration(right) && op === "/") {
     const denom = toMs(right);
-    if (denom === 0) throw problem(src, ast.pos, "division by zero");
+    if (denom === 0) throw problem(src, ast.pos, "D2T317", "division by zero");
     return clean(toMs(left) / denom);
   }
   if (isDuration(left) && typeof right === "number" && (op === "*" || op === "/")) {
-    if (op === "/" && right === 0) throw problem(src, ast.pos, "division by zero");
+    if (op === "/" && right === 0) throw problem(src, ast.pos, "D2T317", "division by zero");
     return { type: "duration", amount: clean(op === "*" ? left.amount * right : left.amount / right), unit: left.unit };
   }
   if (typeof left === "number" && isDuration(right) && op === "*") {
@@ -1089,28 +1092,28 @@ function arith(ast: Extract<Ast, { type: "binary" }>, left: CalcValue, right: Ca
     return { type: "rate", amount: clean(op === "+" ? left.amount + right.amount : left.amount - right.amount) };
   }
   if (isRate(left) && isRate(right) && op === "/") {
-    if (right.amount === 0) throw problem(src, ast.pos, "division by zero");
+    if (right.amount === 0) throw problem(src, ast.pos, "D2T317", "division by zero");
     return clean(left.amount / right.amount);
   }
   if (isRate(left) && typeof right === "number" && (op === "*" || op === "/")) {
-    if (op === "/" && right === 0) throw problem(src, ast.pos, "division by zero");
+    if (op === "/" && right === 0) throw problem(src, ast.pos, "D2T317", "division by zero");
     return { type: "rate", amount: clean(op === "*" ? left.amount * right : left.amount / right) };
   }
   if (typeof left === "number" && isRate(right) && op === "*") {
     return { type: "rate", amount: clean(left * right.amount) };
   }
   if ((kindOf(left) === "number" && kindOf(right) === "duration") || (kindOf(left) === "duration" && kindOf(right) === "number")) {
-    throw problem(src, ast.pos, "cannot mix a number and a duration");
+    throw problem(src, ast.pos, "D2T318", "cannot mix a number and a duration");
   }
   if ((kindOf(left) === "number" && kindOf(right) === "rate") || (kindOf(left) === "rate" && kindOf(right) === "number")) {
-    throw problem(src, ast.pos, "cannot mix a number and a rate");
+    throw problem(src, ast.pos, "D2T318", "cannot mix a number and a rate");
   }
-  throw problem(src, ast.pos, `cannot ${op === "+" ? "add" : "use"} ${kindOf(left)} and ${kindOf(right)}`);
+  throw problem(src, ast.pos, "D2T316", `cannot ${op === "+" ? "add" : "use"} ${kindOf(left)} and ${kindOf(right)}`);
 }
 
 function needArgs(ast: Extract<Ast, { type: "call" }>, src: string, count: number, orMore = false): void {
   if (orMore ? ast.args.length < count : ast.args.length !== count) {
-    throw problem(src, ast.pos, `${ast.name}() expects ${count} argument${count === 1 ? "" : "s"}`, ast.name.length);
+    throw problem(src, ast.pos, "D2T323", `${ast.name}() expects ${count} argument${count === 1 ? "" : "s"}`, ast.name.length);
   }
 }
 
@@ -1120,7 +1123,7 @@ function evalCall(ast: Extract<Ast, { type: "call" }>, scope: CalcScope, src: st
   if (name === "rgb" || name === "rgba" || name === "hsl" || name === "lighten" || name === "darken" || name === "contrast") {
     return evalColorFn(ast, scope, src, names);
   }
-  throw problem(src, ast.pos, `unknown function "${name}"`, name.length);
+  throw problem(src, ast.pos, "D2T322", `unknown function "${name}"`, name.length);
 }
 
 /**
@@ -1131,7 +1134,7 @@ function evalCall(ast: Extract<Ast, { type: "call" }>, scope: CalcScope, src: st
 function evalRoundFn(ast: Extract<Ast, { type: "call" }>, scope: CalcScope, src: string, names: CalcNames = "color"): CalcValue | undefined {
   const name = ast.name;
   if (ast.args.length < 1 || ast.args.length > 2) {
-    throw problem(src, ast.pos, `${name}() expects 1 or 2 arguments`, name.length);
+    throw problem(src, ast.pos, "D2T323", `${name}() expects 1 or 2 arguments`, name.length);
   }
   const raw = evalAst(ast.args[0] as Ast, scope, src, names);
   if (raw === undefined) return undefined;
@@ -1143,7 +1146,7 @@ function evalRoundFn(ast: Extract<Ast, { type: "call" }>, scope: CalcScope, src:
     const at = ast.args[1]?.pos ?? ast.pos;
     step = asPlainNumber(rawStep, src, at, `${name}() step`);
     if (!Number.isFinite(step) || step <= 0) {
-      throw problem(src, at, `${name}() step must be a finite number greater than 0`);
+      throw problem(src, at, "D2T324", `${name}() step must be a finite number greater than 0`);
     }
   }
   const quotient = value / step;
@@ -1161,7 +1164,7 @@ function roundHalfAway(quotient: number): number {
 function asPlainNumber(value: CalcValue, src: string, pos: number, what: string): number {
   if (typeof value === "number" && Number.isFinite(value)) return value;
   const kind = typeof value === "number" ? "non-finite number" : kindOf(value);
-  throw problem(src, pos, `${what} expects a number, not a ${kind}`);
+  throw problem(src, pos, "D2T325", `${what} expects a number, not a ${kind}`);
 }
 
 function evalColorFn(ast: Extract<Ast, { type: "call" }>, scope: CalcScope, src: string, names: CalcNames = "color"): CalcValue | undefined {
@@ -1178,8 +1181,8 @@ function evalColorFn(ast: Extract<Ast, { type: "call" }>, scope: CalcScope, src:
     if (args.some((value) => value === undefined)) return undefined;
     const nums = args.map((value, index) => asNumber(value as CalcValue, src, ast.args[index]?.pos ?? ast.pos, "rgba() channel"));
     const alpha = nums[3] ?? 0;
-    if (alpha > 1 + 1e-9 || alpha < -1e-9) throw problem(src, ast.args[3]?.pos ?? ast.pos, "rgba alpha must be between 0 and 1");
-    if (alpha < 1 - 1e-9) throw problem(src, ast.args[3]?.pos ?? ast.pos, "rgba alpha is below 1; use style.opacity for transparency");
+    if (alpha > 1 + 1e-9 || alpha < -1e-9) throw problem(src, ast.args[3]?.pos ?? ast.pos, "D2T306", "rgba alpha must be between 0 and 1");
+    if (alpha < 1 - 1e-9) throw problem(src, ast.args[3]?.pos ?? ast.pos, "D2T306", "rgba alpha is below 1; use style.opacity for transparency");
     return { type: "color", hex: rgbToHex(nums[0] ?? 0, nums[1] ?? 0, nums[2] ?? 0) };
   }
   if (ast.name === "hsl") {
@@ -1204,7 +1207,7 @@ function evalColorFn(ast: Extract<Ast, { type: "call" }>, scope: CalcScope, src:
     return { type: "color", hex: rgbToHex(rgb.r, rgb.g, rgb.b) };
   }
   if (ast.args.length < 2 || ast.args.length > 3) {
-    throw problem(src, ast.pos, "contrast() expects 2 or 3 arguments", ast.name.length);
+    throw problem(src, ast.pos, "D2T323", "contrast() expects 2 or 3 arguments", ast.name.length);
   }
   const bg = evalAst(ast.args[0] as Ast, scope, src, names);
   const fg = evalAst(ast.args[1] as Ast, scope, src, names);
@@ -1254,7 +1257,7 @@ export function parseLiteral(raw: string): CalcValue | undefined {
   const rate = RATE.exec(text);
   if (rate) return { type: "rate", amount: clean(Number(rate[1])) };
   if (NUMBER.test(text)) return clean(Number(text));
-  if (text.toLowerCase() === "transparent") throw new CalcError(ALPHA_ERROR);
+  if (text.toLowerCase() === "transparent") throw new CalcError(ALPHA_ERROR, 1, 1, 0, 1, "D2T306");
   if (/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(text)) return colorFromHex(text);
   return text;
 }

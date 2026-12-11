@@ -19,7 +19,6 @@
  */
 
 import { followsBlockFence, inlineBlockCloser } from "./block-closer.ts";
-import { codeFor } from "./codes.ts";
 import { CalcError, resolveCalcDetailed } from "./calc.ts";
 import type { Host } from "./host.ts";
 import { linkImports, type ReadFile } from "./imports.ts";
@@ -292,9 +291,9 @@ class Parser {
     return this.lines.locate(Math.max(0, Math.min(offset, this.n)));
   }
 
-  diag(offset: number, length: number, severity: Diagnostic["severity"], message: string) {
+  diag(offset: number, length: number, severity: Diagnostic["severity"], message: string, code: string) {
     const { line, column } = this.pos(offset);
-    this.diags.push({ severity, message, line, column, offset, length });
+    this.diags.push({ severity, code, message, line, column, offset, length });
   }
 
   hspace() {
@@ -429,7 +428,7 @@ class Parser {
       if (raw[i] !== "|") continue;
       if (blockTagOf(raw.slice(i)) !== "calc") continue;
       const tag = outer || "block";
-      this.diag(offset + i, Math.min(raw.length - i, 24), "error", `a |calc block is not evaluated inside a ${tag} string`);
+      this.diag(offset + i, Math.min(raw.length - i, 24), "error", `a |calc block is not evaluated inside a ${tag} string`, "D2T023");
       return;
     }
   }
@@ -470,7 +469,7 @@ class Parser {
       if (tag === "calc") {
         let end = this.i;
         while (end < this.n && this.s[end] !== "\n" && this.s[end] !== "\r") end++;
-        this.diag(start, Math.max(1, end - start), "error", `Unterminated |calc block; add the closing ${closer}`);
+        this.diag(start, Math.max(1, end - start), "error", `Unterminated |calc block; add the closing ${closer}`, "D2T022");
         this.i = end;
         return this.s.slice(start, this.i);
       }
@@ -508,7 +507,7 @@ class Parser {
       if (this.ch() === "\n") this.i++;
     }
     const unfinished = tag === "calc" ? `Unterminated |calc block; add the closing ${closer}` : "Unterminated block string";
-    this.diag(start, this.i - start, "error", unfinished);
+    this.diag(start, this.i - start, "error", unfinished, tag === "calc" ? "D2T022" : "D2T036");
     return this.s.slice(start, this.i);
   }
 
@@ -553,7 +552,7 @@ class Parser {
       else if (this.ch() === close) depth--;
       this.i++;
     }
-    if (depth !== 0) this.diag(start, 1, "error", `Unterminated '${open}'`);
+    if (depth !== 0) this.diag(start, 1, "error", `Unterminated '${open}'`, "D2T021");
   }
 
   /**
@@ -613,7 +612,7 @@ class Parser {
     const raw = this.s.slice(start, end);
     const text = unescapeBare(raw);
     if (text.startsWith("@")) {
-      this.diag(start, raw.length, "error", `${text} is not a valid import, did you mean ...${text}?`);
+      this.diag(start, raw.length, "error", `${text} is not a valid import, did you mean ...${text}?`, "D2T027");
     }
     return { raw, text, offset: start };
   }
@@ -632,7 +631,7 @@ class Parser {
       const raw = this.readBlockString();
       if (raw !== null) {
         if (blockTagOf(raw) === "calc") {
-          this.diag(offset, raw.length, "error", "a |calc block cannot be a key or an id");
+          this.diag(offset, raw.length, "error", "a |calc block cannot be a key or an id", "D2T024");
         } else this.warnCalcInside(raw, offset);
         return { raw, text: raw, offset };
       }
@@ -781,12 +780,12 @@ class Parser {
       this.i++;
       block = this.parseEntries(true, this.depth + 1);
       if (this.ch() === "}") this.i++;
-      else this.diag(bstart, 1, "error", "Unterminated block");
+      else this.diag(bstart, 1, "error", "Unterminated block", "D2T020");
       blockRaw = this.s.slice(bstart, this.i);
     } else {
       this.i = save;
     }
-    if (colonAt >= 0 && !hasLabel && !block) this.diag(colonAt, 1, "error", "missing value after colon");
+    if (colonAt >= 0 && !hasLabel && !block) this.diag(colonAt, 1, "error", "missing value after colon", "D2T025");
     return { hasLabel, labelRaw, labelStart, block, blockRaw, braceAt };
   }
 
@@ -816,7 +815,7 @@ class Parser {
       this.hspace();
       const key = this.readKeyPath();
       if (!key) {
-        this.diag(this.i, 1, "error", "Expected a connection endpoint");
+        this.diag(this.i, 1, "error", "Expected a connection endpoint", "D2T026");
         break;
       }
       endpoints.push(toEndpoint(key));
@@ -874,7 +873,7 @@ class Parser {
       this.hspace();
       const key = this.readKeyPath();
       if (!key) {
-        this.diag(this.i, 1, "error", "Expected a connection endpoint");
+        this.diag(this.i, 1, "error", "Expected a connection endpoint", "D2T026");
         break;
       }
       endpoints.push(toEndpoint(key));
@@ -1049,7 +1048,7 @@ class Parser {
 
   parseEntries(inBlock: boolean, depth = 0): Entry[] {
     if (depth > MAX_BLOCK_DEPTH) {
-      this.diag(this.i, 1, "error", `Block nesting exceeds ${MAX_BLOCK_DEPTH}`);
+      this.diag(this.i, 1, "error", `Block nesting exceeds ${MAX_BLOCK_DEPTH}`, "D2T009");
       this.i = this.n;
       return [];
     }
@@ -1405,6 +1404,7 @@ function allocateId(build: Build, leaf: string, parentId: string, offset: number
     const p = build.pos(offset);
     build.diags.push({
       severity: "error",
+      code: "D2T066",
       message: `Path id "${pathId}" is already used`,
       line: p.line,
       column: p.column,
@@ -1517,6 +1517,7 @@ function consume(entries: Entry[], build: Build, into: Item[], lexicalParent: st
       const p = build.pos(e.start);
       build.diags.push({
         severity: "error",
+        code: "D2T067",
         message: "Stable identifier before the comma is empty",
         line: p.line,
         column: p.column,
@@ -1530,6 +1531,7 @@ function consume(entries: Entry[], build: Build, into: Item[], lexicalParent: st
       const p = build.pos(e.start);
       build.diags.push({
         severity: "warning",
+        code: "D2T080",
         message: `Comma inside multi-segment key "${e.key.raw}" is not a stable id; left unchanged`,
         line: p.line,
         column: p.column,
@@ -1547,6 +1549,7 @@ function consume(entries: Entry[], build: Build, into: Item[], lexicalParent: st
         const p = build.pos(e.start);
         build.diags.push({
           severity: "warning",
+          code: "D2T081",
           message: `Extra key components after parent in "${stable.id},${stable.parent},${stable.extra}" were ignored`,
           line: p.line,
           column: p.column,
@@ -1577,6 +1580,7 @@ function consume(entries: Entry[], build: Build, into: Item[], lexicalParent: st
         const p = build.pos(e.start);
         build.diags.push({
           severity: "warning",
+          code: "D2T082",
           message: `Stable id "${leaf}" collides with a D2 keyword and may change meaning in the generated diagram`,
           line: p.line,
           column: p.column,
@@ -1589,6 +1593,7 @@ function consume(entries: Entry[], build: Build, into: Item[], lexicalParent: st
           const p = build.pos(e.start);
           build.diags.push({
             severity: "error",
+            code: "D2T065",
             message: `Parent mismatch for "${leaf}": already ${prev.parentId ? `"${prev.parentId}"` : "root"}, not ${stable.parent ? `"${stable.parent}"` : "root"}`,
             line: p.line,
             column: p.column,
@@ -1748,13 +1753,13 @@ function withCalc(result: CompileResult): CompileResult {
 /** Calc problems in the expanded text, already moved onto the .d2t offsets. */
 function calcSourceDiagnostics(expansion: ReturnType<typeof expandTemplates>): Diagnostic[] {
   if (!expansion.text.includes("calc")) return [];
-  const problems: { message: string; offset: number; length: number }[] = [];
+  const problems: { code: string; message: string; offset: number; length: number }[] = [];
   try {
     const resolved = resolveCalcDetailed(expansion.text);
-    for (const hint of resolved.hints) problems.push({ message: hint.message, offset: hint.offset, length: hint.length });
+    for (const hint of resolved.hints) problems.push({ code: hint.code, message: hint.message, offset: hint.offset, length: hint.length });
   } catch (err) {
     if (!(err instanceof CalcError)) throw err;
-    problems.push({ message: err.message, offset: err.offset, length: err.length });
+    problems.push({ code: err.code, message: err.message, offset: err.offset, length: err.length });
   }
   return problems.map((problem) => {
     const linked = expansion.mapOffset(problem.offset);
@@ -1762,6 +1767,7 @@ function calcSourceDiagnostics(expansion: ReturnType<typeof expandTemplates>): D
     const call = expansion.foreignCalls.find((item) => item.at === placed.offset);
     return {
       severity: "error" as const,
+      code: problem.code,
       message: problem.message,
       line: 1,
       column: 1,
@@ -1791,6 +1797,7 @@ export function sizeFailureResult(err: unknown): CompileResult | undefined {
     diagnostics: [
       {
         severity: "error",
+        code: "D2T004",
         message: `Compile stopped: ${err.message}`,
         line: 1,
         column: 1,
@@ -1808,7 +1815,7 @@ export function sizeFailureResult(err: unknown): CompileResult | undefined {
 }
 
 export function attachCodes(diagnostics: Diagnostic[]): Diagnostic[] {
-  for (const item of diagnostics) item.code ??= codeFor(item.message);
+  for (const item of diagnostics) item.code ??= "D2T900";
   return diagnostics;
 }
 
@@ -1837,6 +1844,7 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
       diagnostics: [
         {
           severity: "error",
+          code: "D2T001",
           message: `Source exceeds ${MAX_SOURCE_BYTES} bytes`,
           line: 1,
           column: 1,
@@ -1947,6 +1955,7 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
       const p = parser.pos(obj.offset);
       build.diags.push({
         severity: "error",
+        code: "D2T063",
         message: `Missing parent "${obj.parentId}" for "${obj.id}"`,
         line: p.line,
         column: p.column,
@@ -1964,6 +1973,7 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
         const p = parser.pos(obj.offset);
         build.diags.push({
           severity: "error",
+          code: "D2T064",
           message: `Parent cycle: ${cyc.join(" → ")}`,
           line: p.line,
           column: p.column,
@@ -2173,6 +2183,7 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
           const first = build.index.get(ep.text) ?? obj;
           build.diags.push({
             severity: "warning",
+            code: "D2T083",
             message: `"${ep.text}" names more than one shape; this connection uses the first, "${pathOf(first.id)}"`,
             line: p.line,
             column: p.column,
@@ -2563,6 +2574,6 @@ function cyclePath(start: string, index: Map<string, Obj>): string[] {
 
 export function formatDiagnostic(d: Diagnostic, filename?: string): string {
   const where = `${filename ? `${filename}:` : ""}${d.line}:${d.column}`;
-  const code = d.code ?? codeFor(d.message);
+  const code = d.code ?? "D2T900";
   return `${where} ${d.severity} ${code}: ${d.message}`;
 }

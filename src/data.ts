@@ -15,9 +15,11 @@ export type DataValue =
   | { type: "map"; fields: Map<string, DataValue> };
 
 export class DataPathError extends Error {
-  constructor(message: string) {
+  readonly code: string;
+  constructor(message: string, code: string) {
     super(message);
     this.name = "DataPathError";
+    this.code = code;
   }
 }
 
@@ -37,19 +39,19 @@ export function pathSegments(path: string): string[] {
  */
 export function descend(root: DataValue, segments: string[], mode: "error" | "soft"): DataValue | undefined {
   if (segments.length > MAX_PATH_DEPTH) {
-    throw new DataPathError(`Path [[${segments.join(".")}]] exceeds ${MAX_PATH_DEPTH}`);
+    throw new DataPathError(`Path [[${segments.join(".")}]] exceeds ${MAX_PATH_DEPTH}`, "D2T011");
   }
   let current = root;
   for (let i = 1; i < segments.length; i++) {
     const seg = segments[i] ?? "";
     const shown = segments.slice(0, i + 1).join(".");
-    if (current.type === "scalar") throw new DataPathError(`[[${shown}]] is a scalar`);
+    if (current.type === "scalar") throw new DataPathError(`[[${shown}]] is a scalar`, "D2T068");
     if (current.type === "array") {
-      if (!INDEX.test(seg)) throw new DataPathError(`Unknown key [[${shown}]]`);
+      if (!INDEX.test(seg)) throw new DataPathError(`Unknown key [[${shown}]]`, "D2T060");
       const index = Number(seg);
       if (index > MAX_INDEX || index >= current.items.length) {
         if (mode === "soft") return undefined;
-        throw new DataPathError(`Unknown key [[${shown}]]`);
+        throw new DataPathError(`Unknown key [[${shown}]]`, "D2T060");
       }
       current = current.items[index] ?? { type: "scalar", raw: "" };
       continue;
@@ -57,7 +59,7 @@ export function descend(root: DataValue, segments: string[], mode: "error" | "so
     const next = current.fields.get(seg);
     if (!next) {
       if (mode === "soft") return undefined;
-      throw new DataPathError(`Unknown key [[${shown}]]`);
+      throw new DataPathError(`Unknown key [[${shown}]]`, "D2T060");
     }
     current = next;
   }

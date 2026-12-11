@@ -680,6 +680,6 @@ function ruleIssue(rule: StyleRule): Diagnostic {
   return issue("error", `stylesheet: ${where}${rule.error}`, rule.origin === "file" ? (rule.line ?? 1) : 1, rule.origin === "file" ? (rule.column ?? 1) : 1);
 }
 
-function issue(severity: Diagnostic["severity"], message: string, line: number, column: number): Diagnostic {
-  return { severity, message, line, column, offset: 0, length: 1 };
+function issue(severity: Diagnostic["severity"], message: string, line: number, column: number, code = "D2T120"): Diagnostic {
+  return { severity, code, message, line, column, offset: 0, length: 1 };
 }

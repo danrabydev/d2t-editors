@@ -60,7 +60,7 @@ export function loadJsonVars(
     return {
       text: source,
       mapOffset: (offset) => offset,
-      diagnostics: [diag(source, 0, 1, `Compile stopped: ${err.message}`)],
+      diagnostics: [diag(source, 0, 1, `Compile stopped: ${err.message}`, "D2T004")],
       files: [],
     };
   }
@@ -82,14 +82,14 @@ function loadJsonVarsBody(
     const loaded = loadOne(hit, source, filename, readFile, host, diagnostics, files);
     inputBytes += loaded.bytes;
     if (inputBytes > MAX_SOURCE_BYTES) {
-      diagnostics.push(diag(source, hit.start, hit.end - hit.start, `Input exceeds ${MAX_SOURCE_BYTES} bytes`));
+      diagnostics.push(diag(source, hit.start, hit.end - hit.start, `Input exceeds ${MAX_SOURCE_BYTES} bytes`, "D2T002"));
       break;
     }
     reps.push({ start: hit.start, end: hit.end, text: loaded.text });
   }
   const capped = takeWithinOutput(source, reps, (rep) => rep.text, MAX_SOURCE_BYTES);
   if (capped.overflow) {
-    diagnostics.push(diag(source, capped.overflow.start, capped.overflow.end - capped.overflow.start, `Expanded output exceeds ${MAX_SOURCE_BYTES} bytes`));
+    diagnostics.push(diag(source, capped.overflow.start, capped.overflow.end - capped.overflow.start, `Expanded output exceeds ${MAX_SOURCE_BYTES} bytes`, "D2T003"));
   }
   const applied = apply(source, capped.kept);
   return { text: applied.text, mapOffset: applied.mapOffset, diagnostics, files };
@@ -105,11 +105,11 @@ function loadOne(
   files: string[],
 ): { text: string; bytes: number } {
   const fallback = hit.kind === "spread" ? "{}" : '""';
-  const fail = (message: string, bytes = 0): { text: string; bytes: number } => {
-    diagnostics.push(diag(source, hit.start, hit.end - hit.start, message));
+  const fail = (message: string, code = "D2T110", bytes = 0): { text: string; bytes: number } => {
+    diagnostics.push(diag(source, hit.start, hit.end - hit.start, message, code));
     return { text: fallback, bytes };
   };
-  if (!filename) return fail(`A .json import needs a filename so its path can be resolved`);
+  if (!filename) return fail(`A .json import needs a filename so its path can be resolved`, "D2T111");
   let resolved = "";
   let text = "";
   if (host) {
@@ -131,13 +131,13 @@ function loadOne(
   try {
     parsed = JSON.parse(text);
   } catch (err) {
-    return fail(`Cannot load "${hit.spec}": ${jsonPosition(text, err)}`, text.length);
+    return fail(`Cannot load "${hit.spec}": ${jsonPosition(text, err)}`, "D2T110", text.length);
   }
   const root = rootName(hit.spec);
   try {
     if (hit.kind === "spread") {
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        return fail(`Cannot load "${hit.spec}": vars spread needs a JSON object`, text.length);
+        return fail(`Cannot load "${hit.spec}": vars spread needs a JSON object`, "D2T110", text.length);
       }
       const obj = parsed as Record<string, unknown>;
       const parts = Object.keys(obj).map(
@@ -147,7 +147,7 @@ function loadOne(
     }
     return { text: emitValue(parsed, root, 1), bytes: text.length };
   } catch (err) {
-    if (err instanceof JsonVarsError) return fail(`Cannot load "${hit.spec}": ${err.message}`, text.length);
+    if (err instanceof JsonVarsError) return fail(`Cannot load "${hit.spec}": ${err.message}`, "D2T110", text.length);
     throw err;
   }
 }
@@ -409,7 +409,7 @@ function apply(
   };
 }
 
-function diag(text: string, offset: number, length: number, message: string): Diagnostic {
+function diag(text: string, offset: number, length: number, message: string, code: string): Diagnostic {
   const pos = locate(text, offset);
-  return { severity: "error", message, line: pos.line, column: pos.column, offset, length: Math.max(1, length) };
+  return { severity: "error", code, message, line: pos.line, column: pos.column, offset, length: Math.max(1, length) };
 }

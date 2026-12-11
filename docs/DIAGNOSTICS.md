@@ -1,6 +1,6 @@
 # Diagnostic codes
 
-Every error and warning has a stable code. The CLI prints it on the diagnostic line (`file:line:col warning D2T081: ...`). The VS Code problem uses the same code as its diagnostic `code`. Numbers are not reused and are not renumbered. `D2T900` means a message that does not match this table; a test fails if one is produced.
+Every error and warning has a stable code, chosen where the diagnostic is created. The CLI prints it on the diagnostic line (`file:line:col warning D2T081: ...`). The VS Code problem uses the same code as its diagnostic `code`. Numbers are not reused and are not renumbered. `D2T900` means a producer omitted a code; a test fails if one is produced. `D2T320` was a text catch-all and is retired.
 
 `d2t compile --strict` exits non-zero when any warning is reported. Without `--strict`, warnings are printed and the exit code stays 0 unless there is an error. A budget that is hit is already an error. A missing variable stays undefined; it is not a warning.
 
@@ -53,6 +53,8 @@ Every error and warning has a stable code. The CLI prints it on the diagnostic l
 | `D2T064` | Parent cycle |
 | `D2T065` | Parent mismatch |
 | `D2T066` | Path id is already used |
+| `D2T067` | Stable id before the comma is empty |
+| `D2T068` | A path reads through a scalar |
 | `D2T080` | Comma in a multi-segment key is not a stable id |
 | `D2T081` | Extra stable-id components were ignored |
 | `D2T082` | Stable id collides with a D2 keyword |
@@ -87,4 +89,10 @@ Every error and warning has a stable code. The CLI prints it on the diagnostic l
 | `D2T317` | Division or modulo by zero |
 | `D2T318` | Number and duration mixed |
 | `D2T319` | Calc cycle |
-| `D2T320` | Other calc error |
+| `D2T321` | Integer field was not rounded |
+| `D2T322` | Unknown calc function |
+| `D2T323` | Calc function has the wrong number of arguments |
+| `D2T324` | Round step is not a positive finite number |
+| `D2T325` | Calc function expected a number |
+| `D2T326` | [[if]] condition is empty |
+| `D2T327` | Calc block used as an import path |

@@ -59,7 +59,7 @@ export function linkImports(source: string, filename: string | undefined, readFi
       mapOffset: (offset) => offset,
       isInserted: () => false,
       foreign: [],
-      diagnostics: [diag(source, 0, 1, "error", `Compile stopped: ${err.message}`)],
+      diagnostics: [diag(source, 0, 1, "error", `Compile stopped: ${err.message}`, "D2T004")],
       imports: [],
       templateOnly: false,
     };
@@ -80,12 +80,12 @@ function linkImportsBody(source: string, filename: string | undefined, readFile:
   if (host && !host.canRead()) {
     const hit = scanImports(source).find((item) => item.spec.endsWith(".d2t"));
     const at = hit?.start ?? 0;
-    return blank([diag(source, at, hit ? hit.end - at : 1, "error", `Cannot import "${hit?.spec ?? "file.d2t"}": ${readReasonText("unavailable")}`)]);
+    return blank([diag(source, at, hit ? hit.end - at : 1, "error", `Cannot import "${hit?.spec ?? "file.d2t"}": ${readReasonText("unavailable")}`, "D2T100")]);
   }
   if (!filename || (!readFile && !host)) {
     const hit = scanImports(source).find((item) => item.spec.endsWith(".d2t"));
     const at = hit?.start ?? 0;
-    return blank([diag(source, at, hit ? hit.end - at : 1, "error", "A .d2t import needs a filename so its path can be resolved")]);
+    return blank([diag(source, at, hit ? hit.end - at : 1, "error", "A .d2t import needs a filename so its path can be resolved", "D2T101")]);
   }
   const root = host ? host.path.normalize(filename) : importPath.normalize(filename);
   const loaded = loadText(root, source, [root], new Map(), readFile, host, 0);
@@ -111,12 +111,12 @@ function loadText(file: string, text: string, stack: string[], cache: Map<string
   const replacements: { start: number; end: number; insert: string }[] = [];
   const base = (item: string) => (host ? host.path.basename(item) : importPath.basename(item));
   if (depth > MAX_DEPTH) {
-    diagnostics.push(diag(text, 0, 1, "error", "Import nesting exceeds 32"));
+    diagnostics.push(diag(text, 0, 1, "error", "Import nesting exceeds 32", "D2T010"));
   }
   for (const hit of depth > MAX_DEPTH ? [] : hits) {
     if (!hit.spec.endsWith(".d2t")) continue;
     if (!hit.spread) {
-      diagnostics.push(diag(text, hit.start, hit.end - hit.start, "error", `d2t imports are spreads. Use ...@${hit.spec}`));
+      diagnostics.push(diag(text, hit.start, hit.end - hit.start, "error", `d2t imports are spreads. Use ...@${hit.spec}`, "D2T102"));
       continue;
     }
     let resolved: string;
@@ -131,16 +131,16 @@ function loadText(file: string, text: string, stack: string[], cache: Map<string
     }
     if (stack.includes(resolved)) {
       const chain = [...stack.map((item) => base(item)), base(resolved)].join(" -> ");
-      diagnostics.push(diag(text, hit.start, hit.end - hit.start, "error", `Import cycle: ${chain}`));
+      diagnostics.push(diag(text, hit.start, hit.end - hit.start, "error", `Import cycle: ${chain}`, "D2T103"));
       continue;
     }
     if (!imports.includes(resolved)) imports.push(resolved);
     if (!got.ok) {
-      diagnostics.push(diag(text, hit.start, hit.end - hit.start, "error", `Cannot import "${hit.spec}": ${readReasonText(got.reason)}`));
+      diagnostics.push(diag(text, hit.start, hit.end - hit.start, "error", `Cannot import "${hit.spec}": ${readReasonText(got.reason)}`, "D2T100"));
       continue;
     }
     if (got.text.length > MAX_SOURCE_BYTES) {
-      diagnostics.push(diag(text, hit.start, hit.end - hit.start, "error", `Cannot import "${hit.spec}": file exceeds ${MAX_SOURCE_BYTES} bytes`));
+      diagnostics.push(diag(text, hit.start, hit.end - hit.start, "error", `Cannot import "${hit.spec}": file exceeds ${MAX_SOURCE_BYTES} bytes`, "D2T100"));
       continue;
     }
     let child = cache.get(resolved);
@@ -151,13 +151,15 @@ function loadText(file: string, text: string, stack: string[], cache: Map<string
     }
     inputBytes += child.bytes;
     if (inputBytes > MAX_SOURCE_BYTES) {
-      diagnostics.push(diag(text, hit.start, hit.end - hit.start, "error", `Input exceeds ${MAX_SOURCE_BYTES} bytes`));
+      diagnostics.push(diag(text, hit.start, hit.end - hit.start, "error", `Input exceeds ${MAX_SOURCE_BYTES} bytes`, "D2T002"));
       break;
     }
     for (const dep of child.imports) if (!imports.includes(dep)) imports.push(dep);
     const childError = child.diagnostics.find((item) => item.severity === "error");
     if (childError) {
-      diagnostics.push(diag(text, hit.start, hit.end - hit.start, "error", `Import "${hit.spec}" failed: ${childError.message}`));
+      diagnostics.push(diag(text, hit.start, hit.end - hit.start, "error", `Import "${hit.spec}" failed: ${childError.message}`, "D2T104"));
+      const specific = child.diagnostics.find((item) => item.severity === "error" && item.code && item.code !== "D2T104");
+      if (specific) diagnostics.push(diag(text, hit.start, hit.end - hit.start, specific.severity, specific.message, specific.code ?? "D2T900"));
     }
     for (const tpl of child.templates) {
       const prev = incoming.find((item) => item.name === tpl.name);
@@ -169,6 +171,7 @@ function loadText(file: string, text: string, stack: string[], cache: Map<string
             hit.end - hit.start,
             "warning",
             `Template "${tpl.name}" from ${base(tpl.file)} is hidden by ${base(prev.file)}`,
+            "D2T084",
           ),
         );
         continue;
@@ -188,6 +191,7 @@ function loadText(file: string, text: string, stack: string[], cache: Map<string
         own.name.length,
         "warning",
         `Template "${own.name}" from ${base(hidden.file)} is hidden by a template in this file`,
+        "D2T084",
       ),
     );
   }
@@ -208,7 +212,7 @@ function loadText(file: string, text: string, stack: string[], cache: Map<string
   const capped = takeWithinOutput(text, replacements, (rep) => rep.insert, MAX_SOURCE_BYTES);
   if (capped.overflow) {
     diagnostics.push(
-      diag(text, capped.overflow.start, capped.overflow.end - capped.overflow.start, "error", `Expanded output exceeds ${MAX_SOURCE_BYTES} bytes`),
+      diag(text, capped.overflow.start, capped.overflow.end - capped.overflow.start, "error", `Expanded output exceeds ${MAX_SOURCE_BYTES} bytes`, "D2T003"),
     );
   }
   return {
@@ -342,7 +346,7 @@ function endQuote(source: string, i: number): number {
   return i;
 }
 
-function diag(source: string, offset: number, length: number, severity: Diagnostic["severity"], message: string): Diagnostic {
+function diag(source: string, offset: number, length: number, severity: Diagnostic["severity"], message: string, code: string): Diagnostic {
   const p = locate(source, offset);
-  return { severity, message, line: p.line, column: p.column, offset, length: Math.max(1, length) };
+  return { severity, code, message, line: p.line, column: p.column, offset, length: Math.max(1, length) };
 }

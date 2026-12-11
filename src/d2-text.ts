@@ -30,6 +30,7 @@ export function diagnosticsFromReport(report: { diagnostics?: { severity?: strin
     const severity = item.severity === "warning" ? "warning" : "error";
     return {
       severity,
+      code: "D2T121",
       message: `d2: generated ${line}:${column}: ${item.message ?? "invalid diagram"}`,
       line: 1,
       column: 1,
