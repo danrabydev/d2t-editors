@@ -9,7 +9,11 @@ import { diagnosticsFromReport } from "./d2-text.ts";
 import { randomSample, rng, structuredSample } from "./fuzz.ts";
 import type { ReadFile } from "./imports.ts";
 
-const files = (map: Record<string, string>): ReadFile => (abs) => (map[abs] ? { ok: true, text: map[abs] } : { ok: false, reason: "missing" });
+const posix = (file: string) => file.replace(/^[A-Za-z]:/, "").replace(/\\/g, "/");
+const files = (map: Record<string, string>): ReadFile => (abs) => {
+  const text = map[posix(abs)];
+  return text !== undefined ? { ok: true, text } : { ok: false, reason: "missing" };
+};
 
 function codesOf(source: string, options: CompileOptions = {}, style = false): string[] {
   const compiled = compile(source, { banner: false, ...options });
@@ -25,6 +29,9 @@ function has(code: string, source: string, options?: CompileOptions, style = fal
 }
 
 test("every diagnostic code is produced by a source", () => {
+  const sample = files({ "/p/a.d2t": "x: 1\n" });
+  assert.equal(sample("/p/a.d2t").ok, true);
+  assert.equal(sample("D:\\p\\a.d2t").ok, true);
   const seen = new Set<string>();
   const cases: { code: string; source: string; options?: CompileOptions; style?: boolean }[] = [];
   const add = (code: string, source: string, options?: CompileOptions, style = false) => cases.push({ code, source, options, style });
