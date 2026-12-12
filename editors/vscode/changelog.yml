@@ -3,6 +3,20 @@
 # editors/vscode/CHANGELOG.md is generated from this file.
 # Edit this file, then run: node --experimental-strip-types editors/vscode/scripts/changelog.ts
 releases:
+  - version: "1.5.0"
+    changes:
+      - kind: fixed
+        text: "Run every test file in CI (#76)"
+      - kind: fixed
+        text: "Map diagnostics back to d2t source (#79)"
+      - kind: fixed
+        text: "Align preprocessor semantics with spec (#80)"
+      - kind: fixed
+        text: "Enforce total budgets and harden limits (#81)"
+      - kind: fixed
+        text: "Align d2t grammar with the lexer (#83)"
+      - kind: fixed
+        text: "Docs drift, --strict mode and error codes (#84)"
   - version: "1.4.0"
     changes:
       - kind: added

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.5.0
+### Fixed
+- Run every test file in CI (#76)
+- Map diagnostics back to d2t source (#79)
+- Align preprocessor semantics with spec (#80)
+- Enforce total budgets and harden limits (#81)
+- Align d2t grammar with the lexer (#83)
+- Docs drift, --strict mode and error codes (#84)
+
 ## 1.4.0
 ### Added
 - Expand placeholders in comments inside loops and templates (#72)
