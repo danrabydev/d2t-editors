@@ -54,6 +54,8 @@ test("every diagnostic code is produced by a source", () => {
   add("D2T034", '"""\nopen\n');
   add("D2T035", "[[if 1]]\nx: 1\n");
   add("D2T036", "box: |md\nhello\n");
+  add("D2T037", "[[for from -> in nodes]]\nx\n[[end]]\n");
+  add("D2T038", "vars: { nodes: [a; b] }\n[[for a -> a in nodes]]\n[[a]]\n[[end]]\n");
   add("D2T040", "[[nope]]\n");
   add("D2T041", "vars: { templates: { a: { [[b]] }; b: { [[a]] } } }\n[[a]]\n");
   add("D2T042", "vars: {\n  templates: {\n    step-slot(from, to, col, row=0): {\n      [[from]] -> [[to]]\n    }\n  }\n}\n[[step-slot, x:qa, to:review, col:1]]\n");

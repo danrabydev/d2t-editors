@@ -41,6 +41,8 @@ export const DIAGNOSTIC_CODES: readonly DiagnosticCode[] = [
   { code: "D2T034", summary: 'Unterminated """ block comment' },
   { code: "D2T035", summary: "Unclosed [[if]]" },
   { code: "D2T036", summary: "Unterminated block string" },
+  { code: "D2T037", summary: "Invalid pairwise loop header" },
+  { code: "D2T038", summary: "Pairwise loop reuses a name" },
 
   { code: "D2T040", summary: "Unknown template" },
   { code: "D2T041", summary: "Template cycle" },

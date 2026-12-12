@@ -24,6 +24,9 @@
       "include": "#block-string"
     },
     {
+      "include": "#for-pair"
+    },
+    {
       "include": "#template-call"
     },
     {
@@ -106,6 +109,17 @@
           }
         }
       ]
+    },
+    "for-pair": {
+      "match": "(?<!\\\\)\\[\\[[ \\t]*(for)(?![A-Za-z0-9_-])[ \\t]+([A-Za-z_][A-Za-z0-9_-]*)[ \\t]*(->)[ \\t]*([A-Za-z_][A-Za-z0-9_-]*)[ \\t]+(in)(?![A-Za-z0-9_-])[ \\t]*(\\[[^\\]\\n]*\\]|[A-Za-z_][A-Za-z0-9_.-]*)[ \\t]*\\]\\]",
+      "captures": {
+        "1": { "name": "keyword.control.for.d2t" },
+        "2": { "name": "variable.parameter.d2t" },
+        "3": { "name": "keyword.operator.pairwise.d2t" },
+        "4": { "name": "variable.parameter.d2t" },
+        "5": { "name": "keyword.control.for.d2t" },
+        "6": { "name": "variable.other.d2t" }
+      }
     },
     "template-call": {
       "match": "(?<!\\\\)\\[\\[\\s*([A-Za-z_][A-Za-z0-9_-]*)",
@@ -244,6 +258,9 @@
       "begin": "\"\"\"",
       "end": "\"\"\"",
       "patterns": [
+        {
+          "include": "#for-pair"
+        },
         {
           "include": "#template-call"
         }
