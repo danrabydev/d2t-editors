@@ -170,18 +170,28 @@ function argumentParams(source: string, offset: number, foreign: ForeignTemplate
     }));
 }
 
+function idPrefix(value: string): string {
+  let out = "";
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    out += code >= 65 && code <= 90 ? String.fromCharCode(code + 32) : value[i];
+  }
+  return out;
+}
+
 function ids(source: string, offset: number, prefix: string, options: CompileOptions): Suggestion[] {
   const from = offset - prefix.length;
+  const folded = idPrefix(prefix);
   const compiled = compile(source, { ...options, banner: false });
   const seen = new Set<string>();
   const out: Suggestion[] = [];
   for (const obj of compiled.objects) {
-    if (seen.has(obj.id) || !obj.id.startsWith(prefix)) continue;
+    if (seen.has(obj.id) || !idPrefix(obj.id).startsWith(folded)) continue;
     seen.add(obj.id);
     out.push({ label: obj.id, detail: obj.label || obj.path, from, kind: "id" });
   }
   for (const use of compiled.symbols) {
-    if (use.role !== "declare" || seen.has(use.symbol) || !use.symbol.startsWith(prefix)) continue;
+    if (use.role !== "declare" || seen.has(use.symbol) || !idPrefix(use.symbol).startsWith(folded)) continue;
     seen.add(use.symbol);
     out.push({ label: use.symbol, detail: "id", from, kind: "id" });
   }

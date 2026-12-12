@@ -1366,26 +1366,64 @@ interface Build {
   pos: (offset: number) => { line: number; column: number };
 }
 
+/** ASCII lowercase, the fold D2 uses for node ids. `vars` and template names do not use this. */
+function idFold(value: string): string {
+  let out = "";
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    out += code >= 65 && code <= 90 ? String.fromCharCode(code + 32) : value[i];
+  }
+  return out;
+}
+
 function scopeKey(parentId: string, leaf: string): string {
-  return `${parentId}\0${leaf}`;
+  return `${idFold(parentId)}\0${idFold(leaf)}`;
+}
+
+function objAt(build: Build, id: string): Obj | undefined {
+  const map = build.index;
+  return map.get(idFold(id));
+}
+
+function hasId(build: Build, id: string): boolean {
+  const map = build.index;
+  return map.has(idFold(id));
 }
 
 function remember(build: Build, obj: Obj) {
-  build.index.set(obj.id, obj);
+  build.index.set(idFold(obj.id), obj);
   build.byScope.set(scopeKey(obj.parentId, obj.leaf), obj);
-  const list = build.byLeaf.get(obj.leaf);
+  const key = idFold(obj.leaf);
+  const list = build.byLeaf.get(key);
   if (list) list.push(obj);
-  else build.byLeaf.set(obj.leaf, [obj]);
+  else build.byLeaf.set(key, [obj]);
 }
 
 /** Leaves from the root down to `id`, using parent ids so it works before linking. */
+/** A dotted path matches one chain of declared leaves, ignoring ASCII case. */
+function resolveChain(build: Build, segs: string[]): Obj | null {
+  if (segs.length < 2 || segs.some((seg) => !seg || seg.includes("*"))) return null;
+  let layer = build.objects.filter((obj) => idFold(obj.leaf) === idFold(segs[0] ?? ""));
+  for (let i = 1; i < segs.length; i++) {
+    const want = idFold(segs[i] ?? "");
+    const next: Obj[] = [];
+    for (const node of layer) {
+      for (const child of node.children) {
+        if (idFold(child.leaf) === want) next.push(child);
+      }
+    }
+    layer = next;
+  }
+  return layer.length === 1 ? layer[0] ?? null : null;
+}
+
 function ancestorLeaves(build: Build, id: string): string[] {
   const segs: string[] = [];
   const seen = new Set<string>();
   let cur: string | null = id;
   while (cur && !seen.has(cur)) {
     seen.add(cur);
-    const obj = build.index.get(cur);
+    const obj = objAt(build, cur);
     if (!obj) break;
     segs.push(obj.leaf);
     cur = obj.parentId ? obj.parentId : null;
@@ -1398,9 +1436,9 @@ function ancestorLeaves(build: Build, id: string): string[] {
  * A path that is already an id is an error.
  */
 function allocateId(build: Build, leaf: string, parentId: string, offset: number): string | null {
-  if (!build.index.has(leaf)) return leaf;
+  if (!hasId(build, leaf)) return leaf;
   const pathId = [...ancestorLeaves(build, parentId), leaf].join(".");
-  if (pathId === leaf || build.index.has(pathId)) {
+  if (idFold(pathId) === idFold(leaf) || hasId(build, pathId)) {
     const p = build.pos(offset);
     build.diags.push({
       severity: "error",
@@ -1543,8 +1581,8 @@ function consume(entries: Entry[], build: Build, into: Item[], lexicalParent: st
       extracted = true;
       const parentId = stable ? stable.parent : inherit ? lexicalParent! : "";
       const sameScope = build.byScope.get(scopeKey(parentId, leaf));
-      const rootOwner = !stable && atRoot ? build.index.get(leaf) : undefined;
-      const prev = stable ? build.index.get(leaf) : (sameScope ?? rootOwner);
+      const rootOwner = !stable && atRoot ? objAt(build, leaf) : undefined;
+      const prev = stable ? objAt(build, leaf) : (sameScope ?? rootOwner);
       if (stable?.extra) {
         const p = build.pos(e.start);
         build.diags.push({
@@ -1589,7 +1627,7 @@ function consume(entries: Entry[], build: Build, into: Item[], lexicalParent: st
         });
       }
       if (prev) {
-        if (stable && stable.parent !== prev.parentId) {
+        if (stable && idFold(stable.parent) !== idFold(prev.parentId)) {
           const p = build.pos(e.start);
           build.diags.push({
             severity: "error",
@@ -1703,7 +1741,7 @@ function itemsNeedRebuild(items: Item[], index: Map<string, Obj>): boolean {
 function edgeRefs(edge: EdgeRec, index: Map<string, Obj>): boolean {
   for (const ep of edge.endpoints) {
     if (!ep.single || ep.glob) continue;
-    if ((ep.resolved && index.has(ep.resolved)) || index.has(ep.text)) return true;
+    if ((ep.resolved && index.has(idFold(ep.resolved))) || index.has(idFold(ep.text))) return true;
   }
   return false;
 }
@@ -1731,7 +1769,7 @@ function createImplicit(build: Build, leaf: string, parentId: string, offset: nu
   };
   remember(build, obj);
   build.objects.push(obj);
-  const parent = parentId ? build.index.get(parentId) : undefined;
+  const parent = parentId ? objAt(build, parentId) : undefined;
   if (parent) {
     obj.linkedParent = parent.id;
     parent.children.push(obj);
@@ -1936,10 +1974,11 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
     const seen = new Set<string>();
     let cur: string | null = startId;
     while (cur) {
-      if (cur === target) return true;
-      if (seen.has(cur)) return true;
-      seen.add(cur);
-      const n = build.index.get(cur);
+      const key = idFold(cur);
+      if (key === idFold(target)) return true;
+      if (seen.has(key)) return true;
+      seen.add(key);
+      const n = objAt(build, cur);
       cur = n?.parentId ? n.parentId : null;
     }
     return false;
@@ -1950,7 +1989,7 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
       roots.push(obj);
       continue;
     }
-    const parent = build.index.get(obj.parentId);
+    const parent = objAt(build, obj.parentId);
     if (!parent) {
       const p = parser.pos(obj.offset);
       build.diags.push({
@@ -1997,7 +2036,7 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
     let cur: string | null = id;
     while (cur && !seen.has(cur)) {
       seen.add(cur);
-      const obj = build.index.get(cur);
+      const obj = objAt(build, cur);
       if (!obj) break;
       segs.push(obj.leaf);
       cur = obj.linkedParent;
@@ -2006,10 +2045,10 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
   }
 
   function boundId(ep: Endpoint): string | null {
-    if (!ep.single || ep.glob) return null;
-    if (ep.resolved && build.index.has(ep.resolved)) return ep.resolved;
-    if (build.index.has(ep.text)) return ep.text;
-    return null;
+    if (ep.glob) return null;
+    if (ep.resolved) return objAt(build, ep.resolved)?.id ?? null;
+    if (!ep.single) return null;
+    return objAt(build, ep.text)?.id ?? null;
   }
 
   const rootSeq = shapeFromItems(rootItems)?.name === "sequence-diagram";
@@ -2021,7 +2060,7 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
     while (cur && !seen.has(cur.id)) {
       seen.add(cur.id);
       chain.push(cur);
-      cur = cur.parentId ? build.index.get(cur.parentId) : undefined;
+      cur = cur.parentId ? objAt(build, cur.parentId) : undefined;
     }
     chain.reverse();
     let name = "";
@@ -2060,7 +2099,7 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
   }
 
   function isBranch(obj: Obj): boolean {
-    const parent = obj.parentId ? build.index.get(obj.parentId) : undefined;
+    const parent = obj.parentId ? objAt(build, obj.parentId) : undefined;
     return !!parent && isBranchedGroup(parent);
   }
 
@@ -2076,19 +2115,19 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
     ) {
       return false;
     }
-    const parent = obj.parentId ? build.index.get(obj.parentId) : undefined;
+    const parent = obj.parentId ? objAt(build, obj.parentId) : undefined;
     if (parent) return isSequenceDiagramObj(parent) || isActorGroup(parent);
     return rootSeq;
   }
 
   function underActor(obj: Obj): boolean {
     const seen = new Set<string>();
-    let cur = obj.parentId ? build.index.get(obj.parentId) : undefined;
+    let cur = obj.parentId ? objAt(build, obj.parentId) : undefined;
     while (cur && !seen.has(cur.id)) {
       seen.add(cur.id);
       if (isActorObject(cur)) return true;
       if (isSequenceDiagramObj(cur)) return false;
-      cur = cur.parentId ? build.index.get(cur.parentId) : undefined;
+      cur = cur.parentId ? objAt(build, cur.parentId) : undefined;
     }
     return false;
   }
@@ -2116,7 +2155,7 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
       seen.add(cur.id);
       if (isSequenceDiagramObj(cur)) return true;
       if (!cur.parentId) return rootSeq;
-      cur = build.index.get(cur.parentId);
+      cur = objAt(build, cur.parentId);
     }
     return false;
   }
@@ -2128,7 +2167,7 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
       seen.add(cur.id);
       if (isSequenceDiagramObj(cur)) return cur.id;
       if (!cur.parentId) return rootSeq ? "" : null;
-      cur = build.index.get(cur.parentId);
+      cur = objAt(build, cur.parentId);
     }
     return null;
   }
@@ -2136,7 +2175,7 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
   function findSequenceActor(diagramId: string, leaf: string): Obj | undefined {
     let best: Obj | undefined;
     for (const obj of build.objects) {
-      if (obj.leaf !== leaf || !isActorObject(obj)) continue;
+      if (idFold(obj.leaf) !== idFold(leaf) || !isActorObject(obj)) continue;
       if (sequenceDiagramOf(obj) !== diagramId) continue;
       if (!best || obj.order < best.order) best = obj;
     }
@@ -2146,7 +2185,7 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
   /** Groups, branches, notes, and spans share the enclosing sequence diagram's actors. */
   function sequenceMessageScope(containerId: string | null): string | null {
     if (!containerId) return null;
-    const obj = build.index.get(containerId);
+    const obj = objAt(build, containerId);
     if (!obj || !inSequence(obj)) return null;
     if (!(isEdgeGroup(obj) || isBranch(obj) || isNote(obj) || isSpan(obj))) return null;
     return sequenceDiagramOf(obj);
@@ -2167,7 +2206,12 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
       if (seq !== null) it.edge.seqDiagram = seq;
       const warned = new Set<string>();
       for (const ep of it.edge.endpoints) {
-        if (!ep.single || ep.glob) continue;
+        if (ep.glob) continue;
+        if (!ep.single) {
+          const found = ep.segs.length > 1 ? resolveChain(build, ep.segs.map((seg) => seg.text)) : null;
+          if (found) ep.resolved = found.id;
+          continue;
+        }
         if (seq !== null) {
           let actor = findSequenceActor(seq, ep.text);
           if (!actor) actor = createImplicit(build, ep.text, seq, it.edge.offset) ?? undefined;
@@ -2175,12 +2219,12 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
           continue;
         }
         const local = containerId ? build.byScope.get(scopeKey(containerId, ep.text)) : undefined;
-        let obj = local ?? build.index.get(ep.text);
-        const several = (build.byLeaf.get(ep.text)?.length ?? 0) > 1;
-        if (obj && !containerId && several && !warned.has(ep.text)) {
-          warned.add(ep.text);
+        let obj = local ?? objAt(build, ep.text);
+        const several = (build.byLeaf.get(idFold(ep.text))?.length ?? 0) > 1;
+        if (obj && !containerId && several && !warned.has(idFold(ep.text))) {
+          warned.add(idFold(ep.text));
           const p = parser.pos(it.edge.offset);
-          const first = build.index.get(ep.text) ?? obj;
+          const first = objAt(build, ep.text) ?? obj;
           build.diags.push({
             severity: "warning",
             code: "D2T083",
@@ -2218,7 +2262,7 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
   function noteEdge(edge: EdgeRec) {
     for (const ep of edge.endpoints) {
       const id = boundId(ep);
-      if (!id || !ep.segs[0]) continue;
+      if (!id || !ep.segs[0] || ep.segs.length !== 1) continue;
       build.uses.push({
         symbol: id,
         role: "endpoint",
@@ -2324,7 +2368,7 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
         continue;
       }
       const nested = coalesceDecls(it.items);
-      const obj = build.index.get(it.id);
+      const obj = objAt(build, it.id);
       const shapeBlock = !!obj && !keywordLeaf.has(obj.leaf) && it.items.length > 0;
       // A leading comment is text written between the two blocks. Leave it there.
       if (shapeBlock && open && open.id === it.id && !it.comments.trim()) {
@@ -2357,8 +2401,8 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
         continue;
       }
       if (it.type === "raw") {
-        if (it.nearId && build.index.has(it.nearId)) {
-          chunks.push(`${indent}near: ${pathOf(it.nearId)}`);
+        if (it.nearId && objAt(build, it.nearId)) {
+          chunks.push(`${indent}near: ${pathOf(objAt(build, it.nearId)!.id)}`);
         } else chunks.push(projectBlock(it.text, it.column, indent));
         continue;
       }
@@ -2413,7 +2457,7 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
     let head: string;
     // A shape block with no label is `id: { ... }`. A bare id stays `id`.
     // Keyword maps such as `stylesheet` keep `name { ... }`, which the style pass recognizes.
-    const shape = build.index.get(decl.id);
+    const shape = objAt(build, decl.id);
     const colonBlock = inner.length > 0 && !!shape && !keywordLeaf.has(shape.leaf);
     if (!decl.hasLabel) head = colonBlock ? `${indent}${key}:` : `${indent}${key}`;
     else if (!decl.labelRaw.includes("\n")) head = `${indent}${key}: ${decl.labelRaw}`;
@@ -2461,7 +2505,14 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
   });
 
   const diagnostics = allDiags();
-  const symbols = mapUses(build.uses.filter((use) => build.index.has(use.symbol)));
+  const symbols = mapUses(
+    build.uses
+      .map((use) => {
+        const obj = objAt(build, use.symbol);
+        return obj ? { ...use, symbol: obj.id } : use;
+      })
+      .filter((use) => hasId(build, use.symbol)),
+  );
   return withCalc({
     ok: !diagnostics.some((d) => d.severity === "error"),
     passthrough: false,
@@ -2513,7 +2564,7 @@ function addPathSegs(segs: Seg[], role: SymbolUse["role"], uses: SymbolUse[]) {
   for (const seg of segs) {
     if (!seg.text || seg.text.includes("*")) return;
     acc.push(seg.text);
-    uses.push({ symbol: acc.join("."), role, offset: seg.offset, length: seg.raw.length });
+    uses.push({ symbol: acc.map(idFold).join("."), role, offset: seg.offset, length: seg.raw.length });
   }
 }
 
@@ -2536,7 +2587,7 @@ function walkPaths(entries: Entry[], prefix: string[], uses: SymbolUse[]) {
           for (const part of raw.split(".")) {
             if (!part) continue;
             acc.push(part);
-            uses.push({ symbol: acc.join("."), role: "near", offset: at, length: part.length });
+            uses.push({ symbol: acc.map(idFold).join("."), role: "near", offset: at, length: part.length });
             at += part.length + 1;
           }
         }
@@ -2547,7 +2598,7 @@ function walkPaths(entries: Entry[], prefix: string[], uses: SymbolUse[]) {
     for (const seg of e.key.segs) {
       if (!seg.text || seg.text.includes("*")) break;
       acc.push(seg.text);
-      uses.push({ symbol: acc.join("."), role: "declare", offset: seg.offset, length: seg.raw.length });
+      uses.push({ symbol: acc.map(idFold).join("."), role: "declare", offset: seg.offset, length: seg.raw.length });
     }
     if (e.block && !isRecordBlock(e.block)) walkPaths(e.block, acc, uses);
   }
@@ -2557,14 +2608,14 @@ function cyclePath(start: string, index: Map<string, Obj>): string[] {
   const chain: string[] = [];
   const seen = new Set<string>();
   let cur: string | null = start;
-  while (cur && !seen.has(cur)) {
-    seen.add(cur);
+  while (cur && !seen.has(idFold(cur))) {
+    seen.add(idFold(cur));
     chain.push(cur);
-    const parent: string | undefined = index.get(cur)?.parentId;
+    const parent: string | undefined = index.get(idFold(cur))?.parentId;
     if (!parent) break;
-    if (parent === start || chain.includes(parent)) {
+    if (idFold(parent) === idFold(start) || chain.some((item) => idFold(item) === idFold(parent))) {
       chain.push(parent);
-      const at = chain.indexOf(parent);
+      const at = chain.findIndex((item) => idFold(item) === idFold(parent));
       return chain.slice(at);
     }
     cur = parent;
