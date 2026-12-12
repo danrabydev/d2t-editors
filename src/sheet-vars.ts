@@ -450,7 +450,7 @@ function spliceScalar(raw: string, place: "whole" | "partial" | "string", quote:
   return presentSplice(raw);
 }
 
-/** Match `presentValue`: keep a bare id, number, quoted token, or block. Escape the rest. */
+/** Match `presentValue`: keep a bare id, number, dotted identifier path, quoted token, or block. Escape the rest. */
 function presentSplice(text: string): string {
   if (!text) return text;
   const quoted = (text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'"));
@@ -459,7 +459,14 @@ function presentSplice(text: string): string {
   if (!quoted && /^\$\{[^}]*\}$/.test(text)) return text;
   if (!quoted && /^[A-Za-z_][A-Za-z0-9_-]*$/.test(text)) return text;
   if (!quoted && /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(text)) return text;
+  if (!quoted && dottedIdentPath(text)) return text;
   return quoteD2(quoted ? unquote(text) : text);
+}
+
+/** Same path rule as `presentValue`: every `.` segment is an identifier. */
+function dottedIdentPath(text: string): boolean {
+  const parts = text.split(".");
+  return parts.length >= 2 && parts.every((part) => /^[A-Za-z_][A-Za-z0-9_-]*$/.test(part));
 }
 
 function quoteD2(text: string): string {

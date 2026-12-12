@@ -1256,7 +1256,7 @@ function toEndpoint(key: KeyPath): Endpoint {
 }
 
 function cleanTrivia(trivia: string): string {
-  const lines = trivia
+  const lines = dropStatementSeparators(trivia)
     .split("\n")
     .map((l) => l.trim())
     .filter((l) => l.length > 0);
@@ -2576,4 +2576,36 @@ export function formatDiagnostic(d: Diagnostic, filename?: string): string {
   const where = `${filename ? `${filename}:` : ""}${d.line}:${d.column}`;
   const code = d.code ?? "D2T900";
   return `${where} ${d.severity} ${code}: ${d.message}`;
+}
+
+/**
+ * `;` between statements is padding, the same as a newline, and must not be
+ * emitted as its own line. A `;` inside a `#` comment or a `"""` block stays.
+ */
+function dropStatementSeparators(trivia: string): string {
+  let out = "";
+  let i = 0;
+  while (i < trivia.length) {
+    if (trivia.startsWith('"""', i)) {
+      const close = trivia.indexOf('"""', i + 3);
+      const end = close < 0 ? trivia.length : close + 3;
+      out += trivia.slice(i, end);
+      i = end;
+      continue;
+    }
+    if (trivia[i] === "#") {
+      const nl = trivia.indexOf("\n", i);
+      const end = nl < 0 ? trivia.length : nl;
+      out += trivia.slice(i, end);
+      i = end;
+      continue;
+    }
+    if (trivia[i] === ";") {
+      i++;
+      continue;
+    }
+    out += trivia[i] ?? "";
+    i++;
+  }
+  return out;
 }
