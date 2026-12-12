@@ -159,7 +159,7 @@ test("a named hole inside quotes unwraps like a numeric hole", () => {
 [[step, qa.test, cyber.review]]
 `);
   assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
-  assert.match(out.d2, /"qa\.test" -> "cyber\.review": "qa\.test"/);
+  assert.match(out.d2, /qa\.test -> cyber\.review: "qa\.test"/);
   assert.match(out.d2, /same: "qa\.test"/);
   assert.equal(out.d2.includes('""'), false);
   if (!TEST_D2) {

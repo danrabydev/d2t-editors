@@ -1998,7 +1998,11 @@ function flattenNewlines(piece: Piece): Piece {
   return { text, origin };
 }
 
-/** A value with spaces or dots is one id, so it is quoted. Numbers, `${...}`, and block strings stay as written. */
+/**
+ * A value with spaces or other special characters is one id, so it is quoted.
+ * A dotted path of identifiers stays unquoted so D2 reads a container path.
+ * Numbers, `${...}`, and block strings stay as written.
+ */
 function presentValue(text: string): string {
   if (!text) return text;
   if ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'"))) return text;
@@ -2006,7 +2010,14 @@ function presentValue(text: string): string {
   if (/^\$\{[^}]*\}$/.test(text)) return text;
   if (/^[A-Za-z_][A-Za-z0-9_-]*$/.test(text)) return text;
   if (/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(text)) return text;
+  if (isDottedIdentPath(text)) return text;
   return `"${text.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+}
+
+/** `c1.app1` and `c1.app-1.api_2`. Not `1.5`, `a.1`, `a..b`, `.a`, or `a.`. */
+function isDottedIdentPath(text: string): boolean {
+  const parts = text.split(".");
+  return parts.length >= 2 && parts.every((part) => /^[A-Za-z_][A-Za-z0-9_-]*$/.test(part));
 }
 
 function reindent(piece: Piece, indent: string): Piece {

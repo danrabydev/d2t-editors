@@ -75,6 +75,8 @@ Inside a template, a loop name shadows a parameter, which shadows a var (`condit
 
 `vars` and JSON become scalars, arrays, or maps. Holes inside `vars` expand first, and the table is rebuilt from that text before `[[if]]` and `${}` run. See (g).
 
+A hole writes a scalar with `presentValue` (`templates.ts:2006`). A bare identifier, a number, a `${...}` token, a block string, and a value that is already quoted stay as written. A value that splits on `.` into two or more segments, where every segment matches `[A-Za-z_][A-Za-z0-9_-]*`, is also left unquoted. `c1.app1` and `c1.app-1.api_2` are container paths. `1.5` stays a number. `a..b`, `.a`, `a.`, `My App`, `a.b c`, a URL, and a name such as `a.1` stay quoted.
+
 `[[if]]` and `|calc` share one expression language (`evaluate.ts`): numbers, `"strings"`, `true` / `false`, `#rgb` / `#rrggbb` (alpha rejected), durations (`1s`, `10ms`), rates (`3/s`), `${path}`, calls (`round`, `floor`, `ceil`, `rgb`, `rgba`, `hsl`, `lighten`, `darken`, `contrast`), and `+ - * / %`, comparisons, `==` `!=` `===` `!==`, `&&` `||` `&` `|`, `!`, and `?:`. A missing `${name}` or bare name in `[[if]]` is undefined. An expression over 1000 characters, or nesting over 32, is an error (`evaluate.ts:8`).
 
 Truthiness matches JavaScript (`evaluate.ts:742`, `conditionals.test.ts:57`): `0`, `""`, `false`, and a missing name are false; `"0"` and `"1"` are true; a map or array, including an empty one, is true. Comparing or doing arithmetic on a map or array is an error (`evaluate.ts:979`).
