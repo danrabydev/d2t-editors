@@ -36,6 +36,8 @@ Every error and warning has a stable code, chosen where the diagnostic is create
 | `D2T034` | Unterminated """ block comment |
 | `D2T035` | Unclosed [[if]] |
 | `D2T036` | Unterminated block string |
+| `D2T037` | Invalid pairwise loop header |
+| `D2T038` | Pairwise loop reuses a name |
 | `D2T040` | Unknown template |
 | `D2T041` | Template cycle |
 | `D2T042` | Unknown template parameter |

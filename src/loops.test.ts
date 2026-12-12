@@ -175,6 +175,109 @@ note: |md
   assert.match(out.d2, /\nreview\n/);
 });
 
+test("a pairwise loop emits one step per adjacent pair", () => {
+  const none = compiled(`[[for from -> to in []]]\n[[from]][[to]]\n[[end]]\n`);
+  assert.equal(none.ok, true, JSON.stringify(none.diagnostics));
+  assert.equal(none.d2.includes("[["), false);
+  assert.equal(none.d2.trim(), "");
+
+  const one = compiled(`[[for from -> to in [only]]]\n[[from]]-[[to]]\n[[end]]\n`);
+  assert.equal(one.ok, true, JSON.stringify(one.diagnostics));
+  assert.equal(one.d2.trim(), "");
+
+  const two = compiled(`[[for from->to in [a; b]]]\n[[from]] -> [[to]]\n[[end]]\n`);
+  assert.equal(two.ok, true, JSON.stringify(two.diagnostics));
+  assert.match(two.d2, /a -> b/);
+  assert.equal(two.d2.match(/->/g)?.length, 1);
+
+  const many = compiled(`[[for from  ->\tto in [a; b; c; d]]]\n[[from]][[to]]\n[[end]]\n`);
+  assert.equal(many.ok, true, JSON.stringify(many.diagnostics));
+  assert.match(many.d2, /ab\nbc\ncd/);
+});
+
+test("a pairwise loop reads object fields, nests, and fills live comments", () => {
+  const objects = compiled(`vars: {
+  nodes: [{name: a; n: 1}; {name: b; n: 2}; {name: c; n: 0}]
+}
+[[for from -> to in nodes]]
+[[from.name]] -> [[to.name]]: |calc [[to.n]] - [[from.n]]|
+#> [[from.name]] to [[to.name]]
+[[if from.n < to.n]]
+yes [[from.n]]
+[[end]]
+[[for tag in [x; y]]]
+[[tag]]
+[[end]]
+[[end]]
+`);
+  assert.equal(objects.ok, true, JSON.stringify(objects.diagnostics));
+  assert.match(objects.d2, /a -> b: 1/);
+  assert.match(objects.d2, /b -> c: -2/);
+  assert.match(objects.d2, /#> a to b/);
+  assert.match(objects.d2, /#> b to c/);
+  assert.match(objects.d2, /yes 1/);
+  assert.equal(objects.d2.includes("yes 2"), false);
+  assert.equal(objects.d2.match(/\nx\n/g)?.length, 2);
+  assert.equal(objects.d2.match(/\ny\n/g)?.length, 2);
+
+  const shadow = compiled(`vars: {
+  nodes: [a; b; c]
+  templates: {
+    row(from): {
+      [[for from -> to in nodes]]
+      [[from]]-[[to]]
+      [[end]]
+    }
+  }
+}
+[[row, z]]
+`);
+  assert.equal(shadow.ok, true, JSON.stringify(shadow.diagnostics));
+  assert.match(shadow.d2, /a-b/);
+  assert.match(shadow.d2, /b-c/);
+  assert.equal(shadow.d2.includes("z-"), false);
+});
+
+test("a pairwise header reports a reused name and a missing name on the header line", () => {
+  const reused = compiled(`vars: { nodes: [a; b] }\n[[for a -> a in nodes]]\n[[a]]\n[[end]]\n`);
+  const dup = reused.diagnostics.find((d) => d.code === "D2T038");
+  assert.ok(dup);
+  assert.equal(dup?.line, 2);
+  assert.equal(dup?.column, 12);
+  assert.equal(reused.d2.includes("[["), false);
+  assert.equal(reused.d2.trim(), "vars: { nodes: [a; b] }");
+
+  const missing = compiled(`[[for from -> in nodes]]\nshown\n[[end]]\n`);
+  const bad = missing.diagnostics.find((d) => d.code === "D2T037");
+  assert.ok(bad);
+  assert.equal(bad?.line, 1);
+  assert.equal(missing.d2.includes("shown"), false);
+
+  const left = compiled(`[[for -> to in [a; b]]]\nshown\n[[end]]\n`);
+  assert.ok(left.diagnostics.some((d) => d.code === "D2T037"));
+  assert.equal(left.d2.includes("shown"), false);
+});
+
+test("pairwise loops count pairs toward the iteration cap and levels toward nesting", () => {
+  const pairs = Array.from({ length: 1002 }, (_, i) => `n${i}`).join("; ");
+  const capped = compiled(`[[for from -> to in [${pairs}]]]\nx\n[[end]]\n`);
+  assert.ok(capped.diagnostics.some((d) => d.code === "D2T008"));
+
+  const exact = Array.from({ length: 1001 }, (_, i) => `n${i}`).join("; ");
+  const allowed = compiled(`[[for from -> to in [${exact}]]]\nx\n[[end]]\n`);
+  assert.equal(allowed.ok, true, JSON.stringify(allowed.diagnostics));
+  assert.equal(allowed.d2.match(/^x$/gm)?.length, 1000);
+
+  let src = "vars: { nodes: [a; b] }\n";
+  for (let n = 0; n < 9; n++) src += "[[for from -> to in nodes]]\n";
+  src += "[[from]]\n";
+  for (let n = 0; n < 9; n++) src += "[[end]]\n";
+  const nested = compiled(src);
+  const hits = nested.diagnostics.filter((d) => d.code === "D2T006");
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0]?.line, 10);
+});
+
 test("the output cap counts template expansions and loop expansions", () => {
   const line = "y".repeat(2000);
   const calls = Array.from({ length: 800 }, () => "[[big]]").join("\n");

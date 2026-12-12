@@ -43,6 +43,26 @@ Connections use the stable name: `api -> db`. Change a parent to move a shape. T
 
 A template in this file wins over an imported one. A file that is only templates writes no `.d2`. Placeholders are not expanded in block strings, except a `|calc` expression, which is filled in before it runs. A `#>` comment inside a loop or template expands `[[...]]` onto that one line. A plain `#` comment stays as written, and so does a `#>` comment outside a loop or template. `\[[` writes a literal `[[`. A `"""` block comment expands holes in a loop or template body. To nest fields under a template id, write `[[1]]: { ... }`. Nothing is nested implicitly.
 
+## Loops
+
+| Write | Meaning |
+| --- | --- |
+| `[[for item in steps]]` | Repeat until `[[end]]`, once per array value. `[[item]]` is that value. |
+| `[[for item, i in steps]]` | Also bind `i`, starting at 0. |
+| `[[for from -> to in nodes]]` | Once per adjacent pair. `n` values run `n - 1` times. Fewer than 2 run nothing. |
+
+`[[from.name]]` reads a field when the array holds maps. Spaces around `->` are optional. A loop stops at 1000 iterations and at 8 levels deep.
+
+<!-- example: pairwise contains=a -> b -->
+```d2t
+vars: {
+  nodes: [{name: a}; {name: b}]
+}
+[[for from -> to in nodes]]
+[[from.name]] -> [[to.name]]
+[[end]]
+```
+
 ## Variables and calc
 
 `|calc ...|` becomes a literal when the file compiles, on a field or in `vars`. Arguments fill first, then vars (in any order, including a calc var), then the expression runs. Use `||calc ...||` when the expression contains `|`. `${name}` reads a var inside `calc`. Elsewhere `${name}` is left for D2. A missing name is empty.
