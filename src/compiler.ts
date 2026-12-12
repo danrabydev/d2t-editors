@@ -1399,11 +1399,22 @@ function remember(build: Build, obj: Obj) {
   else build.byLeaf.set(key, [obj]);
 }
 
-/** Leaves from the root down to `id`, using parent ids so it works before linking. */
-/** A dotted path matches one chain of declared leaves, ignoring ASCII case. */
-function resolveChain(build: Build, segs: string[]): Obj | null {
+/**
+ * A dotted path walks one chain from the container it is written in.
+ * At the root that chain starts at a root shape, which is an absolute path.
+ * A leaf that only exists under some other container is not a match.
+ * Comparison ignores ASCII case. The object kept is the one that was declared.
+ */
+function resolveChain(build: Build, segs: string[], containerId: string | null): Obj | null {
   if (segs.length < 2 || segs.some((seg) => !seg || seg.includes("*"))) return null;
-  let layer = build.objects.filter((obj) => idFold(obj.leaf) === idFold(segs[0] ?? ""));
+  const first = idFold(segs[0] ?? "");
+  let layer: Obj[];
+  if (containerId) {
+    const container = objAt(build, containerId);
+    layer = container ? container.children.filter((obj) => idFold(obj.leaf) === first) : [];
+  } else {
+    layer = build.objects.filter((obj) => !obj.parentId && idFold(obj.leaf) === first);
+  }
   for (let i = 1; i < segs.length; i++) {
     const want = idFold(segs[i] ?? "");
     const next: Obj[] = [];
@@ -1414,9 +1425,10 @@ function resolveChain(build: Build, segs: string[]): Obj | null {
     }
     layer = next;
   }
-  return layer.length === 1 ? layer[0] ?? null : null;
+  return layer.length === 1 ? (layer[0] ?? null) : null;
 }
 
+/** Leaves from the root down to `id`, using parent ids so it works before linking. */
 function ancestorLeaves(build: Build, id: string): string[] {
   const segs: string[] = [];
   const seen = new Set<string>();
@@ -2208,7 +2220,7 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
       for (const ep of it.edge.endpoints) {
         if (ep.glob) continue;
         if (!ep.single) {
-          const found = ep.segs.length > 1 ? resolveChain(build, ep.segs.map((seg) => seg.text)) : null;
+          const found = ep.segs.length > 1 ? resolveChain(build, ep.segs.map((seg) => seg.text), containerId) : null;
           if (found) ep.resolved = found.id;
           continue;
         }

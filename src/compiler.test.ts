@@ -1550,6 +1550,28 @@ Apps: {
   }
 });
 
+test("a dotted path stays in the container D2 would use", () => {
+  const rootOnly = compile(`box: {\n  api: {\n    db: DB\n  }\n}\napi.db -> x\n`, { banner: false });
+  assert.equal(rootOnly.ok, true, JSON.stringify(rootOnly.diagnostics));
+  assert.match(rootOnly.d2, /^api\.db -> x$/m);
+  assert.equal(rootOnly.d2.includes("box.api.db ->"), false);
+
+  const inside = compile(`other: {\n  api: {\n    db: DB\n  }\n}\nbox: {\n  api.db -> x\n}\n`, { banner: false });
+  assert.equal(inside.ok, true, JSON.stringify(inside.diagnostics));
+  assert.match(inside.d2, /box: \{\n  api\.db -> x\n\}/);
+  assert.equal(inside.d2.includes("other.api.db ->"), false);
+
+  const rootChain = compile(`apps: Apps\nbox: {\n  apps: {\n    myapp: {\n      api: API\n    }\n  }\n}\napps.myapp.api -> x\n`, { banner: false });
+  assert.equal(rootChain.ok, true, JSON.stringify(rootChain.diagnostics));
+  assert.match(rootChain.d2, /^apps\.myapp\.api -> x$/m);
+  assert.equal(rootChain.d2.includes("box.apps.myapp.api ->"), false);
+
+  const local = compile(`box: {\n  Api: {\n    Db: DB\n  }\n  api.db -> x\n}\n`, { banner: false });
+  assert.equal(local.ok, true, JSON.stringify(local.diagnostics));
+  assert.match(local.d2, /Api\.Db -> x/);
+  assert.equal(local.d2.includes("api.db ->"), false);
+});
+
 function idFoldTest(value: string): string {
   return value.replace(/[A-Z]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) + 32));
 }
