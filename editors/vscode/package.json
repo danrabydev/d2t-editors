@@ -2,7 +2,7 @@
   "name": "d2t",
   "displayName": "d2t",
   "description": "Templates, calculated values, and stylesheets for D2, with stable ids, a live preview, and VS Code for the Web.",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "publisher": "danrabydev",
   "license": "SEE LICENSE IN LICENSE",
   "overrides": {
