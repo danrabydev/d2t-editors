@@ -36,7 +36,7 @@ test("the grammar scopes block comments, live comments, and lexer strings", () =
   assert.equal(block.name, "comment.block.d2t");
   assert.equal(block.begin, '"""');
   assert.equal(block.end, '"""');
-  assert.deepEqual(block.patterns, [{ include: "#template-call" }]);
+  assert.deepEqual(block.patterns, [{ include: "#for-pair" }, { include: "#template-call" }]);
   assert.equal(grammar.repository.comment.patterns[0].name, "comment.line.live.number-sign.d2t");
   assert.match(grammar.repository["template-call"].match, /^\(\?<!\\/);
   const opening = grammar.repository["block-string"].patterns[0];
@@ -77,6 +77,26 @@ f: ||md
   for (const text of texts) assertAgrees(text);
   const out = compile(example, { banner: false, filename: "block-strings.d2t" });
   assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
+});
+
+test("a pairwise for header scopes -> apart from a connection arrow", () => {
+  const rule = grammar.repository["for-pair"];
+  assert.equal(rule.captures["3"].name, "keyword.operator.pairwise.d2t");
+  assert.equal(rule.captures["1"].name, "keyword.control.for.d2t");
+  assert.equal(rule.captures["2"].name, "variable.parameter.d2t");
+  assert.equal(rule.captures["4"].name, "variable.parameter.d2t");
+  const re = new RegExp(rule.match, "gmu");
+  const text = "a -> b\n[[for from -> to in nodes]]\n[[for a->b in [x; y]]]\n[[for from -> to in t.members]]\n";
+  const hits: string[] = [];
+  for (let found = re.exec(text); found; found = re.exec(text)) {
+    hits.push(found[0]);
+    assert.equal(found[3], "->");
+  }
+  assert.deepEqual(hits, ["[[for from -> to in nodes]]", "[[for a->b in [x; y]]]", "[[for from -> to in t.members]]"]);
+  const top = grammar.patterns.map((item: { include: string }) => item.include);
+  assert.ok(top.indexOf("#for-pair") < top.indexOf("#arrow"));
+  assert.ok(top.indexOf("#for-pair") < top.indexOf("#template-call"));
+  assertAgrees(text);
 });
 
 test("an escaped bracket is not a template call", () => {

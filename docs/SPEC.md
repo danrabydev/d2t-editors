@@ -35,8 +35,9 @@ escape    = "\[[" ;                   (* one literal "[[" *)
 template  = ident , [ "(" , [ param , { "," , param } ] , ")" ] , ":" , block ;
 param     = ident , [ "=" , value ] ;
 
-for       = "[[for" , ident , [ "," , ident ] , "in" ,
+for       = "[[for" , for-bind , "in" ,
             ( named-path | array ) , "]]" , body , "[[end]]" ;
+for-bind  = ident , "->" , ident | ident , [ "," , ident ] ;
 if        = "[[if" , calc , "]]" , body ,
             { "[[elsif" , calc , "]]" , body } ,
             [ "[[else]]" , body ] , "[[end]]" ;
@@ -52,7 +53,7 @@ calc-block = ( "|" | "||" ) , "calc" , calc , ( "|" | "||" ) ;
 
 `[[name]]` with no comma is a path only when a `.` follows the first name (`templates.ts:1736`). Otherwise it is a binding or a template call. Arguments after the comma are positional unless the template declared `(names)` and the argument is written `name: value` (`templates.ts:1395`). `1: value` selects a slot by number. A template without a signature treats `name: value` as the literal text `name: value`.
 
-`[[for item, i in steps]]` binds `item` and a 0-based `i`. The source is a named `vars` path or a literal array (`loops.ts:49`). The header does not take a positional parameter. `[[if]]` / `[[elsif]]` take a calc expression. Their headers are not hole-expanded and do not take positional syntax (`loops.ts:227`). `[[else]]` has no expression. One `[[end]]` closes the innermost `[[if]]` or `[[for]]`.
+`[[for item, i in steps]]` binds `item` and a 0-based `i`. `[[for from -> to in nodes]]` binds `from` and `to` to each adjacent pair: length `n` runs `n - 1` times, and a length under 2 runs nothing. Both names are plain identifiers. Spaces and tabs around `->` are optional. There is no pair index and no `len()`. Each pair counts as one loop iteration and the loop counts toward the nesting cap. A repeated name is `D2T038`. A `->` header missing a name or a source is `D2T037`. The source is a named `vars` path or a literal array (`loops.ts:54`). The header does not take a positional parameter. `[[if]]` / `[[elsif]]` take a calc expression. Their headers are not hole-expanded and do not take positional syntax (`loops.ts:311`). `[[else]]` has no expression. One `[[end]]` closes the innermost `[[if]]` or `[[for]]`.
 
 `vars: @file.json` replaces that import with the object’s fields. `key: @file.json` replaces it with one value. D2 would read `@team.json` as `team.d2`, so d2t loads the JSON first (`json-vars.ts:2`). `...@file.d2t` inserts that file and merges its templates (this file wins on a name clash). `...@file.d2`, `key: @file.d2`, and extensionless `@file` stay in the output for D2 (`imports.ts:47`).
 
@@ -74,7 +75,7 @@ Inside a template, a loop name shadows a parameter, which shadows a var (`condit
 
 `vars` and JSON become scalars, arrays, or maps. Holes inside `vars` expand first, and the table is rebuilt from that text before `[[if]]` and `${}` run. See (g).
 
-A hole writes a scalar with `presentValue` (`templates.ts:1991`). A bare identifier, a number, a `${...}` token, a block string, and a value that is already quoted stay as written. A value that splits on `.` into two or more segments, where every segment matches `[A-Za-z_][A-Za-z0-9_-]*`, is also left unquoted. `c1.app1` and `c1.app-1.api_2` are container paths. `1.5` stays a number. `a..b`, `.a`, `a.`, `My App`, `a.b c`, a URL, and a name such as `a.1` stay quoted.
+A hole writes a scalar with `presentValue` (`templates.ts:2006`). A bare identifier, a number, a `${...}` token, a block string, and a value that is already quoted stay as written. A value that splits on `.` into two or more segments, where every segment matches `[A-Za-z_][A-Za-z0-9_-]*`, is also left unquoted. `c1.app1` and `c1.app-1.api_2` are container paths. `1.5` stays a number. `a..b`, `.a`, `a.`, `My App`, `a.b c`, a URL, and a name such as `a.1` stay quoted.
 
 `[[if]]` and `|calc` share one expression language (`evaluate.ts`): numbers, `"strings"`, `true` / `false`, `#rgb` / `#rrggbb` (alpha rejected), durations (`1s`, `10ms`), rates (`3/s`), `${path}`, calls (`round`, `floor`, `ceil`, `rgb`, `rgba`, `hsl`, `lighten`, `darken`, `contrast`), and `+ - * / %`, comparisons, `==` `!=` `===` `!==`, `&&` `||` `&` `|`, `!`, and `?:`. A missing `${name}` or bare name in `[[if]]` is undefined. An expression over 1000 characters, or nesting over 32, is an error (`evaluate.ts:8`).
 
@@ -113,7 +114,7 @@ Hitting a budget adds an error and stops that expansion. Import fan-out and repe
 
 ## Errors
 
-Diagnostics point at the `.d2t` line and carry a stable code (`D2T001` and on). The table is [DIAGNOSTICS.md](DIAGNOSTICS.md). A failed hole is removed (empty text). `ok` is false when any error remains. Warnings stay warnings; `d2t compile --strict` is what turns a warning into a non-zero exit. Unclosed `[[if]]` / `[[for]]`, a stray `[[else]]`, `[[elsif]]`, or `[[end]]`, `[[elsif]]` after `[[else]]`, a second `[[else]]`, and an unterminated `"""` are errors (`loops.ts:214`). The duplicate else is ignored; the first else is kept. Hitting a budget is an error, not a warning.
+Diagnostics point at the `.d2t` line and carry a stable code (`D2T001` and on). The table is [DIAGNOSTICS.md](DIAGNOSTICS.md). A failed hole is removed (empty text). `ok` is false when any error remains. Warnings stay warnings; `d2t compile --strict` is what turns a warning into a non-zero exit. Unclosed `[[if]]` / `[[for]]`, a stray `[[else]]`, `[[elsif]]`, or `[[end]]`, `[[elsif]]` after `[[else]]`, a second `[[else]]`, an invalid pairwise header, and an unterminated `"""` are errors (`loops.ts:298`). The duplicate else is ignored; the first else is kept. Hitting a budget is an error, not a warning.
 
 ## Decided rules
 

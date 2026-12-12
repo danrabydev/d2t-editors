@@ -118,9 +118,12 @@ type EvalExpr = (expr: string, at: number) => string | null;
 interface LoopBinding {
   item: string;
   index: string | null;
+  pair: string | null;
   itemValue: Piece;
   itemData: DataValue;
   indexValue: Piece;
+  pairValue: Piece | null;
+  pairData: DataValue | null;
 }
 
 interface ExpandBudget {
@@ -937,6 +940,7 @@ function structuredRoot(
     const loop = state.loops[i];
     if (!loop) continue;
     if (loop.item === name) return loop.itemData;
+    if (loop.pair === name && loop.pairData) return loop.pairData;
     if (loop.index === name) return scalarData(loop.indexValue.text);
   }
   if (enclosing) {
@@ -985,6 +989,7 @@ function loopValue(name: string, loops: LoopBinding[]): Piece | null {
     const loop = loops[i];
     if (!loop) continue;
     if (loop.item === name) return loop.itemValue;
+    if (loop.pair === name && loop.pairValue) return loop.pairValue;
     if (loop.index === name) return loop.indexValue;
   }
   return null;
@@ -1113,6 +1118,11 @@ function expandFor(text: string, at: number, map: (index: number) => number, env
     env.diagnostics.push(errorAt(env.file, reportAt, 5, "Unclosed [[for]]", "D2T028"));
     return { text: "", origin: [] };
   }
+  for (const err of loop.errors) {
+    const atErr = map(err.at);
+    reportOnce(env, atErr < 0 ? 0 : atErr, err.length, err.message, err.code);
+  }
+  if (loop.errors.length) return { text: "", origin: [] };
   if (env.state.budget.nestError) return { text: "", origin: [] };
   if (env.state.loopDepth >= MAX_LOOP_NEST) {
     env.state.budget.nestError = true;
@@ -1125,6 +1135,7 @@ function expandFor(text: string, at: number, map: (index: number) => number, env
   }
   const items = loopItems(text, loop, map, env);
   if (!items) return { text: "", origin: [] };
+  const count = loop.pairwise ? Math.max(0, items.length - 1) : items.length;
   const header = map(loop.headerAt);
   const headerEnd = map(loop.bodyStart);
   const bodyEnd = map(loop.bodyEnd);
@@ -1134,10 +1145,10 @@ function expandFor(text: string, at: number, map: (index: number) => number, env
       headerEnd,
       bodyStart: headerEnd,
       bodyEnd: Math.max(headerEnd, bodyEnd),
-      repeated: items.length > 1,
+      repeated: count > 1,
     });
   }
-  if (items.length > MAX_LOOP_ITERS) {
+  if (count > MAX_LOOP_ITERS) {
     env.diagnostics.push(errorAt(env.file, reportAt, loop.bodyStart - at, `Loop exceeds ${MAX_LOOP_ITERS} iterations`, "D2T008"));
     return { text: "", origin: [] };
   }
@@ -1146,7 +1157,7 @@ function expandFor(text: string, at: number, map: (index: number) => number, env
   let produced = 0;
   env.state.loopDepth++;
   try {
-    for (let n = 0; n < items.length; n++) {
+    for (let n = 0; n < count; n++) {
       if (env.state.budget.expansions >= MAX_LOOP_EXPANSIONS) {
         if (!env.state.budget.expansionError) {
           env.state.budget.expansionError = true;
@@ -1156,12 +1167,16 @@ function expandFor(text: string, at: number, map: (index: number) => number, env
       }
       env.state.budget.expansions++;
       const itemData = items[n] ?? scalarData("");
+      const pairData = loop.pairwise ? (items[n + 1] ?? scalarData("")) : null;
       const binding: LoopBinding = {
         item: loop.item,
         index: loop.index,
+        pair: loop.pair,
         itemData,
         itemValue: dataPiece(itemData, loop.item, reportAt),
         indexValue: { text: String(n), origin: Array.from(String(n), () => reportAt), hole: true },
+        pairData,
+        pairValue: pairData && loop.pair ? dataPiece(pairData, loop.pair, reportAt) : null,
       };
       env.state.loops.push(binding);
       const piece = walkRange(text, loop.bodyStart, loop.bodyEnd, map, { ...env, depth: env.depth + 1, expandComments: true });

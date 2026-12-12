@@ -21,6 +21,10 @@ export interface StoredVar {
 export interface LoopForm {
   item: string;
   index: string | null;
+  /** Right-hand name of `[[for left -> right in source]]`. */
+  pair: string | null;
+  /** True when the header used `->`, including a header that failed to parse. */
+  pairwise: boolean;
   /** Variable or dotted path, when the header is not a literal array. */
   variable: string | null;
   /** Literal elements, when the header is `[a; b; c]`. */
@@ -29,6 +33,7 @@ export interface LoopForm {
   bodyStart: number;
   bodyEnd: number;
   end: number;
+  errors: { at: number; length: number; message: string; code: string }[];
 }
 
 export function collectVars(source: string): StoredVar[] {
@@ -49,47 +54,126 @@ export function lookupVar(vars: StoredVar[], name: string, offset: number): Stor
 export function readLoop(source: string, at: number): LoopForm | null {
   if (!isForKeyword(source, at)) return null;
   let i = skipHspace(source, at + 2 + "for".length);
-  const item = readIdent(source, i);
+  const errors: LoopForm["errors"] = [];
+  const missingLeft = source.startsWith("->", i);
+  const item = missingLeft ? { name: "", end: i } : readLoopIdent(source, i);
   if (!item) return null;
+  if (missingLeft) errors.push({ at: i, length: 2, code: "D2T037", message: "Pairwise loop needs a name on each side of ->" });
   i = skipHspace(source, item.end);
   let index: string | null = null;
-  if (source[i] === ",") {
+  let pair: string | null = null;
+  let pairwise = missingLeft;
+  if (source.startsWith("->", i)) {
+    pairwise = true;
+    const arrow = i;
+    i = skipHspace(source, i + 2);
+    const right = inKeyword(source, i) ? null : readLoopIdent(source, i);
+    if (!right) {
+      if (!errors.length) errors.push({ at: arrow, length: 2, code: "D2T037", message: "Pairwise loop needs a name on each side of ->" });
+    } else {
+      if (right.name === item.name) {
+        errors.push({ at: right.end - right.name.length, length: right.name.length, code: "D2T038", message: `Pairwise loop reuses "${right.name}"` });
+      }
+      pair = right.name;
+      i = skipHspace(source, right.end);
+    }
+  } else if (source[i] === ",") {
     i = skipHspace(source, i + 1);
     const idx = readIdent(source, i);
     if (!idx) return null;
     index = idx.name;
     i = skipHspace(source, idx.end);
   }
-  if (!isKeyword(source, i, "in")) return null;
+  if (!isKeyword(source, i, "in")) {
+    if (!pairwise) return null;
+    if (!errors.length) errors.push({ at: i, length: 1, code: "D2T037", message: "Invalid pairwise [[for]] header" });
+    return recoverLoop(source, at, i, item.name, pair, errors);
+  }
   i = skipHspace(source, i + 2);
   let variable: string | null = null;
   let literal: DataValue[] | null = null;
   if (source[i] === "[") {
     const list = parseValueAt(source, i);
-    if (!list || list.value.type !== "array") return null;
+    if (!list || list.value.type !== "array") {
+      if (!pairwise) return null;
+      if (!errors.length) errors.push({ at: i, length: 1, code: "D2T037", message: "Invalid pairwise [[for]] header" });
+      return recoverLoop(source, at, i, item.name, pair, errors);
+    }
     literal = list.value.items;
     i = list.end;
   } else {
     const name = readPath(source, i);
-    if (!name) return null;
+    if (!name) {
+      if (!pairwise) return null;
+      if (!errors.length) errors.push({ at: i, length: 1, code: "D2T037", message: "Invalid pairwise [[for]] header" });
+      return recoverLoop(source, at, i, item.name, pair, errors);
+    }
     variable = name.path;
     i = name.end;
   }
   i = skipHspace(source, i);
-  if (!source.startsWith("]]", i)) return null;
+  if (!source.startsWith("]]", i)) {
+    if (!pairwise) return null;
+    if (!errors.length) errors.push({ at: i, length: 1, code: "D2T037", message: "Invalid pairwise [[for]] header" });
+    return recoverLoop(source, at, i, item.name, pair, errors);
+  }
   const bodyStart = i + 2;
   const close = findEnd(source, bodyStart);
   if (!close) return null;
   return {
     item: item.name,
     index,
+    pair,
+    pairwise,
     variable,
     literal,
     headerAt: at,
     bodyStart,
     bodyEnd: close.body,
     end: close.end,
+    errors,
   };
+}
+
+/** A broken pairwise header still owns its body when `[[end]]` is there. */
+function recoverLoop(
+  source: string,
+  at: number,
+  from: number,
+  item: string,
+  pair: string | null,
+  errors: LoopForm["errors"],
+): LoopForm | null {
+  let j = from;
+  while (j < source.length && !source.startsWith("]]", j)) {
+    if (source[j] === '"' || source[j] === "'") {
+      j = endQuote(source, j);
+      continue;
+    }
+    j++;
+  }
+  if (!source.startsWith("]]", j)) return null;
+  const close = findEnd(source, j + 2);
+  if (!close) return null;
+  return {
+    item,
+    index: null,
+    pair,
+    pairwise: true,
+    variable: null,
+    literal: null,
+    headerAt: at,
+    bodyStart: j + 2,
+    bodyEnd: close.body,
+    end: close.end,
+    errors,
+  };
+}
+
+function inKeyword(source: string, i: number): boolean {
+  if (!isKeyword(source, i, "in")) return false;
+  const j = skipHspace(source, i + 2);
+  return source[j] === "[" || readPath(source, j) !== null;
 }
 
 export function isForKeyword(source: string, at: number): boolean {
@@ -280,8 +364,9 @@ function scan(source: string, from: number, to: number, offset: number, names: S
       const loop = readLoop(source, i);
       if (loop) {
         if (offset >= loop.bodyStart && offset < loop.bodyEnd) {
-          names.add(loop.item);
+          if (loop.item) names.add(loop.item);
           if (loop.index) names.add(loop.index);
+          if (loop.pair) names.add(loop.pair);
         }
         scan(source, loop.bodyStart, loop.bodyEnd, offset, names);
         i = loop.end;
@@ -432,6 +517,15 @@ function readIdent(source: string, i: number): { name: string; end: number } | n
   const m = IDENT.exec(source.slice(i));
   if (!m) return null;
   return { name: m[0], end: i + m[0].length };
+}
+
+/** A name may sit against `->`. The ident class includes `-`, so give that arrow back. */
+function readLoopIdent(source: string, i: number): { name: string; end: number } | null {
+  const id = readIdent(source, i);
+  if (!id || source[id.end] !== ">" || !id.name.endsWith("-")) return id;
+  const name = id.name.slice(0, -1);
+  if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(name)) return id;
+  return { name, end: id.end - 1 };
 }
 
 function identChar(c: string): boolean {
