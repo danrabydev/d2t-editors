@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6.0
+### Added
+- Add pairwise loop syntax [[for from -> to in nodes]] (#86)
+
+### Fixed
+- Unquote dotted identifier paths and clean up inline map output (#87)
+
 ## 1.5.0
 ### Fixed
 - Run every test file in CI (#76)

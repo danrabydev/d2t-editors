@@ -3,6 +3,12 @@
 # editors/vscode/CHANGELOG.md is generated from this file.
 # Edit this file, then run: node --experimental-strip-types editors/vscode/scripts/changelog.ts
 releases:
+  - version: "1.6.0"
+    changes:
+      - kind: added
+        text: "Add pairwise loop syntax [[for from -> to in nodes]] (#86)"
+      - kind: fixed
+        text: "Unquote dotted identifier paths and clean up inline map output (#87)"
   - version: "1.5.0"
     changes:
       - kind: fixed
