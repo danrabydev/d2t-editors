@@ -1481,6 +1481,101 @@ a -> z
   validD2(out.d2, "ambiguous-root");
 });
 
+test("node ids match D2 without regard to ASCII case", () => {
+  const src = `vars: {
+  templates: {
+    api(id): {
+      [[id]]-api: API
+    }
+    link(a, b, label): {
+      [[a]] -> [[b]]: [[label]]
+    }
+  }
+}
+Apps: {
+  MyApp: {
+    [[api, MyApp]]
+  }
+  Shared-api: Shared
+  MyApp-Api -> Shared-Api
+}
+[[link,admin-user,MyApp-Api,reads]]
+`;
+  const out = compile(src, { banner: false });
+  assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
+  assert.match(out.d2, /MyApp-api: API/);
+  assert.match(out.d2, /MyApp\.MyApp-api -> Shared-api/);
+  assert.match(out.d2, /admin-user -> Apps\.MyApp\.MyApp-api: reads/);
+  assert.equal(out.d2.includes("MyApp-Api"), false);
+  assert.equal(out.d2.includes("Shared-Api"), false);
+  assert.equal(out.objects.some((obj) => obj.id === "MyApp-Api" || obj.path.includes("MyApp-Api")), false);
+  validD2(out.d2, "case-id");
+
+  const quoted = compile(`"Quoted-api": One\n"Quoted-Api": Two\n"Quoted-Api" -> other\n`, { banner: false });
+  assert.equal(quoted.ok, true, JSON.stringify(quoted.diagnostics));
+  assert.equal(quoted.objects.filter((obj) => idFoldTest(obj.id) === "quoted-api").length, 1);
+  assert.equal(quoted.objects.find((obj) => obj.id === "Quoted-api")?.path, "Quoted-api");
+  assert.match(quoted.d2, /Quoted-api: Two/);
+  assert.match(quoted.d2, /Quoted-api -> other/);
+  assert.equal(quoted.d2.includes("Quoted-Api"), false);
+  validD2(quoted.d2, "case-quoted");
+
+  const parent = compile(`MyApp: App\nchild,myapp: Kid\nchild -> MyApp\n`, { banner: false });
+  assert.equal(parent.ok, true, JSON.stringify(parent.diagnostics));
+  assert.equal(parent.objects.find((obj) => obj.id === "child")?.parent, "MyApp");
+  assert.match(parent.d2, /MyApp: App\nMyApp\.child: Kid\nMyApp\.child -> MyApp/);
+  validD2(parent.d2, "case-parent");
+
+  const dotted = compile(`Apps: {\n  MyApp: {\n    MyApp-api: API\n  }\n}\nApps.MyApp.MyApp-Api -> Shared-api: hop\n`, { banner: false });
+  assert.equal(dotted.ok, true, JSON.stringify(dotted.diagnostics));
+  assert.match(dotted.d2, /Apps\.MyApp\.MyApp-api -> Shared-api: hop/);
+  assert.equal(dotted.objects.some((obj) => obj.id === "MyApp-Api"), false);
+
+  const ambiguous = compile(`one: { foo: A }\ntwo: { Foo: B }\nfoo -> z\n`, { banner: false });
+  assert.equal(ambiguous.ok, true, JSON.stringify(ambiguous.diagnostics));
+  assert.equal(ambiguous.objects.filter((obj) => idFoldTest(obj.id) === "foo" || idFoldTest(obj.id).endsWith(".foo")).length, 2);
+  assert.ok(ambiguous.diagnostics.some((d) => d.code === "D2T083" && d.message.includes("names more than one shape")));
+
+  const names = compile(`vars: { Count: { name: Ann } }\nx: [[Count.name]]\ny: [[count.name]]\n`, { banner: false });
+  assert.match(names.d2, /x: Ann/);
+  assert.equal(names.d2.includes("y: Ann"), false);
+  assert.ok(names.diagnostics.some((d) => d.message === "Unknown key [[count.name]]"));
+
+  const srcRename = `MyApp: App\nchild,myapp: Kid\n`;
+  const renamed = renameAt(srcRename, srcRename.indexOf("MyApp"), "Service");
+  assert.equal(renamed.ok, true);
+  if (renamed.ok) {
+    assert.match(renamed.source, /Service: App/);
+    assert.match(renamed.source, /child,Service: Kid/);
+  }
+});
+
+test("a dotted path stays in the container D2 would use", () => {
+  const rootOnly = compile(`box: {\n  api: {\n    db: DB\n  }\n}\napi.db -> x\n`, { banner: false });
+  assert.equal(rootOnly.ok, true, JSON.stringify(rootOnly.diagnostics));
+  assert.match(rootOnly.d2, /^api\.db -> x$/m);
+  assert.equal(rootOnly.d2.includes("box.api.db ->"), false);
+
+  const inside = compile(`other: {\n  api: {\n    db: DB\n  }\n}\nbox: {\n  api.db -> x\n}\n`, { banner: false });
+  assert.equal(inside.ok, true, JSON.stringify(inside.diagnostics));
+  assert.match(inside.d2, /box: \{\n  api\.db -> x\n\}/);
+  assert.equal(inside.d2.includes("other.api.db ->"), false);
+
+  const rootChain = compile(`apps: Apps\nbox: {\n  apps: {\n    myapp: {\n      api: API\n    }\n  }\n}\napps.myapp.api -> x\n`, { banner: false });
+  assert.equal(rootChain.ok, true, JSON.stringify(rootChain.diagnostics));
+  assert.match(rootChain.d2, /^apps\.myapp\.api -> x$/m);
+  assert.equal(rootChain.d2.includes("box.apps.myapp.api ->"), false);
+
+  const local = compile(`box: {\n  Api: {\n    Db: DB\n  }\n  api.db -> x\n}\n`, { banner: false });
+  assert.equal(local.ok, true, JSON.stringify(local.diagnostics));
+  assert.match(local.d2, /Api\.Db -> x/);
+  assert.equal(local.d2.includes("api.db ->"), false);
+});
+
+function idFoldTest(value: string): string {
+  return value.replace(/[A-Z]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) + 32));
+}
+
 test("a path id that is already used is an error", () => {
   const src = `"inner.red,": Taken
 red,: Red
