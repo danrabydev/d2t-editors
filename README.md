@@ -280,6 +280,8 @@ child -> other
 | Anything after a second comma | Ignored, with a warning. |
 | Label | Display text. Change it freely; the id stays. |
 
+D2 treats node ids as case-insensitive, including quoted ids: `MyApp-api` and `MyApp-Api` are the same node. d2t matches the same way for a bare id, a parent after the comma, and each segment of a dotted path, and it writes the casing from the declaration (`Apps.MyApp.MyApp-api`). `foo` and `Foo` in two different containers stay two shapes, and a bare `foo` is ambiguous. A `vars` name, a template name, a loop variable, and a parameter name stay case-sensitive.
+
 Here is a small diagram:
 
 ```d2

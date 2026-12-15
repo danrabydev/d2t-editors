@@ -8,6 +8,8 @@ Compile order (`compiler.ts:1817`): decode, reject a source over 1,000,000 bytes
 
 An identifier is `[A-Za-z_][A-Za-z0-9_-]*`.
 
+A diagram node id, a parent id, and each segment of a dotted path compare without regard to ASCII case, quoted or not (`"Quoted-api"` and `"Quoted-Api"` are one node). This is the fold D2 uses. The generated path keeps the casing of the declaration. Two shapes in different containers whose ids differ only by case are ambiguous when a bare name is used. `vars` names, template names, loop variables, and parameter names stay case-sensitive.
+
 `#` through end of line is a comment. It is inert: `[[` inside it is copied. The one exception is a live comment, marked when the first non-space after `#` is `>` (`#>`). A live comment is recognized in a loop body and a template body, including a trailing ` #>` on a code line. A trailing `#` is inert. A value may start with `#fff`; a later `#`, or a `#` that is only a comment, ends the value (`compiler.ts:718`, `compiler.ts:757`). See (b).
 
 `"""` … `"""` is a block comment in the grammar. Scanners skip it the way they skip `#`, except that holes inside a block comment in a loop body or a template body still expand (issue #71). A value substituted into that comment is escaped so a `"""` in the value cannot close the comment. An unterminated `"""` is an error. See (f).
