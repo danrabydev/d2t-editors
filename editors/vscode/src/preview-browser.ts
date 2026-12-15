@@ -185,6 +185,16 @@ class Panel {
 
   private async renderOnce(): Promise<void> {
     if (this.disposed) return;
+    try {
+      await this.draw();
+    } catch (err) {
+      if (this.disposed) return;
+      this.post({ type: "error", text: err instanceof Error ? err.message : String(err) });
+    }
+  }
+
+  private async draw(): Promise<void> {
+    if (this.disposed) return;
     const token = ++this.renderToken;
     if (!vscode.workspace.isTrusted) {
       this.post({ type: "error", text: "d2t never runs the bundled renderer in Restricted Mode. Trust this workspace to preview." });
@@ -238,7 +248,9 @@ class Panel {
       const files = engineFiles({ read: filled.read, path: filled.path, roots: filled.roots, canRead: filled.canRead, log: filled.log }, inlined, cwd);
       return { inlined, files };
     });
+    if (this.disposed) return;
     const engine = await loadBrowserD2(this.context);
+    if (this.disposed) return;
     const target = this.nav.target;
     try {
       const svg = await engine.renderSVG({ fs: prepared.files.fs, inputPath: prepared.files.inputPath, options: { target } });
@@ -360,8 +372,12 @@ export class WebPreview implements vscode.Disposable {
 
 export async function formatOnWeb(context: vscode.ExtensionContext, source: string): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
   if (!vscode.workspace.isTrusted) return { ok: false, error: "Restricted Mode does not load the bundled renderer" };
-  const engine = await loadBrowserD2(context);
-  return formatWithEngine(engine, source);
+  try {
+    const engine = await loadBrowserD2(context);
+    return await formatWithEngine(engine, source);
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
 }
 
 export async function validateOnWeb(context: vscode.ExtensionContext, d2: string, filename: string, host: Host, read: (resource: string) => Promise<import("../../../src/host.ts").ReadResult>) {

@@ -40,12 +40,35 @@ test("recycle keeps a single worker and terminates it before the next", async ()
   await engine.release();
   assert.equal(live, 0);
   assert.equal(engine.instances(), 0);
+  assert.equal(engine.released(), true);
   await assert.rejects(engine.renderSVG("a"), /released/);
-  engine.reopen();
+});
+
+test("release is final: reopen does not construct another worker", async () => {
+  let starts = 0;
+  const engine = reuseEngine((onDead) => {
+    starts += 1;
+    const api: WasmD2 = {
+      async renderSVG() {
+        return "<svg></svg>";
+      },
+      async dispose() {
+        onDead(Promise.resolve());
+      },
+    };
+    return Promise.resolve(api);
+  }, 2);
   assert.equal(await engine.renderSVG("a"), "<svg></svg>");
-  assert.equal(live, 1);
-  await engine.release();
-  assert.equal(live, 0);
+  assert.equal(await engine.renderSVG("b"), "<svg></svg>");
+  assert.equal(await engine.renderSVG("c"), "<svg></svg>");
+  assert.equal(starts, 2, "recycle still replaces the worker before release");
+  const released = engine.release();
+  await released;
+  engine.reopen();
+  await assert.rejects(engine.renderSVG("d"), /released/);
+  assert.equal(starts, 2);
+  assert.equal(engine.instances(), 0);
+  assert.equal(engine.released(), true);
 });
 
 test("the next worker is not created until terminate finishes", async () => {

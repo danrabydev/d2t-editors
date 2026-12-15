@@ -64,17 +64,17 @@ function observe(engine: WasmD2, onDead: (stopped?: Promise<void> | void) => voi
 
 const engine: ReusedRenderer = reuseEngine((onDead) => importD2().then((mod) => observe(new mod.D2(), onDead)));
 
-/** The shared engine survives deactivation in the same process. Preview cached it. */
+/** No-op after {@link releaseBundledD2}. Deactivate is final for this process. */
 export function reopenBundledD2(): void {
   engine.reopen();
 }
 
 export function loadBundledD2(): Promise<WasmD2> {
-  reopenBundledD2();
+  if (engine.released()) return Promise.reject(new Error("d2t renderer was released"));
   return Promise.resolve(engine);
 }
 
-/** Drop the worker. The next `loadBundledD2` may start another. */
+/** Terminate the worker. Later loads and `reopenBundledD2` do not start another. */
 export function releaseBundledD2(): Promise<void> {
   return engine.release();
 }

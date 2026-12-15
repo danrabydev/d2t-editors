@@ -26,7 +26,7 @@ const engine: ReusedRenderer = reuseEngine((onDead) => {
 
 export function loadBrowserD2(context: vscode.ExtensionContext): Promise<WasmD2> {
   extensionContext = context;
-  engine.reopen();
+  if (engine.released()) return Promise.reject(new Error("d2t renderer was released"));
   return Promise.resolve(engine);
 }
 

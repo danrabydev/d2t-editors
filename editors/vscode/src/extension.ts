@@ -734,7 +734,9 @@ class D2Formatter implements vscode.DocumentFormattingEditProvider {
         return [];
       }
       noteBundledRenderer();
-      const formatted = await formatWithEngine(await loadBundledD2(), normalized);
+      const bundled = await loadBundledD2().catch(() => undefined);
+      if (!bundled) return [];
+      const formatted = await formatWithEngine(bundled, normalized);
       if (token.isCancellationRequested || document.isClosed || document.version !== version) return [];
       if (!formatted.ok) {
         output.error(`${name}: ${formatted.error}`);

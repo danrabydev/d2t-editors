@@ -392,3 +392,34 @@ test("coalesceRender runs one follow-up for a burst and resolves when that follo
   assert.equal(max, 1);
   assert.equal(slot.inflight, undefined);
 });
+
+test("coalesceRender reports a rejection and still runs a follow-up queued during it", async () => {
+  const slot: RenderSlot = { queued: false };
+  let runs = 0;
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const done = coalesceRender(slot, async () => {
+    runs += 1;
+    if (runs === 1) {
+      await held;
+      throw new Error("read failed");
+    }
+  });
+  const again = coalesceRender(slot, async () => {
+    throw new Error("a second loop must not start");
+  });
+  assert.equal(again, done);
+  release();
+  await done;
+  assert.equal(runs, 2);
+  assert.equal(slot.queued, false);
+  assert.equal(slot.inflight, undefined);
+
+  const lone = coalesceRender(slot, async () => {
+    throw new Error("read failed");
+  });
+  await assert.rejects(lone, /read failed/);
+  assert.equal(slot.inflight, undefined);
+});

@@ -184,9 +184,14 @@ function workerGone(err: unknown): boolean {
 export interface ReusedRenderer extends WasmD2 {
   /** Workers that have been created and not yet finished terminating. */
   instances(): number;
-  /** Allow calls again after {@link ReusedRenderer.release}. */
+  /** True after {@link ReusedRenderer.release}. Recycle does not set this. */
+  released(): boolean;
+  /**
+   * Clear a temporary close. A call after {@link ReusedRenderer.release} does nothing:
+   * deactivate must not grow a new worker.
+   */
   reopen(): void;
-  /** Terminate the current worker and refuse calls until {@link ReusedRenderer.reopen}. */
+  /** Terminate the current worker and refuse every later start, including `reopen`. */
   release(): Promise<void>;
 }
 
@@ -202,6 +207,8 @@ export function reuseEngine(start: (onDead: (stopped?: Promise<void> | void) => 
   let used = 0;
   let live = 0;
   let closed = false;
+  /** Set by {@link ReusedRenderer.release}. `reopen` cannot undo it. Recycle does not set it. */
+  let sealed = false;
   let generation = 0;
 
   const enqueue = <T>(run: () => Promise<T>): Promise<T> => {
@@ -286,10 +293,13 @@ export function reuseEngine(start: (onDead: (stopped?: Promise<void> | void) => 
 
   return {
     instances: () => live,
+    released: () => sealed,
     reopen() {
+      if (sealed) return;
       closed = false;
     },
     release() {
+      sealed = true;
       closed = true;
       return enqueue(() => drop());
     },

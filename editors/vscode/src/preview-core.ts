@@ -27,10 +27,19 @@ export function coalesceRender(slot: RenderSlot, run: () => Promise<void>): Prom
   const holder: { loop?: Promise<void> } = {};
   const loop = (async () => {
     try {
+      let failure: unknown;
       while (slot.queued) {
         slot.queued = false;
-        await run();
+        try {
+          await run();
+          failure = undefined;
+        } catch (err) {
+          // A newer refresh arrived while this one failed. Report that failure
+          // only when nothing newer is waiting, and still draw the follow-up.
+          failure = err;
+        }
       }
+      if (failure !== undefined) throw failure;
     } finally {
       if (slot.inflight === holder.loop) slot.inflight = undefined;
     }
