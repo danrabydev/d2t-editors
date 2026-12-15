@@ -19,7 +19,7 @@ import { renderPreview } from "./preview-core.ts";
 import { createVsCodeHost } from "../../../src/host-vscode.ts";
 import { loadSnippets, snippetBody, typedPrefix, type SnippetDef } from "./snippets.ts";
 import { D2Locator, INSTALL_ACTION, INSTALL_URL, MIN_TESTED, SET_PATH_ACTION, binaryRequiredNotice, noticeFor, previewCannotRender, type D2Notice, type D2Resolution } from "./d2.ts";
-import { loadBundledD2 } from "./d2-wasm.ts";
+import { loadBundledD2, releaseBundledD2, reopenBundledD2 } from "./d2-wasm.ts";
 import { formatD2css } from "./format-d2css.ts";
 
 const templateLegend = new vscode.SemanticTokensLegend(["d2tTemplate"]);
@@ -33,6 +33,7 @@ let versionMismatchShown = false;
 const settings = () => vscode.workspace.getConfiguration("d2t");
 
 export function activate(context: vscode.ExtensionContext) {
+  reopenBundledD2();
   output = vscode.window.createOutputChannel("d2t", { log: true });
   const diagnostics = vscode.languages.createDiagnosticCollection("d2t");
   extensionContext = context;
@@ -868,4 +869,6 @@ function showNotice(notice: D2Notice) {
   });
 }
 
-export function deactivate() {}
+export function deactivate(): Promise<void> {
+  return releaseBundledD2();
+}

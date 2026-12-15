@@ -18,6 +18,7 @@ import type { Host } from "../../../src/host.ts";
 import { FS_SYMLINK, MAX_READ_BYTES, walkWorkspacePath, type PathWalk } from "../../../src/host-workspace.ts";
 import { linkImports } from "../../../src/imports.ts";
 import { escapesRoot, relativeUri, normalizeUri } from "../../../src/resource-path.ts";
+import { releaseBrowserD2 } from "./d2-browser.ts";
 import { formatOnWeb, validateOnWeb, WebPreview, type WebPreviewSnapshot } from "./preview-browser.ts";
 import { extensionHost, readThrough, resourceId, setWorkspaceLog, statWorkspace } from "./web-host.ts";
 import { editorSitesAsync } from "../../../src/site-cache.ts";
@@ -175,6 +176,7 @@ export function activate(context: vscode.ExtensionContext) {
   const templateLenses = new TemplateLens();
   const preview = new WebPreview(context);
   context.subscriptions.push(
+    preview,
     vscode.workspace.onDidChangeTextDocument((event) => {
       if (event.contentChanges.length === 0) return;
       preview.touched(event.document.uri);
@@ -749,4 +751,6 @@ function showStatus() {
   // PNG and PDF stay on the desktop binary. The status line is the notice.
 }
 
-export function deactivate() {}
+export function deactivate(): Promise<void> {
+  return releaseBrowserD2();
+}

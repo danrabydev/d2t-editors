@@ -90,6 +90,46 @@ test("a request timeout terminates the worker and the next cached load starts an
   assert.equal(starts, 2);
 });
 
+test("a new worker waits until the previous terminate finishes", async () => {
+  let release: (() => void) | undefined;
+  let starts = 0;
+  const cache = createEngineCache((onDead) => {
+    starts += 1;
+    const worker = new FakeWorker();
+    worker.postMessage = (message) => {
+      worker.sent.push(message);
+    };
+    worker.terminate = () =>
+      new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    return connectD2(worker, new Uint8Array([1]), { timeoutMs: 20, onDead });
+  });
+  const first = cache.load().then(
+    () => undefined,
+    () => undefined,
+  );
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(starts, 1);
+  let secondSettled = false;
+  const second = cache.load().then(
+    () => {
+      secondSettled = true;
+    },
+    () => {
+      secondSettled = true;
+    },
+  );
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(starts, 1, "the replacement waits for terminate");
+  assert.equal(secondSettled, false);
+  assert.ok(release);
+  release();
+  await first;
+  await second;
+  assert.equal(starts, 2);
+});
+
 test("a worker error before ready rejects the session", async () => {
   const worker = new FakeWorker();
   worker.postMessage = (message) => {
