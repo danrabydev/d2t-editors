@@ -3,6 +3,12 @@
 # editors/vscode/CHANGELOG.md is generated from this file.
 # Edit this file, then run: node --experimental-strip-types editors/vscode/scripts/changelog.ts
 releases:
+  - version: "1.7.0"
+    changes:
+      - kind: fixed
+        text: "Release renderer and preview memory (#90)"
+      - kind: fixed
+        text: "Match D2 case-insensitive ID resolution (#89)"
   - version: "1.6.0"
     changes:
       - kind: added
