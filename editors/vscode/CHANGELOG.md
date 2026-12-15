@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.7.0
+### Fixed
+- Release renderer and preview memory (#90)
+- Match D2 case-insensitive ID resolution (#89)
+
 ## 1.6.0
 ### Added
 - Add pairwise loop syntax [[for from -> to in nodes]] (#86)
