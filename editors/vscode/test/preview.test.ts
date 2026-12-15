@@ -8,6 +8,7 @@ import {
   applyColorScheme,
   coalesceRender,
   collectD2Deps,
+  type RenderSlot,
   defaultSvgPath,
   isDarkThemeKind,
   MAX_SVG_BYTES,
@@ -362,7 +363,7 @@ test("svgBoardHotspots maps a root link through d2's nested viewBox and skips or
 });
 
 test("coalesceRender runs one follow-up for a burst and resolves when that follow-up finishes", async () => {
-  const slot = { queued: false };
+  const slot: RenderSlot = { queued: false };
   let active = 0;
   let max = 0;
   let runs = 0;

@@ -24,6 +24,7 @@ export interface RenderSlot {
 export function coalesceRender(slot: RenderSlot, run: () => Promise<void>): Promise<void> {
   slot.queued = true;
   if (slot.inflight) return slot.inflight;
+  const holder: { loop?: Promise<void> } = {};
   const loop = (async () => {
     try {
       while (slot.queued) {
@@ -31,9 +32,10 @@ export function coalesceRender(slot: RenderSlot, run: () => Promise<void>): Prom
         await run();
       }
     } finally {
-      if (slot.inflight === loop) slot.inflight = undefined;
+      if (slot.inflight === holder.loop) slot.inflight = undefined;
     }
   })();
+  holder.loop = loop;
   slot.inflight = loop;
   return loop;
 }
