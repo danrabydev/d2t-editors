@@ -1,22 +1,24 @@
 /**
- * One D2 worker for the life of the web extension.
+ * One D2 worker for the life of a web session, replaced after a bounded
+ * number of calls and released when the extension deactivates.
  * The wasm bytes are the copy already packaged for the desktop fallback.
+ * A new worker is not started until the previous one has finished terminating.
  */
 
 import * as vscode from "vscode";
-import { connectD2, createEngineCache } from "../../../src/d2-session.ts";
+import { connectD2, reuseEngine, type D2WorkerPort, type ReusedRenderer } from "../../../src/d2-session.ts";
+import type { WasmD2 } from "../../../src/render-wasm.ts";
 
-interface WorkerLike {
-  postMessage(message: unknown): void;
-  terminate(): void;
+interface WorkerLike extends D2WorkerPort {
   onmessage: ((event: { data: unknown }) => void) | null;
   onerror: ((event: { message?: string }) => void) | null;
 }
-import type { WasmD2 } from "../../../src/render-wasm.ts";
 
 let extensionContext: vscode.ExtensionContext | undefined;
+let wasmBytes: Uint8Array | undefined;
+let wasmEpoch = 0;
 
-const cache = createEngineCache((onDead) => {
+const engine: ReusedRenderer = reuseEngine((onDead) => {
   const context = extensionContext;
   if (!context) return Promise.reject(new Error("d2t: the extension is not active"));
   return start(context, onDead);
@@ -24,7 +26,25 @@ const cache = createEngineCache((onDead) => {
 
 export function loadBrowserD2(context: vscode.ExtensionContext): Promise<WasmD2> {
   extensionContext = context;
-  return cache.load();
+  if (engine.released()) return Promise.reject(new Error("d2t renderer was released"));
+  return Promise.resolve(engine);
+}
+
+/** Terminate the worker and drop the cached wasm bytes. */
+export function releaseBrowserD2(): Promise<void> {
+  wasmEpoch += 1;
+  wasmBytes = undefined;
+  extensionContext = undefined;
+  return engine.release();
+}
+
+async function wasmBinary(context: vscode.ExtensionContext): Promise<Uint8Array> {
+  if (wasmBytes) return wasmBytes;
+  const epoch = wasmEpoch;
+  const wasmUri = vscode.Uri.joinPath(context.extensionUri, "dist", "d2", "wasm", "d2.wasm");
+  const bytes = await readBytes(wasmUri);
+  if (epoch === wasmEpoch) wasmBytes = bytes;
+  return bytes;
 }
 
 async function readBytes(uri: vscode.Uri): Promise<Uint8Array> {
@@ -37,10 +57,9 @@ async function readBytes(uri: vscode.Uri): Promise<Uint8Array> {
   }
 }
 
-async function start(context: vscode.ExtensionContext, onDead: () => void): Promise<WasmD2> {
-  const wasmUri = vscode.Uri.joinPath(context.extensionUri, "dist", "d2", "wasm", "d2.wasm");
+async function start(context: vscode.ExtensionContext, onDead: (stopped?: Promise<void> | void) => void): Promise<WasmD2> {
+  const wasm = await wasmBinary(context);
   const workerUri = vscode.Uri.joinPath(context.extensionUri, "dist", "d2", "browser", "worker.js");
-  const wasm = await readBytes(wasmUri);
   const WorkerCtor = (globalThis as unknown as { Worker: new (url: string) => WorkerLike }).Worker;
   const worker = new WorkerCtor(workerUri.toString());
   return connectD2(

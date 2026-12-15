@@ -17,8 +17,10 @@ import { MAX_SOURCE_BYTES } from "../../../src/compiler.ts";
 import { siblingD2css } from "../../../src/style-rules.ts";
 import {
   applyColorScheme,
+  coalesceRender,
   isDarkThemeKind,
   parsePageMessage,
+  type RenderSlot,
   oversizedSvgMessage,
   previewHtml,
   REFRESH_DEBOUNCE_MS,
@@ -68,6 +70,8 @@ class Panel {
   private last?: PreviewMessage;
   private timer?: ReturnType<typeof setTimeout>;
   private disposed = false;
+  private readonly slot: RenderSlot = { queued: false };
+  private readonly listeners: vscode.Disposable[] = [];
   private nav: BoardNavState = emptyBoardNav();
   private renderToken = 0;
   readonly file: vscode.Uri;
@@ -79,9 +83,11 @@ class Panel {
   ) {
     this.file = file;
     this.panel = vscode.window.createWebviewPanel("d2tPreview", `Preview: ${file.path.split("/").pop()}`, { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true }, { enableScripts: true, localResourceRoots: [], retainContextWhenHidden: false });
-    this.panel.webview.onDidReceiveMessage((data: unknown) => this.onPageMessage(data));
+    this.listeners.push(
+      this.panel.webview.onDidReceiveMessage((data: unknown) => this.onPageMessage(data)),
+      this.panel.onDidDispose(() => this.dispose()),
+    );
     this.panel.webview.html = previewHtml(nonce());
-    this.panel.onDidDispose(() => this.dispose());
   }
 
   private onPageMessage(data: unknown) {
@@ -174,6 +180,21 @@ class Panel {
 
   async refresh(): Promise<void> {
     if (this.disposed) return;
+    await coalesceRender(this.slot, () => this.renderOnce());
+  }
+
+  private async renderOnce(): Promise<void> {
+    if (this.disposed) return;
+    try {
+      await this.draw();
+    } catch (err) {
+      if (this.disposed) return;
+      this.post({ type: "error", text: err instanceof Error ? err.message : String(err) });
+    }
+  }
+
+  private async draw(): Promise<void> {
+    if (this.disposed) return;
     const token = ++this.renderToken;
     if (!vscode.workspace.isTrusted) {
       this.post({ type: "error", text: "d2t never runs the bundled renderer in Restricted Mode. Trust this workspace to preview." });
@@ -227,7 +248,9 @@ class Panel {
       const files = engineFiles({ read: filled.read, path: filled.path, roots: filled.roots, canRead: filled.canRead, log: filled.log }, inlined, cwd);
       return { inlined, files };
     });
+    if (this.disposed) return;
     const engine = await loadBrowserD2(this.context);
+    if (this.disposed) return;
     const target = this.nav.target;
     try {
       const svg = await engine.renderSVG({ fs: prepared.files.fs, inputPath: prepared.files.inputPath, options: { target } });
@@ -263,15 +286,26 @@ class Panel {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.slot.queued = false;
     if (this.timer) clearTimeout(this.timer);
+    this.rendered = undefined;
+    this.last = undefined;
+    this.boards = undefined;
+    this.view = undefined;
+    for (const listener of this.listeners.splice(0)) listener.dispose();
     this.panel.dispose();
     this.onClose();
   }
 }
 
-export class WebPreview {
+export class WebPreview implements vscode.Disposable {
   private readonly panels = new Map<string, Panel>();
   constructor(private readonly context: vscode.ExtensionContext) {}
+
+  dispose(): void {
+    for (const panel of [...this.panels.values()]) panel.dispose();
+    this.panels.clear();
+  }
 
   async open(document: vscode.TextDocument | undefined): Promise<void> {
     if (!document || document.languageId !== "d2t") {
@@ -338,8 +372,12 @@ export class WebPreview {
 
 export async function formatOnWeb(context: vscode.ExtensionContext, source: string): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
   if (!vscode.workspace.isTrusted) return { ok: false, error: "Restricted Mode does not load the bundled renderer" };
-  const engine = await loadBrowserD2(context);
-  return formatWithEngine(engine, source);
+  try {
+    const engine = await loadBrowserD2(context);
+    return await formatWithEngine(engine, source);
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
 }
 
 export async function validateOnWeb(context: vscode.ExtensionContext, d2: string, filename: string, host: Host, read: (resource: string) => Promise<import("../../../src/host.ts").ReadResult>) {

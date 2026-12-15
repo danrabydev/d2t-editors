@@ -11,6 +11,44 @@ export const RENDER_TIMEOUT_MS = 30_000;
 export const MAX_SVG_BYTES = 8 * 1024 * 1024;
 export const REFRESH_DEBOUNCE_MS = 300;
 
+export interface RenderSlot {
+  queued: boolean;
+  inflight?: Promise<void>;
+}
+
+/**
+ * One preview render at a time. Further requests collapse into a single follow-up,
+ * so a burst of edits does not queue a WASM render per keystroke.
+ * The returned promise settles when the follow-up, if any, has finished.
+ */
+export function coalesceRender(slot: RenderSlot, run: () => Promise<void>): Promise<void> {
+  slot.queued = true;
+  if (slot.inflight) return slot.inflight;
+  const holder: { loop?: Promise<void> } = {};
+  const loop = (async () => {
+    try {
+      let failure: unknown;
+      while (slot.queued) {
+        slot.queued = false;
+        try {
+          await run();
+          failure = undefined;
+        } catch (err) {
+          // A newer refresh arrived while this one failed. Report that failure
+          // only when nothing newer is waiting, and still draw the follow-up.
+          failure = err;
+        }
+      }
+      if (failure !== undefined) throw failure;
+    } finally {
+      if (slot.inflight === holder.loop) slot.inflight = undefined;
+    }
+  })();
+  holder.loop = loop;
+  slot.inflight = loop;
+  return loop;
+}
+
 /** The same sentence the desktop preview shows when the SVG is over the cap. */
 export function oversizedSvgMessage(bytes: number): string | undefined {
   if (bytes <= MAX_SVG_BYTES) return undefined;

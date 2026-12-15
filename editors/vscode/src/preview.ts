@@ -11,11 +11,13 @@ import { styledResult } from "../../../src/styles.ts";
 import { previewCannotRender, type D2Locator, type D2Resolution } from "./d2.ts";
 import {
   applyColorScheme,
+  coalesceRender,
   collectD2Deps,
   defaultSvgPath,
   isDarkThemeKind,
   parsePageMessage,
   previewHtml,
+  type RenderSlot,
   type PreviewBoardNode,
   type PreviewMessage,
   type PreviewZoomAction,
@@ -97,6 +99,8 @@ class Panel {
   private timer?: ReturnType<typeof setTimeout>;
   private controller?: AbortController;
   private disposed = false;
+  private readonly slot: RenderSlot = { queued: false };
+  private readonly listeners: vscode.Disposable[] = [];
   private nav: BoardNavState = emptyBoardNav();
   private renderToken = 0;
   private readonly host: PreviewHost;
@@ -113,9 +117,11 @@ class Panel {
       { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true },
       { enableScripts: true, localResourceRoots: [], retainContextWhenHidden: false },
     );
-    this.panel.webview.onDidReceiveMessage((data: unknown) => this.onPageMessage(data));
+    this.listeners.push(
+      this.panel.webview.onDidReceiveMessage((data: unknown) => this.onPageMessage(data)),
+      this.panel.onDidDispose(() => this.dispose()),
+    );
     this.panel.webview.html = previewHtml(randomBytes(16).toString("base64url"));
-    this.panel.onDidDispose(() => this.dispose());
   }
 
   private onPageMessage(data: unknown) {
@@ -236,7 +242,11 @@ class Panel {
 
   async refresh(): Promise<void> {
     if (this.disposed) return;
-    this.controller?.abort();
+    await coalesceRender(this.slot, () => this.renderOnce());
+  }
+
+  private async renderOnce(): Promise<void> {
+    if (this.disposed) return;
     const controller = new AbortController();
     this.controller = controller;
     const uri = vscode.Uri.file(this.file);
@@ -244,7 +254,7 @@ class Panel {
     try {
       await this.render(uri, controller.signal);
     } catch (err) {
-      if (!controller.signal.aborted) this.post({ type: "error", text: `d2t: ${(err as Error).message}` });
+      if (!controller.signal.aborted && !this.disposed) this.post({ type: "error", text: `d2t: ${(err as Error).message}` });
     } finally {
       if (this.controller === controller) this.busy(false);
     }
@@ -360,9 +370,16 @@ class Panel {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.slot.queued = false;
     if (this.timer) clearTimeout(this.timer);
     this.controller?.abort();
+    this.rendered = undefined;
+    this.last = undefined;
+    this.lastSvg = undefined;
+    this.boards = undefined;
+    this.deps.clear();
     if (this.host.compileIsOff()) this.host.diagnostics.delete(vscode.Uri.file(this.file));
+    for (const listener of this.listeners.splice(0)) listener.dispose();
     this.panel.dispose();
     this.onClose();
   }

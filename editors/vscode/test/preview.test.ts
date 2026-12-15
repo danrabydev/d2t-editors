@@ -6,7 +6,9 @@ import { join, resolve } from "node:path";
 import { test } from "node:test";
 import {
   applyColorScheme,
+  coalesceRender,
   collectD2Deps,
+  type RenderSlot,
   defaultSvgPath,
   isDarkThemeKind,
   MAX_SVG_BYTES,
@@ -358,4 +360,66 @@ test("svgBoardHotspots maps a root link through d2's nested viewBox and skips or
   assert.ok(Math.abs(spots[0].h - 66 / 85) < 1e-9);
   assert.ok(Math.abs(spots[1].x - 11 / 238) < 1e-9);
   assert.ok(Math.abs(spots[1].y - 18 / 85) < 1e-9);
+});
+
+test("coalesceRender runs one follow-up for a burst and resolves when that follow-up finishes", async () => {
+  const slot: RenderSlot = { queued: false };
+  let active = 0;
+  let max = 0;
+  let runs = 0;
+  const gate: { open: () => void } = { open: () => undefined };
+  const first = coalesceRender(slot, async () => {
+    active += 1;
+    max = Math.max(max, active);
+    runs += 1;
+    if (runs === 1) await new Promise<void>((resolve) => {
+      gate.open = resolve;
+    });
+    active -= 1;
+  });
+  const second = coalesceRender(slot, async () => {
+    throw new Error("a second loop must not start");
+  });
+  const third = coalesceRender(slot, async () => {
+    throw new Error("a second loop must not start");
+  });
+  assert.equal(second, first);
+  assert.equal(third, first);
+  assert.equal(runs, 1);
+  gate.open();
+  await first;
+  assert.equal(runs, 2);
+  assert.equal(max, 1);
+  assert.equal(slot.inflight, undefined);
+});
+
+test("coalesceRender reports a rejection and still runs a follow-up queued during it", async () => {
+  const slot: RenderSlot = { queued: false };
+  let runs = 0;
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const done = coalesceRender(slot, async () => {
+    runs += 1;
+    if (runs === 1) {
+      await held;
+      throw new Error("read failed");
+    }
+  });
+  const again = coalesceRender(slot, async () => {
+    throw new Error("a second loop must not start");
+  });
+  assert.equal(again, done);
+  release();
+  await done;
+  assert.equal(runs, 2);
+  assert.equal(slot.queued, false);
+  assert.equal(slot.inflight, undefined);
+
+  const lone = coalesceRender(slot, async () => {
+    throw new Error("read failed");
+  });
+  await assert.rejects(lone, /read failed/);
+  assert.equal(slot.inflight, undefined);
 });

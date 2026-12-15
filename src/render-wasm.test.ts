@@ -254,6 +254,8 @@ test("the WASM renderer source does not touch the filesystem itself", () => {
   // Passed into the renderer chain, and called only when format or validate falls back because d2 did not start.
   assert.equal((extension.match(/loadBundledD2\(\)/g) ?? []).length, 2);
   assert.ok(extension.includes("loadWasm: loadBundledD2"));
+  assert.ok(extension.includes("reopenBundledD2()"));
+  assert.ok(extension.includes("releaseBundledD2()"));
 });
 
 test("the desktop wasm fallback inlines a PNG from the original bytes", async () => {
