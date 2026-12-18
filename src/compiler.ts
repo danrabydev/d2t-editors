@@ -2013,7 +2013,6 @@ function literalEmit(entry: Entry): BoardLiteral {
 /** Board key through the segment before a shape suffix, keywords included. */
 function boardKeyHeader(prefix: Seg[], entry: KvEntry): string {
   const key = prefix.map((seg) => seg.raw).join(".");
-  if (entry.hasLabel && !entry.block) return `${key}: ${entry.labelRaw}`;
   return `${key}:`;
 }
 

@@ -380,6 +380,22 @@ test("a shape suffix keeps the board keywords in the emitted header", () => {
   validD2(group.d2, "group-keyword-chain");
 });
 
+test("a shape suffix keeps its label off the board header", () => {
+  const dotted = compile(`scenarios.down.box: Hello\n`, { banner: false });
+  assert.equal(dotted.ok, true, JSON.stringify(dotted.diagnostics));
+  assert.match(dotted.d2, /^scenarios\.down: \{\n  box: Hello\n\}/m);
+  assert.equal(dotted.d2.includes("scenarios.down: Hello"), false);
+  assert.equal((dotted.d2.match(/Hello/g) ?? []).length, 1);
+  validD2(dotted.d2, "dotted-shape-label");
+
+  const group = compile(`scenarios: {\n  down.steps.1.box: Hello\n}\n`, { banner: false });
+  assert.equal(group.ok, true, JSON.stringify(group.diagnostics));
+  assert.match(group.d2, /down\.steps\.1: \{\n    box: Hello\n  \}/);
+  assert.equal(group.d2.includes("down.steps.1: Hello"), false);
+  assert.equal((group.d2.match(/Hello/g) ?? []).length, 1);
+  validD2(group.d2, "group-shape-label");
+});
+
 test("a dotted board chain deeper than 64 is an error", () => {
   let key = "layers.a";
   for (let i = 0; i < 80; i++) key += `.steps.s${i}`;
