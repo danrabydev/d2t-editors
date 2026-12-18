@@ -103,6 +103,8 @@ export interface CompileResult {
 
 export { MAX_SOURCE_BYTES };
 const MAX_BLOCK_DEPTH = 64;
+/** Steps share ancestor id tables. A snapshot is taken every this many boards so lookup stays bounded. */
+const SCOPE_JUMP = 32;
 
 export interface CompileOptions {
   /** Prepend a "generated file" comment. Default false. */
@@ -187,14 +189,24 @@ interface EdgeRec {
 
 type BoardKind = "layer" | "scenario" | "step";
 
-/** One board's id tables. Inherited objects are shared until a write copies them. */
+/**
+ * One board's own id writes. Ancestor ids stay on `parent` or, every
+ * `SCOPE_JUMP` boards, in the shared `base` snapshot. A step does not copy
+ * the parent tables.
+ */
 interface Scope {
   objects: Obj[];
   declared: Obj[];
   index: Map<string, Obj>;
   byScope: Map<string, Obj>;
   byLeaf: Map<string, Obj[]>;
-  inherited: Set<Obj>;
+  /** Folded ids created or copied in this layer. */
+  owned: Set<string>;
+  parent: Scope | null;
+  depth: number;
+  base: Map<string, Obj> | null;
+  baseScope: Map<string, Obj> | null;
+  baseLeaf: Map<string, Obj[]> | null;
 }
 
 /**
@@ -286,6 +298,8 @@ interface Obj {
   uid: string;
   /** Key segment written in the source. The path is these leaves, not the ids. */
   leaf: string;
+  /** The declaration quoted this leaf, so the emitted key stays quoted. */
+  quoted: boolean;
   parentId: string;
   linkedParent: string | null;
   /** Parent object in this board after linking. A copied parent stays on this board. */
@@ -1394,6 +1408,23 @@ function projectBlock(raw: string, entryColumn: number, indent: string): string 
     .join("\n");
 }
 
+function isBoardWord(leaf: string): boolean {
+  const name = idFold(leaf);
+  return name === "layers" || name === "scenarios" || name === "steps";
+}
+
+function forceQuote(id: string): string {
+  const quoted = quoteId(id);
+  if (quoted.startsWith('"')) return quoted;
+  return `"${id.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+}
+
+function formatLeaf(obj: Obj, atBoardRoot: boolean): string {
+  const board = isBoardWord(obj.leaf);
+  if (board && (obj.quoted || atBoardRoot)) return forceQuote(obj.leaf);
+  return quoteId(obj.leaf);
+}
+
 function quoteId(id: string): string {
   if (/^[A-Za-z_][A-Za-z0-9_-]*$/.test(id)) return id;
   let out = "";
@@ -1467,12 +1498,12 @@ interface Build {
   /** Parent id and leaf of each shape declared in that container. */
   byScope: Map<string, Obj>;
   byLeaf: Map<string, Obj[]>;
-  /** Objects this board must copy before changing. Empty on a layer and the root. */
-  inherited: Set<Obj>;
+  /** The board currently being resolved. Lookups walk its parents. */
+  scope: Scope;
   diags: Diagnostic[];
   uses: SymbolUse[];
-  /** Index that was current when the matching `uses` entry was recorded. */
-  useScopes: Map<string, Obj>[];
+  /** Scope that was current when the matching `uses` entry was recorded. */
+  useScopes: Scope[];
   /** Empty on the root board. Otherwise `layers.night` or `scenarios.s.steps.1`. */
   boardPath: string;
   nextOrder: number;
@@ -1493,25 +1524,103 @@ function scopeKey(parentId: string, leaf: string): string {
   return `${idFold(parentId)}\0${idFold(leaf)}`;
 }
 
+function scopeGet(scope: Scope | null, id: string): Obj | undefined {
+  const key = idFold(id);
+  let cur = scope;
+  let steps = 0;
+  while (cur && steps++ <= SCOPE_JUMP + 1) {
+    const hit = cur.index.get(key);
+    if (hit) return hit;
+    if (cur.base) return cur.base.get(key);
+    cur = cur.parent;
+  }
+  return undefined;
+}
+
 function objAt(build: Build, id: string): Obj | undefined {
-  const map = build.index;
-  return map.get(idFold(id));
+  return scopeGet(build.scope, id);
 }
 
 function hasId(build: Build, id: string): boolean {
-  const map = build.index;
-  return map.has(idFold(id));
+  return scopeGet(build.scope, id) !== undefined;
+}
+
+function scopeFind(scope: Scope, parentId: string, leaf: string): Obj | undefined {
+  const key = scopeKey(parentId, leaf);
+  let cur: Scope | null = scope;
+  let steps = 0;
+  while (cur && steps++ <= SCOPE_JUMP + 1) {
+    const hit = cur.byScope.get(key);
+    if (hit) return scopeGet(scope, hit.id) ?? hit;
+    if (cur.baseScope) {
+      const baseHit = cur.baseScope.get(key);
+      return baseHit ? (scopeGet(scope, baseHit.id) ?? baseHit) : undefined;
+    }
+    cur = cur.parent;
+  }
+  return undefined;
+}
+
+function leafObjects(scope: Scope, leaf: string): Obj[] {
+  const key = idFold(leaf);
+  const seen = new Set<string>();
+  const out: Obj[] = [];
+  const take = (obj: Obj) => {
+    const id = idFold(obj.id);
+    if (seen.has(id)) return;
+    const current = scopeGet(scope, obj.id);
+    if (current && current !== obj) return;
+    seen.add(id);
+    out.push(current ?? obj);
+  };
+  let cur: Scope | null = scope;
+  let steps = 0;
+  while (cur && steps++ <= SCOPE_JUMP + 1) {
+    const list = cur.byLeaf.get(key);
+    if (list) for (const obj of list) take(obj);
+    if (cur.baseLeaf) {
+      const baseList = cur.baseLeaf.get(key);
+      if (baseList) for (const obj of baseList) take(obj);
+      break;
+    }
+    cur = cur.parent;
+  }
+  return out;
+}
+
+function eachVisible(scope: Scope, visit: (obj: Obj) => void) {
+  const seen = new Set<string>();
+  const take = (obj: Obj) => {
+    const id = idFold(obj.id);
+    if (seen.has(id)) return;
+    const current = scopeGet(scope, obj.id);
+    if (current !== obj) return;
+    seen.add(id);
+    visit(obj);
+  };
+  let cur: Scope | null = scope;
+  let steps = 0;
+  while (cur && steps++ <= SCOPE_JUMP + 1) {
+    for (const obj of cur.objects) take(obj);
+    if (cur.base) {
+      for (const obj of cur.base.values()) take(obj);
+      break;
+    }
+    cur = cur.parent;
+  }
 }
 
 function remember(build: Build, obj: Obj) {
-  build.index.set(idFold(obj.id), obj);
+  const key = idFold(obj.id);
+  build.index.set(key, obj);
   build.byScope.set(scopeKey(obj.parentId, obj.leaf), obj);
-  const key = idFold(obj.leaf);
-  const list = build.byLeaf.get(key);
+  const leaf = idFold(obj.leaf);
+  const list = build.byLeaf.get(leaf);
   if (list) list.push(obj);
-  else build.byLeaf.set(key, [obj]);
+  else build.byLeaf.set(leaf, [obj]);
   build.declared.push(obj);
   build.allDeclared.push(obj);
+  build.scope.owned.add(key);
 }
 
 /**
@@ -1528,7 +1637,10 @@ function resolveChain(build: Build, segs: string[], containerId: string | null):
     const container = objAt(build, containerId);
     layer = container ? container.children.filter((obj) => idFold(obj.leaf) === first) : [];
   } else {
-    layer = build.objects.filter((obj) => !obj.parentId && idFold(obj.leaf) === first);
+    layer = [];
+    eachVisible(build.scope, (obj) => {
+      if (!obj.parentId && idFold(obj.leaf) === first) layer.push(obj);
+    });
   }
   for (let i = 1; i < segs.length; i++) {
     const want = idFold(segs[i] ?? "");
@@ -1655,40 +1767,20 @@ function noteDeclare(
 
 function pushUse(build: Build, use: SymbolUse) {
   build.uses.push(use);
-  build.useScopes.push(build.index);
+  build.useScopes.push(build.scope);
 }
 
 function captureScope(build: Build): Scope {
-  return {
-    objects: build.objects,
-    declared: build.declared,
-    index: build.index,
-    byScope: build.byScope,
-    byLeaf: build.byLeaf,
-    inherited: build.inherited,
-  };
+  return build.scope;
 }
 
 function installScope(build: Build, scope: Scope) {
+  build.scope = scope;
   build.objects = scope.objects;
   build.declared = scope.declared;
   build.index = scope.index;
   build.byScope = scope.byScope;
   build.byLeaf = scope.byLeaf;
-  build.inherited = scope.inherited;
-}
-
-function cloneScope(scope: Scope): Scope {
-  const byLeaf = new Map<string, Obj[]>();
-  for (const [key, list] of scope.byLeaf) byLeaf.set(key, [...list]);
-  return {
-    objects: [...scope.objects],
-    declared: [],
-    index: new Map(scope.index),
-    byScope: new Map(scope.byScope),
-    byLeaf,
-    inherited: new Set(scope.objects),
-  };
 }
 
 function blankScope(): Scope {
@@ -1698,30 +1790,103 @@ function blankScope(): Scope {
     index: new Map(),
     byScope: new Map(),
     byLeaf: new Map(),
-    inherited: new Set(),
+    owned: new Set(),
+    parent: null,
+    depth: 0,
+    base: null,
+    baseScope: null,
+    baseLeaf: null,
+  };
+}
+
+function flattenIndex(scope: Scope): Map<string, Obj> {
+  const layers: Scope[] = [];
+  let cur: Scope | null = scope;
+  let steps = 0;
+  while (cur && steps++ <= SCOPE_JUMP + 1) {
+    layers.push(cur);
+    if (cur.base) break;
+    cur = cur.parent;
+  }
+  const out = new Map<string, Obj>();
+  for (let i = layers.length - 1; i >= 0; i--) {
+    const layer = layers[i];
+    if (layer.base) for (const [key, obj] of layer.base) out.set(key, obj);
+    for (const [key, obj] of layer.index) out.set(key, obj);
+  }
+  return out;
+}
+
+function flattenByScope(scope: Scope): Map<string, Obj> {
+  const layers: Scope[] = [];
+  let cur: Scope | null = scope;
+  let steps = 0;
+  while (cur && steps++ <= SCOPE_JUMP + 1) {
+    layers.push(cur);
+    if (cur.baseScope) break;
+    cur = cur.parent;
+  }
+  const out = new Map<string, Obj>();
+  for (let i = layers.length - 1; i >= 0; i--) {
+    const layer = layers[i];
+    if (layer.baseScope) for (const [key, obj] of layer.baseScope) out.set(key, obj);
+    for (const [key, obj] of layer.byScope) out.set(key, obj);
+  }
+  return out;
+}
+
+function flattenLeaf(index: Map<string, Obj>): Map<string, Obj[]> {
+  const out = new Map<string, Obj[]>();
+  for (const obj of index.values()) {
+    const key = idFold(obj.leaf);
+    const list = out.get(key);
+    if (list) list.push(obj);
+    else out.set(key, [obj]);
+  }
+  return out;
+}
+
+/** A child board. Ancestor tables stay shared until this board writes. */
+function deriveScope(parent: Scope): Scope {
+  const depth = parent.depth + 1;
+  const jump = depth % SCOPE_JUMP === 0;
+  const base = jump ? flattenIndex(parent) : null;
+  return {
+    objects: [],
+    declared: [],
+    index: new Map(),
+    byScope: new Map(),
+    byLeaf: new Map(),
+    owned: new Set(),
+    parent: jump ? null : parent,
+    depth,
+    base,
+    baseScope: jump ? flattenByScope(parent) : null,
+    baseLeaf: base ? flattenLeaf(base) : null,
   };
 }
 
 /** Copy an inherited shape before this board changes it. The parent board keeps the original. */
 function cow(build: Build, obj: Obj): Obj {
-  if (!build.inherited.has(obj)) return obj;
+  const key = idFold(obj.id);
+  const local = build.index.get(key);
+  if (local) return local;
   const copy: Obj = { ...obj, children: [...obj.children] };
-  build.inherited.delete(obj);
-  build.index.set(idFold(copy.id), copy);
+  build.index.set(key, copy);
   build.byScope.set(scopeKey(copy.parentId, copy.leaf), copy);
-  const leaves = build.byLeaf.get(idFold(copy.leaf));
-  if (leaves) {
-    const at = leaves.indexOf(obj);
-    if (at >= 0) leaves[at] = copy;
-  }
-  const pos = build.objects.indexOf(obj);
-  if (pos >= 0) build.objects[pos] = copy;
+  const leaf = idFold(copy.leaf);
+  const list = build.byLeaf.get(leaf);
+  if (list) list.push(copy);
+  else build.byLeaf.set(leaf, [copy]);
+  build.objects.push(copy);
+  build.scope.owned.add(key);
   if (obj.parentId) {
     const parent = objAt(build, obj.parentId);
     if (parent) {
       const live = cow(build, parent);
       const idx = live.children.indexOf(obj);
       if (idx >= 0) live.children[idx] = copy;
+      else if (!live.children.includes(copy)) live.children.push(copy);
     }
   }
   return copy;
@@ -1737,27 +1902,52 @@ function boardKeyword(seg: Seg): BoardKind | null {
   return null;
 }
 
-/** The first segment names this board. A later unquoted keyword opens the next board. */
-function chainSteps(kind: BoardKind, segs: Seg[]): { kind: BoardKind; name: string }[] {
-  if (!segs.length) return [];
-  const steps = [{ kind, name: segs[0].text }];
+interface BoardChain {
+  boards: { kind: BoardKind; name: string; seg: Seg }[];
+  /** Segments after the board chain. They are a shape path inside the innermost board. */
+  rest: Seg[];
+}
+
+/** The first segment names this board. A later unquoted keyword opens the next board. A shape suffix is not part of the name. */
+function chainSteps(kind: BoardKind, segs: Seg[]): BoardChain {
+  if (!segs.length) return { boards: [], rest: [] };
+  const boards = [{ kind, name: segs[0].text, seg: segs[0] }];
   let i = 1;
   while (i + 1 < segs.length) {
     const kw = boardKeyword(segs[i]);
     if (!kw) break;
-    steps.push({ kind: kw, name: segs[i + 1].text });
+    boards.push({ kind: kw, name: segs[i + 1].text, seg: segs[i + 1] });
     i += 2;
   }
-  if (i < segs.length) {
-    const last = steps[steps.length - 1];
-    if (last) last.name = `${last.name}.${segs.slice(i).map((seg) => seg.text).join(".")}`;
-  }
-  return steps;
+  return { boards, rest: segs.slice(i) };
 }
 
-function ensureChain(parent: BoardNode, kind: BoardKind, segs: Seg[], stmt: BoardStmt | null): BoardNode {
+function boardDepth(node: BoardNode): number {
+  let depth = 0;
+  let cur: BoardNode | null = node;
+  while (cur) {
+    depth++;
+    cur = cur.parent;
+  }
+  return depth;
+}
+
+function ensureChain(parent: BoardNode, chain: BoardChain, at: number, build: Build): BoardNode {
   let node = parent;
-  for (const step of chainSteps(kind, segs)) {
+  for (const step of chain.boards) {
+    if (boardDepth(node) >= MAX_BLOCK_DEPTH) {
+      const p = build.pos(at);
+      build.diags.push({
+        severity: "error",
+        code: "D2T009",
+        message: `Block nesting exceeds ${MAX_BLOCK_DEPTH}`,
+        line: p.line,
+        column: p.column,
+        offset: at,
+        length: Math.max(1, step.seg.raw.length),
+      });
+      return node;
+    }
     let child = node.kids.find((item) => item.kind === step.kind && item.name === step.name);
     if (!child) {
       child = { kind: step.kind, name: step.name, parent: node, kids: [], stmts: [], scope: null };
@@ -1765,8 +1955,42 @@ function ensureChain(parent: BoardNode, kind: BoardKind, segs: Seg[], stmt: Boar
     }
     node = child;
   }
-  if (stmt) node.stmts.push(stmt);
   return node;
+}
+
+function segmentQuoted(seg: Seg): boolean {
+  const raw = seg.raw.trimStart();
+  return raw.startsWith('"') || raw.startsWith("'");
+}
+
+/** `box.inner: { ... }` written after a board chain, as nested single-segment shapes. */
+function shapeEntry(entry: KvEntry, rest: Seg[]): KvEntry {
+  const leaf = rest[rest.length - 1];
+  let current: KvEntry = {
+    ...entry,
+    key: { segs: [leaf], raw: leaf.raw },
+    header: entry.hasLabel ? `${leaf.raw}: ${entry.labelRaw}` : `${leaf.raw}:`,
+  };
+  for (let i = rest.length - 2; i >= 0; i--) {
+    const seg = rest[i];
+    current = {
+      kind: "kv",
+      trivia: "",
+      start: entry.start,
+      end: entry.end,
+      column: entry.column,
+      key: { segs: [seg], raw: seg.raw },
+      hasLabel: false,
+      labelRaw: "",
+      labelStart: -1,
+      header: `${seg.raw}:`,
+      full: entry.full,
+      opaque: false,
+      block: [current],
+      blockRaw: entry.blockRaw,
+    };
+  }
+  return current;
 }
 
 function makeStmt(entry: KvEntry): BoardStmt {
@@ -1786,38 +2010,51 @@ function literalEmit(entry: Entry): BoardLiteral {
   return { type: "literal", text, column: entry.column, comments: cleanTrivia(entry.trivia) };
 }
 
+function placeBoardStmt(parent: BoardNode, kind: BoardKind, segs: Seg[], entry: KvEntry, build: Build): BoardStmt {
+  const chain = chainSteps(kind, segs);
+  const node = ensureChain(parent, chain, entry.start, build);
+  const stmt = makeStmt(entry);
+  if (chain.rest.length && chain.boards.length) {
+    stmt.pending = [shapeEntry(entry, chain.rest)];
+    const name = chain.boards[chain.boards.length - 1]?.seg.raw ?? "";
+    stmt.header = entry.hasLabel && !entry.block ? `${name}: ${entry.labelRaw}` : `${name}:`;
+  }
+  node.stmts.push(stmt);
+  return stmt;
+}
+
 /** Keys inside `layers: { ... }` / `scenarios: { ... }` / `steps: { ... }`. */
-function fillGroup(entries: Entry[], kind: BoardKind, parent: BoardNode): BoardEmit[] {
+function fillGroup(entries: Entry[], kind: BoardKind, parent: BoardNode, build: Build): BoardEmit[] {
   const kids: BoardEmit[] = [];
   for (const entry of entries) {
     if (entry.kind !== "kv" || entry.key.segs.some((seg) => seg.text.includes("*")) || !entry.key.segs[0]) {
       kids.push(literalEmit(entry));
       continue;
     }
-    const stmt = makeStmt(entry);
-    ensureChain(parent, kind, entry.key.segs, stmt);
+    const stmt = placeBoardStmt(parent, kind, entry.key.segs, entry, build);
     kids.push({ type: "stmt", stmt });
   }
   return kids;
 }
 
-function makeGroupItem(entry: KvEntry, kind: BoardKind, parent: BoardNode): Item {
+function makeGroupItem(entry: KvEntry, kind: BoardKind, parent: BoardNode, build: Build): Item {
   return {
     type: "boardgroup",
     header: entry.header.trim(),
     column: entry.column,
     comments: "",
     sourceFull: entry.full,
-    kids: entry.block ? fillGroup(entry.block, kind, parent) : [],
+    kids: entry.block ? fillGroup(entry.block, kind, parent, build) : [],
   };
 }
 
-function makeDottedItem(entry: KvEntry, kind: BoardKind, parent: BoardNode): Item {
+function makeDottedItem(entry: KvEntry, kind: BoardKind, parent: BoardNode, build: Build): Item {
   const segs = entry.key.segs.slice(1);
+  const keyword = entry.key.segs[0];
   const last = segs[segs.length - 1];
   const trailing = last ? boardKeyword(last) : null;
-  if (trailing && segs.length >= 2 && entry.block) {
-    const host = ensureChain(parent, kind, segs.slice(0, -1), null);
+  if (trailing && segs.length >= 2 && entry.block && keyword) {
+    const host = ensureChain(parent, chainSteps(kind, segs.slice(0, -1)), entry.start, build);
     return {
       type: "boarddotted",
       header: entry.header.trim(),
@@ -1825,14 +2062,20 @@ function makeDottedItem(entry: KvEntry, kind: BoardKind, parent: BoardNode): Ite
       comments: "",
       sourceFull: entry.full,
       stmt: null,
-      kids: fillGroup(entry.block, trailing, host),
+      kids: fillGroup(entry.block, trailing, host, build),
     };
   }
+  const chain = chainSteps(kind, segs);
+  const node = ensureChain(parent, chain, entry.start, build);
   const stmt = makeStmt(entry);
-  ensureChain(parent, kind, segs, stmt);
+  if (chain.rest.length && chain.boards.length && keyword) {
+    stmt.pending = [shapeEntry(entry, chain.rest)];
+    stmt.header = `${[keyword.raw, ...chain.boards.map((step) => step.seg.raw)].join(".")}:`;
+  }
+  node.stmts.push(stmt);
   return {
     type: "boarddotted",
-    header: entry.header.trim(),
+    header: stmt.header.trim(),
     column: entry.column,
     comments: "",
     sourceFull: entry.full,
@@ -1882,12 +2125,12 @@ function consume(
         if (trivia) into.push({ type: "comment", text: trivia });
         if (!e.block) {
           if (e.full.trim()) into.push({ type: "raw", text: e.full.trim(), column: e.column, nearId: null });
-        } else into.push(makeGroupItem(e, kind, board));
+        } else into.push(makeGroupItem(e, kind, board, build));
         continue;
       }
       if (kind && e.key.segs.length > 1) {
         if (trivia) into.push({ type: "comment", text: trivia });
-        into.push(makeDottedItem(e, kind, board));
+        into.push(makeDottedItem(e, kind, board, build));
         continue;
       }
     }
@@ -1929,10 +2172,10 @@ function consume(
     if (shaped && leaf) {
       extracted = true;
       const parentId = stable ? stable.parent : inherit ? lexicalParent! : "";
-      const sameScope = build.byScope.get(scopeKey(parentId, leaf));
+      const sameScope = scopeFind(build.scope, parentId, leaf);
       const rootOwner = !stable && atRoot ? objAt(build, leaf) : undefined;
       let prev = stable ? objAt(build, leaf) : (sameScope ?? rootOwner);
-      if (prev && build.inherited.has(prev)) prev = cow(build, prev);
+      if (prev && build.index.get(idFold(prev.id)) !== prev) prev = cow(build, prev);
       if (stable?.extra) {
         const p = build.pos(e.start);
         build.diags.push({
@@ -2018,6 +2261,7 @@ function consume(
         id,
         uid: build.boardPath ? `${build.boardPath}\0${id}` : id,
         leaf,
+        quoted: segmentQuoted(seg0),
         parentId,
         linkedParent: null,
         parentObj: null,
@@ -2080,12 +2324,12 @@ function consume(
   return extracted;
 }
 
-function itemsNeedRebuild(items: Item[], index: Map<string, Obj>): boolean {
+function itemsNeedRebuild(items: Item[], scope: Scope | null): boolean {
   for (const it of items) {
     if (it.type === "decl") return true;
     if (it.type === "raw" && it.nearId) return true;
-    if (it.type === "edge" && edgeRefs(it.edge, index)) return true;
-    if (it.type === "nested" && (it.extracted || itemsNeedRebuild(it.items, index))) return true;
+    if (it.type === "edge" && edgeRefs(it.edge, scope)) return true;
+    if (it.type === "nested" && (it.extracted || itemsNeedRebuild(it.items, scope))) return true;
     if (it.type === "boardgroup" && groupNeeds(it.kids)) return true;
     if (it.type === "boarddotted" && dottedNeeds(it)) return true;
   }
@@ -2093,7 +2337,7 @@ function itemsNeedRebuild(items: Item[], index: Map<string, Obj>): boolean {
 }
 
 function stmtNeeds(stmt: BoardStmt): boolean {
-  return itemsNeedRebuild(stmt.items, stmt.scope?.index ?? new Map());
+  return itemsNeedRebuild(stmt.items, stmt.scope);
 }
 
 function groupNeeds(kids: BoardEmit[]): boolean {
@@ -2109,10 +2353,11 @@ function dottedNeeds(item: Extract<Item, { type: "boarddotted" }>): boolean {
   return false;
 }
 
-function edgeRefs(edge: EdgeRec, index: Map<string, Obj>): boolean {
+function edgeRefs(edge: EdgeRec, scope: Scope | null): boolean {
+  if (!scope) return false;
   for (const ep of edge.endpoints) {
     if (!ep.single || ep.glob) continue;
-    if ((ep.resolved && index.has(idFold(ep.resolved))) || index.has(idFold(ep.text))) return true;
+    if ((ep.resolved && scopeGet(scope, ep.resolved)) || scopeGet(scope, ep.text)) return true;
   }
   return false;
 }
@@ -2126,6 +2371,7 @@ function createImplicit(build: Build, leaf: string, parentId: string, offset: nu
     id,
     uid: build.boardPath ? `${build.boardPath}\0${id}` : id,
     leaf,
+    quoted: false,
     parentId,
     linkedParent: null,
     parentObj: null,
@@ -2280,14 +2526,15 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
   expansion.diagnostics.push(...calcSourceDiagnostics(expansion));
   const parser = new Parser(expansion.text);
   const entries = parser.parseEntries(false);
+  const rootScope = blankScope();
   const build: Build = {
-    objects: [],
-    declared: [],
+    scope: rootScope,
+    objects: rootScope.objects,
+    declared: rootScope.declared,
     allDeclared: [],
-    index: new Map(),
-    byScope: new Map(),
-    byLeaf: new Map(),
-    inherited: new Set(),
+    index: rootScope.index,
+    byScope: rootScope.byScope,
+    byLeaf: rootScope.byLeaf,
     diags: parser.diags,
     uses: [],
     useScopes: [],
@@ -2384,7 +2631,7 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
         continue;
       }
       if (parentChainHits(obj.parentId, obj.id)) {
-        const cyc = cyclePath(obj.id, build.index);
+        const cyc = cyclePath(obj.id, (id) => objAt(build, id));
         const key = `${build.boardPath}|${[...cyc].sort().join("|")}`;
         if (!cycleKeys.has(key)) {
           cycleKeys.add(key);
@@ -2557,11 +2804,11 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
 
   function findSequenceActor(diagramId: string, leaf: string): Obj | undefined {
     let best: Obj | undefined;
-    for (const obj of build.objects) {
-      if (idFold(obj.leaf) !== idFold(leaf) || !isActorObject(obj)) continue;
-      if (sequenceDiagramOf(obj) !== diagramId) continue;
+    eachVisible(build.scope, (obj) => {
+      if (idFold(obj.leaf) !== idFold(leaf) || !isActorObject(obj)) return;
+      if (sequenceDiagramOf(obj) !== diagramId) return;
       if (!best || obj.order < best.order) best = obj;
-    }
+    });
     return best;
   }
 
@@ -2601,9 +2848,9 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
           if (actor) ep.resolved = actor.id;
           continue;
         }
-        const local = containerId ? build.byScope.get(scopeKey(containerId, ep.text)) : undefined;
+        const local = containerId ? scopeFind(build.scope, containerId, ep.text) : undefined;
         let obj = local ?? objAt(build, ep.text);
-        const several = (build.byLeaf.get(idFold(ep.text))?.length ?? 0) > 1;
+        const several = leafObjects(build.scope, ep.text).length > 1;
         if (obj && !containerId && several && !warned.has(idFold(ep.text))) {
           warned.add(idFold(ep.text));
           const p = parser.pos(it.edge.offset);
@@ -2626,7 +2873,21 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
   }
 
   function pathOf(id: string): string {
-    return pathIds(id).map(quoteId).join(".");
+    return pathObjects(id)
+      .map((obj, i) => formatLeaf(obj, i === 0))
+      .join(".");
+  }
+
+  function pathObjects(id: string): Obj[] {
+    const objs: Obj[] = [];
+    const seen = new Set<string>();
+    let cur = objAt(build, id);
+    while (cur && !seen.has(cur.uid)) {
+      seen.add(cur.uid);
+      objs.push(cur);
+      cur = cur.parentObj ?? (cur.linkedParent ? objAt(build, cur.linkedParent) : undefined);
+    }
+    return objs.reverse();
   }
 
   function relativeIds(id: string, container: string[]): string[] | null {
@@ -2653,7 +2914,7 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
         length: ep.segs[0].raw.length,
       });
     }
-    return edgeRefs(edge, build.index);
+    return edgeRefs(edge, build.scope);
   }
 
   function renderEdge(edge: EdgeRec, container: string[]): { text: string; place: "here" | "root" } | null {
@@ -2718,9 +2979,6 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
     "style",
     "shape",
     "vars",
-    "layers",
-    "scenarios",
-    "steps",
     "direction",
     "label",
     "icon",
@@ -2816,7 +3074,7 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
         continue;
       }
       if (it.type !== "nested") continue;
-      if (!it.extracted && !itemsNeedRebuild(it.items, build.index)) {
+      if (!it.extracted && !itemsNeedRebuild(it.items, build.scope)) {
         chunks.push(projectBlock(it.raw, it.column, indent));
         continue;
       }
@@ -2833,7 +3091,8 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
     indent: string,
     container: string[],
   ): string {
-    const scope = pathIds(decl.id);
+    const objs = pathObjects(decl.id);
+    const scope = objs.map((obj) => obj.leaf);
     if (samePath(decl.id, container)) {
       const extra: string[] = [];
       if (decl.comments) extra.push(projectBlock(decl.comments, 1, indent));
@@ -2846,7 +3105,10 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
       if (parked.trim()) activeHoist.push(parked);
       return "";
     }
-    const key = (rel ?? scope).map(quoteId).join(".");
+    const relObjs = container.length ? objs.slice(container.length) : objs;
+    const key = (relObjs.length ? relObjs : objs)
+      .map((obj, i) => formatLeaf(obj, container.length === 0 && i === 0))
+      .join(".");
     const chunks: string[] = [];
     if (decl.comments) chunks.push(projectBlock(decl.comments, 1, indent));
     const inner = emitItems(decl.items, `${indent}  `, scope).filter((s) => s.trim().length > 0);
@@ -3012,12 +3274,12 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
       if (kid.kind === "layer") resolveBoard(kid, blankScope());
     }
     for (const kid of node.kids) {
-      if (kid.kind === "scenario") resolveBoard(kid, cloneScope(parentScope));
+      if (kid.kind === "scenario") resolveBoard(kid, deriveScope(parentScope));
     }
     let prev = parentScope;
     for (const kid of node.kids) {
       if (kid.kind !== "step") continue;
-      resolveBoard(kid, cloneScope(prev));
+      resolveBoard(kid, deriveScope(prev));
       prev = kid.scope ?? prev;
     }
   }
@@ -3083,7 +3345,7 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
   const diagnostics = allDiags();
   const symbols = mapUses(
     build.uses.flatMap((use, i) => {
-      const obj = build.useScopes[i]?.get(idFold(use.symbol));
+      const obj = build.useScopes[i] ? scopeGet(build.useScopes[i], use.symbol) : undefined;
       return obj ? [{ ...use, symbol: obj.uid }] : [];
     }),
   );
@@ -3181,14 +3443,14 @@ function walkPaths(entries: Entry[], prefix: string[], uses: SymbolUse[]) {
   }
 }
 
-function cyclePath(start: string, index: Map<string, Obj>): string[] {
+function cyclePath(start: string, lookup: (id: string) => Obj | undefined): string[] {
   const chain: string[] = [];
   const seen = new Set<string>();
   let cur: string | null = start;
   while (cur && !seen.has(idFold(cur))) {
     seen.add(idFold(cur));
     chain.push(cur);
-    const parent: string | undefined = index.get(idFold(cur))?.parentId;
+    const parent: string | undefined = lookup(cur)?.parentId;
     if (!parent) break;
     if (idFold(parent) === idFold(start) || chain.some((item) => idFold(item) === idFold(parent))) {
       chain.push(parent);

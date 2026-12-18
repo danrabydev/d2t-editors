@@ -324,6 +324,67 @@ box.(a -> b)[0].style.stroke: red
   validD2(glob.d2, "board-glob-edge");
 });
 
+test("a shape named layers or scenarios is not emitted as a board keyword", () => {
+  const nested = compile(`box: {\n  layers: { inner: Inner }\n}\n`, { banner: false });
+  assert.equal(nested.ok, true, JSON.stringify(nested.diagnostics));
+  assert.match(nested.d2, /layers: \{\n    inner: Inner\n  \}/);
+  assert.equal(nested.d2.includes("layers {"), false);
+  validD2(nested.d2, "shape-layers-colon");
+
+  const quoted = compile(`"scenarios": { local: Local }\n`, { banner: false });
+  assert.equal(quoted.ok, true, JSON.stringify(quoted.diagnostics));
+  assert.match(quoted.d2, /"scenarios": \{\n  local: Local\n\}/);
+  assert.equal(/^scenarios[: {]/m.test(quoted.d2), false);
+  validD2(quoted.d2, "quoted-scenarios-shape");
+});
+
+test("a dotted shape suffix stays inside the board", () => {
+  const shared = `app: App {\n  api: API\n}\nbox: Box {\n  api: Local\n}\n`;
+  const block = compile(`${shared}scenarios: {\n  s: {\n    box: { api -> app }\n  }\n}\n`, { banner: false });
+  const dotted = compile(`${shared}scenarios.s.box: { api -> app }\n`, { banner: false });
+  assert.equal(block.ok, true, JSON.stringify(block.diagnostics));
+  assert.equal(dotted.ok, true, JSON.stringify(dotted.diagnostics));
+  assert.equal(dotted.diagnostics.some((d) => d.code === "D2T083"), false);
+  assert.match(block.d2, /box\.api -> app/);
+  assert.match(dotted.d2, /box\.api -> app/);
+  assert.equal(dotted.d2.includes("app.api ->"), false);
+  validD2(dotted.d2, "dotted-shape");
+
+  const sees = compile(
+    `box: Box\nscenarios.down: { api,box: API }\nscenarios.down.box: { api -> z }\n`,
+    { banner: false },
+  );
+  assert.equal(sees.ok, true, JSON.stringify(sees.diagnostics));
+  assert.equal(sees.objects.find((obj) => obj.id === "api")?.path, "box.api");
+  assert.match(sees.d2, /box: \{\n    api -> z\n  \}/);
+  validD2(sees.d2, "dotted-shape-sees");
+});
+
+test("a dotted board chain deeper than 64 is an error", () => {
+  let key = "layers.a";
+  for (let i = 0; i < 80; i++) key += `.steps.s${i}`;
+  const out = compile(`${key}: { x,: X }\n`, { banner: false });
+  assert.equal(out.ok, false);
+  assert.ok(out.diagnostics.some((d) => d.code === "D2T009"));
+});
+
+test("many steps over a large id set stay fast and bounded", () => {
+  const count = 800;
+  const shapes = Array.from({ length: count }, (_, i) => `s${i},: S${i}`).join("\n");
+  const steps = Array.from({ length: count }, (_, i) => `steps.t${i}: { x${i},s${i}: X }`).join("\n");
+  const src = `${shapes}\n${steps}\n`;
+  const before = process.memoryUsage().heapUsed;
+  const start = performance.now();
+  const out = compile(src, { banner: false });
+  const elapsed = performance.now() - start;
+  const heap = process.memoryUsage().heapUsed - before;
+  assert.equal(out.ok, true, JSON.stringify(out.diagnostics.slice(0, 3)));
+  assert.equal(out.objects.find((obj) => obj.id === "x0")?.parent, "s0");
+  assert.equal(out.objects.find((obj) => obj.id === "x799")?.parent, "s799");
+  assert.ok(elapsed < 3000, `compile took ${elapsed.toFixed(0)}ms`);
+  assert.ok(heap < 80 * 1024 * 1024, `heap grew ${(heap / 1024 / 1024).toFixed(1)}MB`);
+});
+
 test("completion offers an inherited id and a layer-local id", () => {
   const src = `app,: App\nscenarios: { s: { extra,app: Extra\nextra -> } }\nlayers: { L: { draft,: Draft } }\n`;
   const at = src.indexOf("extra ->") + "extra ->".length;
