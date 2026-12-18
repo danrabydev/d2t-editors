@@ -300,6 +300,30 @@ layers: { L: { app,: Local } }
   assert.match(renamed.source, /layers: \{ L: \{ app,: Local \} \}/);
 });
 
+test("a board glob that points at an edge stays one key", () => {
+  const src = `scenarios: {w: {a -> b}; v: {a -> b}}
+scenarios.*.(a -> b)[0].style.stroke: red
+scenarios.*.(* -> *)[*].style.stroke: blue
+layers: {w: {a -> b}; v: {c -> d}}
+layers.*.(* -> *)[*].style.stroke: red
+box,: Box
+box.(a -> b)[0].style.stroke: red
+`;
+  const out = compile(src, { banner: false });
+  assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
+  assert.match(out.d2, /^scenarios\.\*\.\(a -> b\)\[0\]\.style\.stroke: red$/m);
+  assert.match(out.d2, /^scenarios\.\*\.\(\* -> \*\)\[\*\]\.style\.stroke: blue$/m);
+  assert.match(out.d2, /^layers\.\*\.\(\* -> \*\)\[\*\]\.style\.stroke: red$/m);
+  assert.match(out.d2, /^box\.\(a -> b\)\[0\]\.style\.stroke: red$/m);
+  assert.equal(out.d2.includes("\n."), false);
+  const glob = compile(
+    `scenarios: {w: {a -> b}; v: {a -> b}}\nscenarios.*.(a -> b)[0].style.stroke: red\n`,
+    { banner: false },
+  );
+  assert.equal(glob.ok, true, JSON.stringify(glob.diagnostics));
+  validD2(glob.d2, "board-glob-edge");
+});
+
 test("completion offers an inherited id and a layer-local id", () => {
   const src = `app,: App\nscenarios: { s: { extra,app: Extra\nextra -> } }\nlayers: { L: { draft,: Draft } }\n`;
   const at = src.indexOf("extra ->") + "extra ->".length;

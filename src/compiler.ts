@@ -934,6 +934,21 @@ class Parser {
     return { kind: "edge", trivia, start, end: this.i, column, edge };
   }
 
+  /** A `.` then `(` continues the key into an edge reference, such as `x.(a -> b)[0].style`. */
+  edgeRefContinuation(): boolean {
+    const save = this.i;
+    this.hspace();
+    if (this.ch() !== ".") {
+      this.i = save;
+      return false;
+    }
+    this.i++;
+    this.hspace();
+    const open = this.ch() === "(";
+    this.i = save;
+    return open;
+  }
+
   tryEdgeChain(start: number, column: number, trivia: string, first: KeyPath): EdgeEntry | null {
     this.hspace();
     const arrow = this.matchArrow(true);
@@ -1011,6 +1026,21 @@ class Parser {
         end: this.i,
         column,
         full: this.s.slice(from, this.i),
+      };
+    }
+
+    // `scenarios.*.(a -> b)[0].style.stroke` is one key. `(` is not a key segment,
+    // so the path would otherwise split and the `.` would start the next line.
+    if (this.edgeRefContinuation()) {
+      this.readRawStatement();
+      this.finishTail();
+      return {
+        kind: "raw",
+        trivia,
+        start,
+        end: this.i,
+        column,
+        full: this.s.slice(start, this.i),
       };
     }
 

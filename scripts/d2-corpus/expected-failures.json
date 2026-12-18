@@ -1,15 +1,5 @@
 [
   {
-    "id": "d2compiler/compile_test.go:1743#TestCompile/edge_index_nested_cross_scope",
-    "phase": "passthrough",
-    "reason": "d2 renders this diagram. d2t rebuilds it into a line d2 rejects as an unquoted key."
-  },
-  {
-    "id": "d2compiler/compile_test.go:2229#TestCompile/edge_key_group_flat_nested",
-    "phase": "passthrough",
-    "reason": "d2 renders this diagram. d2t rebuilds it into a line d2 rejects as an unquoted key."
-  },
-  {
     "id": "d2compiler/compile_test.go:2839#TestCompile/reserved_icon_near_style",
     "phase": "passthrough",
     "reason": "d2t rewrites the diagram. dagre refuses near set to another object for both the original and the rewrite, so there is no SVG to compare.",
@@ -73,11 +63,6 @@
     "upstream": true
   },
   {
-    "id": "d2compiler/compile_test.go:5172#testNulls/nested-edge",
-    "phase": "passthrough",
-    "reason": "d2 renders this diagram. d2t rebuilds it into a line d2 rejects as an unquoted key."
-  },
-  {
     "id": "d2compiler/compile_test.go:6762#testGlobs/default-glob-filter/3",
     "phase": "passthrough",
     "reason": "d2t rewrites the diagram. Both renders fail while fetching the same remote image, so there is no SVG to compare.",
@@ -125,22 +110,12 @@
     "upstream": true
   },
   {
-    "id": "d2oracle/edit_test.go:343#TestCreate/edge_unique",
-    "phase": "passthrough",
-    "reason": "d2 renders this diagram. d2t rebuilds it into a line d2 rejects as an unquoted key."
-  },
-  {
     "id": "d2oracle/edit_test.go:3627#TestRename/edges",
     "phase": "passthrough",
     "reason": "d2 renders the original. d2t's rewrite makes `(q -> q.+)[0]` run from a container to a descendant, which dagre refuses."
   },
   {
     "id": "d2oracle/edit_test.go:3654#TestRename/container",
-    "phase": "passthrough",
-    "reason": "d2 renders this diagram. d2t rebuilds it into a line d2 rejects as an unquoted key."
-  },
-  {
-    "id": "d2oracle/edit_test.go:3820#TestRename/arrows_trim_common",
     "phase": "passthrough",
     "reason": "d2 renders this diagram. d2t rebuilds it into a line d2 rejects as an unquoted key."
   },
@@ -186,11 +161,6 @@
     "reason": "d2t rewrites this diagram instead of copying it through, and the SVG is not byte-identical to native d2."
   },
   {
-    "id": "d2oracle/edit_test.go:6732#TestDelete/nested_edge_key_style",
-    "phase": "passthrough",
-    "reason": "d2 renders this diagram. d2t rebuilds it into a line d2 rejects as an unquoted key."
-  },
-  {
     "id": "d2oracle/edit_test.go:6835#TestDelete/delete_near",
     "phase": "passthrough",
     "reason": "d2t rewrites the diagram. dagre refuses near set to another object for both the original and the rewrite, so there is no SVG to compare.",
@@ -233,26 +203,6 @@
     "id": "d2oracle/edit_test.go:7133#TestDelete/children_multiple_conflicts",
     "phase": "passthrough",
     "reason": "d2t rewrites this diagram instead of copying it through, and the SVG is not byte-identical to native d2."
-  },
-  {
-    "id": "d2oracle/edit_test.go:7350#TestDelete/key_with_edges_3",
-    "phase": "passthrough",
-    "reason": "d2 renders this diagram. d2t rebuilds it into a line d2 rejects as an unquoted key."
-  },
-  {
-    "id": "d2oracle/edit_test.go:7365#TestDelete/key_with_edges_4",
-    "phase": "passthrough",
-    "reason": "d2 renders this diagram. d2t rebuilds it into a line d2 rejects as an unquoted key."
-  },
-  {
-    "id": "d2oracle/edit_test.go:7606#TestDelete/edge_common_2",
-    "phase": "passthrough",
-    "reason": "d2 renders this diagram. d2t rebuilds it into a line d2 rejects as an unquoted key."
-  },
-  {
-    "id": "d2oracle/edit_test.go:7624#TestDelete/edge_common_3",
-    "phase": "passthrough",
-    "reason": "d2 renders this diagram. d2t rebuilds it into a line d2 rejects as an unquoted key."
   },
   {
     "id": "d2oracle/edit_test.go:7689#TestDelete/shape_class",
@@ -318,21 +268,6 @@
     "id": "d2oracle/edit_test.go:10697#TestDeleteIDDeltas/conflicts_generated_3",
     "phase": "passthrough",
     "reason": "d2t rewrites this diagram instead of copying it through, and the SVG is not byte-identical to native d2."
-  },
-  {
-    "id": "d2oracle/sequence_edge_test.go:305#TestSequenceFrameObjectEdits",
-    "phase": "passthrough",
-    "reason": "d2 renders this diagram. d2t rebuilds it into a line d2 rejects as an unquoted key."
-  },
-  {
-    "id": "d2oracle/sequence_edge_test.go:322#TestSequenceFrameObjectEdits",
-    "phase": "passthrough",
-    "reason": "d2 renders this diagram. d2t rebuilds it into a line d2 rejects as an unquoted key."
-  },
-  {
-    "id": "d2parser/parse_test.go:189#TestParse/key_with_edge",
-    "phase": "passthrough",
-    "reason": "d2 renders this diagram. d2t rebuilds it into a line d2 rejects as an unquoted key."
   },
   {
     "id": "d2parser/parse_test.go:378#TestParse/field_line_continuation",
