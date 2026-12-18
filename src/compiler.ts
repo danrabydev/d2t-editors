@@ -2010,14 +2010,20 @@ function literalEmit(entry: Entry): BoardLiteral {
   return { type: "literal", text, column: entry.column, comments: cleanTrivia(entry.trivia) };
 }
 
+/** Board key through the segment before a shape suffix, keywords included. */
+function boardKeyHeader(prefix: Seg[], entry: KvEntry): string {
+  const key = prefix.map((seg) => seg.raw).join(".");
+  if (entry.hasLabel && !entry.block) return `${key}: ${entry.labelRaw}`;
+  return `${key}:`;
+}
+
 function placeBoardStmt(parent: BoardNode, kind: BoardKind, segs: Seg[], entry: KvEntry, build: Build): BoardStmt {
   const chain = chainSteps(kind, segs);
   const node = ensureChain(parent, chain, entry.start, build);
   const stmt = makeStmt(entry);
   if (chain.rest.length && chain.boards.length) {
     stmt.pending = [shapeEntry(entry, chain.rest)];
-    const name = chain.boards[chain.boards.length - 1]?.seg.raw ?? "";
-    stmt.header = entry.hasLabel && !entry.block ? `${name}: ${entry.labelRaw}` : `${name}:`;
+    stmt.header = boardKeyHeader(segs.slice(0, segs.length - chain.rest.length), entry);
   }
   node.stmts.push(stmt);
   return stmt;
@@ -2070,7 +2076,8 @@ function makeDottedItem(entry: KvEntry, kind: BoardKind, parent: BoardNode, buil
   const stmt = makeStmt(entry);
   if (chain.rest.length && chain.boards.length && keyword) {
     stmt.pending = [shapeEntry(entry, chain.rest)];
-    stmt.header = `${[keyword.raw, ...chain.boards.map((step) => step.seg.raw)].join(".")}:`;
+    const prefix = [keyword, ...segs.slice(0, segs.length - chain.rest.length)];
+    stmt.header = boardKeyHeader(prefix, entry);
   }
   node.stmts.push(stmt);
   return {

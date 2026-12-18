@@ -360,6 +360,26 @@ test("a dotted shape suffix stays inside the board", () => {
   validD2(sees.d2, "dotted-shape-sees");
 });
 
+test("a shape suffix keeps the board keywords in the emitted header", () => {
+  const dotted = compile(`scenarios.down.steps.1.box: { inner: Inner }\n`, { banner: false });
+  assert.equal(dotted.ok, true, JSON.stringify(dotted.diagnostics));
+  assert.match(dotted.d2, /^scenarios\.down\.steps\.1: \{\n  box: \{\n    inner: Inner\n  \}\n\}/m);
+  assert.equal(dotted.d2.includes("scenarios.down.1:"), false);
+  validD2(dotted.d2, "dotted-keyword-chain");
+
+  const layered = compile(`layers.a.scenarios.b.box: { inner: Inner }\n`, { banner: false });
+  assert.equal(layered.ok, true, JSON.stringify(layered.diagnostics));
+  assert.match(layered.d2, /^layers\.a\.scenarios\.b: \{\n  box: \{\n    inner: Inner\n  \}\n\}/m);
+  assert.equal(layered.d2.includes("layers.a.b:"), false);
+  validD2(layered.d2, "layer-scenario-shape");
+
+  const group = compile(`scenarios: {\n  down.steps.1.box: { inner: Inner }\n}\n`, { banner: false });
+  assert.equal(group.ok, true, JSON.stringify(group.diagnostics));
+  assert.match(group.d2, /down\.steps\.1: \{\n    box: \{\n      inner: Inner\n    \}\n  \}/);
+  assert.equal(group.d2.includes("\n  1:"), false);
+  validD2(group.d2, "group-keyword-chain");
+});
+
 test("a dotted board chain deeper than 64 is an error", () => {
   let key = "layers.a";
   for (let i = 0; i < 80; i++) key += `.steps.s${i}`;
