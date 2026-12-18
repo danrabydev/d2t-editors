@@ -334,20 +334,23 @@ c,a: |md
   validD2(out.d2, "block", false);
 });
 
-test("layers, classes, and vars are not scanned for stable ids", () => {
-  const src = `layers: {
-  draft: {
-    ghost,app: Ghost
+test("classes and vars are not scanned for stable ids", () => {
+  const src = `classes: {
+  box: {
+    tooltip: "ghost,app: Ghost"
   }
 }
-
+vars: {
+  note: "ghost,app: Ghost"
+}
 app,: App
 `;
   const out = compile(src);
   assert.equal(out.ok, true, JSON.stringify(out.diagnostics));
   assert.equal(out.objects.map((o) => o.id).join(","), "app");
-  assert.match(out.d2, /ghost,app: Ghost/);
-  validD2(out.d2, "layers");
+  assert.match(out.d2, /tooltip: "ghost,app: Ghost"/);
+  assert.match(out.d2, /note: "ghost,app: Ghost"/);
+  validD2(out.d2, "opaque-classes");
 });
 
 test("ordinary edges between non-ids are left in place", () => {
