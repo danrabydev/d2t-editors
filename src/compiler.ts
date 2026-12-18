@@ -16,6 +16,11 @@
  * between them. A null, a label, an edge, or any other statement ends that
  * run, and the next block is its own statement. Distinct shapes stay in the
  * order they were written, which globs and layout engines such as Tala use.
+ *
+ * `scenarios`, `steps`, and `layers` are boards. A scenario inherits its parent
+ * board's ids. The first step inherits the parent board and each later step
+ * inherits the previous step, in source order. A layer starts blank. Shapes
+ * declared on a board stay there. `vars` and `classes` stay opaque.
  */
 
 import { followsBlockFence, inlineBlockCloser } from "./block-closer.ts";
@@ -113,7 +118,7 @@ export interface CompileOptions {
   host?: Host;
 }
 
-const OPAQUE_KEYS = new Set(["vars", "classes", "layers", "scenarios", "steps"]);
+const OPAQUE_KEYS = new Set(["vars", "classes"]);
 
 /** Single-segment keys that are shape fields, not nested shapes. */
 const SHAPE_FIELDS = new Set([
@@ -138,9 +143,6 @@ const SHAPE_FIELDS = new Set([
   "vertical-gap",
   "horizontal-gap",
   "vars",
-  "layers",
-  "scenarios",
-  "steps",
 ]);
 
 interface Seg {
@@ -183,6 +185,51 @@ interface EdgeRec {
   seqDiagram?: string;
 }
 
+type BoardKind = "layer" | "scenario" | "step";
+
+/** One board's id tables. Inherited objects are shared until a write copies them. */
+interface Scope {
+  objects: Obj[];
+  declared: Obj[];
+  index: Map<string, Obj>;
+  byScope: Map<string, Obj>;
+  byLeaf: Map<string, Obj[]>;
+  inherited: Set<Obj>;
+}
+
+/**
+ * A scenario, step, or layer. `stmts` are the source pieces whose bodies belong
+ * to this board. Nested boards are `kids`, in the order they were first named.
+ */
+interface BoardNode {
+  kind: "base" | BoardKind;
+  name: string;
+  parent: BoardNode | null;
+  kids: BoardNode[];
+  stmts: BoardStmt[];
+  scope: Scope | null;
+}
+
+/** One source statement that fills a board, or a child statement inside a group. */
+interface BoardStmt {
+  header: string;
+  column: number;
+  comments: string;
+  items: Item[];
+  pending: Entry[] | null;
+  sourceFull: string;
+  scope: Scope | null;
+}
+
+interface BoardLiteral {
+  type: "literal";
+  text: string;
+  column: number;
+  comments: string;
+}
+
+type BoardEmit = { type: "stmt"; stmt: BoardStmt } | BoardLiteral;
+
 type Item =
   | { type: "comment"; text: string }
   | {
@@ -210,14 +257,39 @@ type Item =
       items: Item[];
       extracted: boolean;
       raw: string;
+    }
+  | {
+      type: "boardgroup";
+      header: string;
+      column: number;
+      comments: string;
+      sourceFull: string;
+      kids: BoardEmit[];
+    }
+  | {
+      type: "boarddotted";
+      header: string;
+      column: number;
+      comments: string;
+      sourceFull: string;
+      stmt: BoardStmt | null;
+      kids: BoardEmit[] | null;
     };
 
 interface Obj {
   id: string;
+  /**
+   * Identity for rename. Root shapes use `id`. A shape declared on a board uses
+   * `boardPath + id`, so a layer's `app` is not the root `app`. Inherited uses
+   * keep the original object's uid.
+   */
+  uid: string;
   /** Key segment written in the source. The path is these leaves, not the ids. */
   leaf: string;
   parentId: string;
   linkedParent: string | null;
+  /** Parent object in this board after linking. A copied parent stays on this board. */
+  parentObj: Obj | null;
   hasLabel: boolean;
   labelRaw: string;
   labelColumn: number;
@@ -1357,12 +1429,23 @@ function bareIdentSpan(labelRaw: string, labelStart: number): { offset: number; 
 
 interface Build {
   objects: Obj[];
+  /** Shapes created on the board currently being resolved. */
+  declared: Obj[];
+  /** Every shape this compile created, root first, then boards. */
+  allDeclared: Obj[];
   index: Map<string, Obj>;
   /** Parent id and leaf of each shape declared in that container. */
   byScope: Map<string, Obj>;
   byLeaf: Map<string, Obj[]>;
+  /** Objects this board must copy before changing. Empty on a layer and the root. */
+  inherited: Set<Obj>;
   diags: Diagnostic[];
   uses: SymbolUse[];
+  /** Index that was current when the matching `uses` entry was recorded. */
+  useScopes: Map<string, Obj>[];
+  /** Empty on the root board. Otherwise `layers.night` or `scenarios.s.steps.1`. */
+  boardPath: string;
+  nextOrder: number;
   pos: (offset: number) => { line: number; column: number };
 }
 
@@ -1397,6 +1480,8 @@ function remember(build: Build, obj: Obj) {
   const list = build.byLeaf.get(key);
   if (list) list.push(obj);
   else build.byLeaf.set(key, [obj]);
+  build.declared.push(obj);
+  build.allDeclared.push(obj);
 }
 
 /**
@@ -1526,10 +1611,10 @@ function noteDeclare(
   const idFrom = stable ? stable.idFrom : 0;
   const idTo = stable ? stable.idTo : seg0.raw.length;
   if (idTo > idFrom) {
-    build.uses.push({ symbol: id, role: "declare", offset: seg0.offset + idFrom, length: idTo - idFrom });
+    pushUse(build, { symbol: id, role: "declare", offset: seg0.offset + idFrom, length: idTo - idFrom });
   }
   if (stable && stable.parent && stable.parentTo > stable.parentFrom) {
-    build.uses.push({
+    pushUse(build, {
       symbol: stable.parent,
       role: "parent",
       offset: seg0.offset + stable.parentFrom,
@@ -1538,7 +1623,213 @@ function noteDeclare(
   }
 }
 
-function consume(entries: Entry[], build: Build, into: Item[], lexicalParent: string | null = null, atRoot = false): boolean {
+function pushUse(build: Build, use: SymbolUse) {
+  build.uses.push(use);
+  build.useScopes.push(build.index);
+}
+
+function captureScope(build: Build): Scope {
+  return {
+    objects: build.objects,
+    declared: build.declared,
+    index: build.index,
+    byScope: build.byScope,
+    byLeaf: build.byLeaf,
+    inherited: build.inherited,
+  };
+}
+
+function installScope(build: Build, scope: Scope) {
+  build.objects = scope.objects;
+  build.declared = scope.declared;
+  build.index = scope.index;
+  build.byScope = scope.byScope;
+  build.byLeaf = scope.byLeaf;
+  build.inherited = scope.inherited;
+}
+
+function cloneScope(scope: Scope): Scope {
+  const byLeaf = new Map<string, Obj[]>();
+  for (const [key, list] of scope.byLeaf) byLeaf.set(key, [...list]);
+  return {
+    objects: [...scope.objects],
+    declared: [],
+    index: new Map(scope.index),
+    byScope: new Map(scope.byScope),
+    byLeaf,
+    inherited: new Set(scope.objects),
+  };
+}
+
+function blankScope(): Scope {
+  return {
+    objects: [],
+    declared: [],
+    index: new Map(),
+    byScope: new Map(),
+    byLeaf: new Map(),
+    inherited: new Set(),
+  };
+}
+
+/** Copy an inherited shape before this board changes it. The parent board keeps the original. */
+function cow(build: Build, obj: Obj): Obj {
+  if (!build.inherited.has(obj)) return obj;
+  const copy: Obj = { ...obj, children: [...obj.children] };
+  build.inherited.delete(obj);
+  build.index.set(idFold(copy.id), copy);
+  build.byScope.set(scopeKey(copy.parentId, copy.leaf), copy);
+  const leaves = build.byLeaf.get(idFold(copy.leaf));
+  if (leaves) {
+    const at = leaves.indexOf(obj);
+    if (at >= 0) leaves[at] = copy;
+  }
+  const pos = build.objects.indexOf(obj);
+  if (pos >= 0) build.objects[pos] = copy;
+  if (obj.parentId) {
+    const parent = objAt(build, obj.parentId);
+    if (parent) {
+      const live = cow(build, parent);
+      const idx = live.children.indexOf(obj);
+      if (idx >= 0) live.children[idx] = copy;
+    }
+  }
+  return copy;
+}
+
+function boardKeyword(seg: Seg): BoardKind | null {
+  if (seg.raw.startsWith('"') || seg.raw.startsWith("'")) return null;
+  if (seg.text.includes("*")) return null;
+  const name = idFold(seg.text);
+  if (name === "layers") return "layer";
+  if (name === "scenarios") return "scenario";
+  if (name === "steps") return "step";
+  return null;
+}
+
+/** The first segment names this board. A later unquoted keyword opens the next board. */
+function chainSteps(kind: BoardKind, segs: Seg[]): { kind: BoardKind; name: string }[] {
+  if (!segs.length) return [];
+  const steps = [{ kind, name: segs[0].text }];
+  let i = 1;
+  while (i + 1 < segs.length) {
+    const kw = boardKeyword(segs[i]);
+    if (!kw) break;
+    steps.push({ kind: kw, name: segs[i + 1].text });
+    i += 2;
+  }
+  if (i < segs.length) {
+    const last = steps[steps.length - 1];
+    if (last) last.name = `${last.name}.${segs.slice(i).map((seg) => seg.text).join(".")}`;
+  }
+  return steps;
+}
+
+function ensureChain(parent: BoardNode, kind: BoardKind, segs: Seg[], stmt: BoardStmt | null): BoardNode {
+  let node = parent;
+  for (const step of chainSteps(kind, segs)) {
+    let child = node.kids.find((item) => item.kind === step.kind && item.name === step.name);
+    if (!child) {
+      child = { kind: step.kind, name: step.name, parent: node, kids: [], stmts: [], scope: null };
+      node.kids.push(child);
+    }
+    node = child;
+  }
+  if (stmt) node.stmts.push(stmt);
+  return node;
+}
+
+function makeStmt(entry: KvEntry): BoardStmt {
+  return {
+    header: entry.header.trim(),
+    column: entry.column,
+    comments: cleanTrivia(entry.trivia),
+    items: [],
+    pending: entry.block,
+    sourceFull: entry.full,
+    scope: null,
+  };
+}
+
+function literalEmit(entry: Entry): BoardLiteral {
+  const text = entry.kind === "edge" ? entry.edge.raw : entry.full;
+  return { type: "literal", text, column: entry.column, comments: cleanTrivia(entry.trivia) };
+}
+
+/** Keys inside `layers: { ... }` / `scenarios: { ... }` / `steps: { ... }`. */
+function fillGroup(entries: Entry[], kind: BoardKind, parent: BoardNode): BoardEmit[] {
+  const kids: BoardEmit[] = [];
+  for (const entry of entries) {
+    if (entry.kind !== "kv" || entry.key.segs.some((seg) => seg.text.includes("*")) || !entry.key.segs[0]) {
+      kids.push(literalEmit(entry));
+      continue;
+    }
+    const stmt = makeStmt(entry);
+    ensureChain(parent, kind, entry.key.segs, stmt);
+    kids.push({ type: "stmt", stmt });
+  }
+  return kids;
+}
+
+function makeGroupItem(entry: KvEntry, kind: BoardKind, parent: BoardNode): Item {
+  return {
+    type: "boardgroup",
+    header: entry.header.trim(),
+    column: entry.column,
+    comments: "",
+    sourceFull: entry.full,
+    kids: entry.block ? fillGroup(entry.block, kind, parent) : [],
+  };
+}
+
+function makeDottedItem(entry: KvEntry, kind: BoardKind, parent: BoardNode): Item {
+  const segs = entry.key.segs.slice(1);
+  const last = segs[segs.length - 1];
+  const trailing = last ? boardKeyword(last) : null;
+  if (trailing && segs.length >= 2 && entry.block) {
+    const host = ensureChain(parent, kind, segs.slice(0, -1), null);
+    return {
+      type: "boarddotted",
+      header: entry.header.trim(),
+      column: entry.column,
+      comments: "",
+      sourceFull: entry.full,
+      stmt: null,
+      kids: fillGroup(entry.block, trailing, host),
+    };
+  }
+  const stmt = makeStmt(entry);
+  ensureChain(parent, kind, segs, stmt);
+  return {
+    type: "boarddotted",
+    header: entry.header.trim(),
+    column: entry.column,
+    comments: "",
+    sourceFull: entry.full,
+    stmt,
+    kids: null,
+  };
+}
+
+function boardPathOf(node: BoardNode): string {
+  const parts: string[] = [];
+  let cur: BoardNode | null = node;
+  while (cur && cur.kind !== "base") {
+    const keyword = cur.kind === "layer" ? "layers" : cur.kind === "scenario" ? "scenarios" : "steps";
+    parts.push(`${keyword}.${cur.name}`);
+    cur = cur.parent;
+  }
+  return parts.reverse().join(".");
+}
+
+function consume(
+  entries: Entry[],
+  build: Build,
+  into: Item[],
+  lexicalParent: string | null = null,
+  atRoot = false,
+  board: BoardNode | null = null,
+): boolean {
   let extracted = false;
   const record = isRecordBlock(entries);
   const inherit = lexicalParent !== null && !record;
@@ -1553,6 +1844,22 @@ function consume(entries: Entry[], build: Build, into: Item[], lexicalParent: st
       if (trivia) into.push({ type: "comment", text: trivia });
       into.push({ type: "edge", edge: e.edge });
       continue;
+    }
+    if (board) {
+      const head = e.key.segs[0];
+      const kind = head && !e.key.segs.some((seg) => seg.text.includes("*")) ? boardKeyword(head) : null;
+      if (kind && e.key.segs.length === 1 && !splitStable(head.raw, head.raw.startsWith('"') || head.raw.startsWith("'"))) {
+        if (trivia) into.push({ type: "comment", text: trivia });
+        if (!e.block) {
+          if (e.full.trim()) into.push({ type: "raw", text: e.full.trim(), column: e.column, nearId: null });
+        } else into.push(makeGroupItem(e, kind, board));
+        continue;
+      }
+      if (kind && e.key.segs.length > 1) {
+        if (trivia) into.push({ type: "comment", text: trivia });
+        into.push(makeDottedItem(e, kind, board));
+        continue;
+      }
     }
     const seg0 = e.key.segs[0];
     const single = e.key.segs.length === 1;
@@ -1594,7 +1901,8 @@ function consume(entries: Entry[], build: Build, into: Item[], lexicalParent: st
       const parentId = stable ? stable.parent : inherit ? lexicalParent! : "";
       const sameScope = build.byScope.get(scopeKey(parentId, leaf));
       const rootOwner = !stable && atRoot ? objAt(build, leaf) : undefined;
-      const prev = stable ? objAt(build, leaf) : (sameScope ?? rootOwner);
+      let prev = stable ? objAt(build, leaf) : (sameScope ?? rootOwner);
+      if (prev && build.inherited.has(prev)) prev = cow(build, prev);
       if (stable?.extra) {
         const p = build.pos(e.start);
         build.diags.push({
@@ -1626,7 +1934,7 @@ function consume(entries: Entry[], build: Build, into: Item[], lexicalParent: st
         "scenarios",
         "steps",
       ]);
-      if (reserved.has(leaf)) {
+      if (stable && reserved.has(leaf)) {
         const p = build.pos(e.start);
         build.diags.push({
           severity: "warning",
@@ -1678,9 +1986,11 @@ function consume(entries: Entry[], build: Build, into: Item[], lexicalParent: st
       const blockItems: Item[] = [];
       const obj: Obj = {
         id,
+        uid: build.boardPath ? `${build.boardPath}\0${id}` : id,
         leaf,
         parentId,
         linkedParent: null,
+        parentObj: null,
         hasLabel: e.hasLabel,
         labelRaw: e.labelRaw,
         labelColumn: e.labelStart > 0 ? e.labelStart : e.start,
@@ -1689,7 +1999,7 @@ function consume(entries: Entry[], build: Build, into: Item[], lexicalParent: st
         items: blockItems,
         line: loc.line,
         offset: e.start,
-        order: build.objects.length,
+        order: build.nextOrder++,
         children: [],
       };
       noteDeclare(build, seg0, stable, id);
@@ -1727,7 +2037,7 @@ function consume(entries: Entry[], build: Build, into: Item[], lexicalParent: st
         e.key.segs.length === 1 && e.key.segs[0].text === "near" && e.hasLabel ? bareIdent(e.labelRaw) : null;
       if (nearId && e.labelStart >= 0) {
         const span = bareIdentSpan(e.labelRaw, e.labelStart);
-        if (span) build.uses.push({ symbol: nearId, role: "near", offset: span.offset, length: span.length });
+        if (span) pushUse(build, { symbol: nearId, role: "near", offset: span.offset, length: span.length });
       }
       into.push({
         type: "raw",
@@ -1746,7 +2056,26 @@ function itemsNeedRebuild(items: Item[], index: Map<string, Obj>): boolean {
     if (it.type === "raw" && it.nearId) return true;
     if (it.type === "edge" && edgeRefs(it.edge, index)) return true;
     if (it.type === "nested" && (it.extracted || itemsNeedRebuild(it.items, index))) return true;
+    if (it.type === "boardgroup" && groupNeeds(it.kids)) return true;
+    if (it.type === "boarddotted" && dottedNeeds(it)) return true;
   }
+  return false;
+}
+
+function stmtNeeds(stmt: BoardStmt): boolean {
+  return itemsNeedRebuild(stmt.items, stmt.scope?.index ?? new Map());
+}
+
+function groupNeeds(kids: BoardEmit[]): boolean {
+  for (const kid of kids) {
+    if (kid.type === "stmt" && stmtNeeds(kid.stmt)) return true;
+  }
+  return false;
+}
+
+function dottedNeeds(item: Extract<Item, { type: "boarddotted" }>): boolean {
+  if (item.stmt && stmtNeeds(item.stmt)) return true;
+  if (item.kids && groupNeeds(item.kids)) return true;
   return false;
 }
 
@@ -1765,9 +2094,11 @@ function createImplicit(build: Build, leaf: string, parentId: string, offset: nu
   const loc = build.pos(offset);
   const obj: Obj = {
     id,
+    uid: build.boardPath ? `${build.boardPath}\0${id}` : id,
     leaf,
     parentId,
     linkedParent: null,
+    parentObj: null,
     hasLabel: false,
     labelRaw: "",
     labelColumn: offset,
@@ -1776,15 +2107,17 @@ function createImplicit(build: Build, leaf: string, parentId: string, offset: nu
     items: [],
     line: loc.line,
     offset,
-    order: build.objects.length,
+    order: build.nextOrder++,
     children: [],
   };
   remember(build, obj);
   build.objects.push(obj);
   const parent = parentId ? objAt(build, parentId) : undefined;
   if (parent) {
-    obj.linkedParent = parent.id;
-    parent.children.push(obj);
+    const live = cow(build, parent);
+    obj.linkedParent = live.id;
+    obj.parentObj = live;
+    live.children.push(obj);
   }
   return obj;
 }
@@ -1919,15 +2252,23 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
   const entries = parser.parseEntries(false);
   const build: Build = {
     objects: [],
+    declared: [],
+    allDeclared: [],
     index: new Map(),
     byScope: new Map(),
     byLeaf: new Map(),
+    inherited: new Set(),
     diags: parser.diags,
     uses: [],
+    useScopes: [],
+    boardPath: "",
+    nextOrder: 0,
     pos: (offset) => parser.pos(offset),
   };
   const rootItems: Item[] = [];
-  consume(entries, build, rootItems, null, true);
+  const rootBoard: BoardNode = { kind: "base", name: "", parent: null, kids: [], stmts: [], scope: null };
+  consume(entries, build, rootItems, null, true, rootBoard);
+  rootBoard.scope = captureScope(build);
 
   const mapDiag = (d: Diagnostic): Diagnostic => {
     const offset = json.mapOffset(linked.mapOffset(expansion.mapOffset(d.offset)));
@@ -1960,7 +2301,7 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
   });
   const allDiags = () => [...json.diagnostics, ...mappedLinked, ...mappedExpansion, ...build.diags.map(mapDiag)];
 
-  if (build.objects.length === 0) {
+  if (build.declared.length === 0 && rootBoard.kids.length === 0) {
     const diagnostics = allDiags();
     const changed = expansion.text !== normalized;
     let d2 = unmaskJsonText(changed ? expansion.text : source);
@@ -1979,7 +2320,6 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
     });
   }
 
-  const roots: Obj[] = [];
   const cycleKeys = new Set<string>();
 
   function parentChainHits(startId: string, target: string): boolean {
@@ -1996,50 +2336,50 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
     return false;
   }
 
-  for (const obj of build.objects) {
-    if (!obj.parentId) {
-      roots.push(obj);
-      continue;
-    }
-    const parent = objAt(build, obj.parentId);
-    if (!parent) {
-      const p = parser.pos(obj.offset);
-      build.diags.push({
-        severity: "error",
-        code: "D2T063",
-        message: `Missing parent "${obj.parentId}" for "${obj.id}"`,
-        line: p.line,
-        column: p.column,
-        offset: obj.offset,
-        length: obj.id.length,
-      });
-      roots.push(obj);
-      continue;
-    }
-    if (parentChainHits(obj.parentId, obj.id)) {
-      const cyc = cyclePath(obj.id, build.index);
-      const key = [...cyc].sort().join("|");
-      if (!cycleKeys.has(key)) {
-        cycleKeys.add(key);
+  function linkDeclared() {
+    for (const obj of [...build.declared]) {
+      if (obj.parentObj || obj.linkedParent || !obj.parentId) continue;
+      const parent = objAt(build, obj.parentId);
+      if (!parent) {
         const p = parser.pos(obj.offset);
         build.diags.push({
           severity: "error",
-          code: "D2T064",
-          message: `Parent cycle: ${cyc.join(" → ")}`,
+          code: "D2T063",
+          message: `Missing parent "${obj.parentId}" for "${obj.id}"`,
           line: p.line,
           column: p.column,
           offset: obj.offset,
           length: obj.id.length,
         });
+        continue;
       }
-      roots.push(obj);
-      continue;
+      if (parentChainHits(obj.parentId, obj.id)) {
+        const cyc = cyclePath(obj.id, build.index);
+        const key = `${build.boardPath}|${[...cyc].sort().join("|")}`;
+        if (!cycleKeys.has(key)) {
+          cycleKeys.add(key);
+          const p = parser.pos(obj.offset);
+          build.diags.push({
+            severity: "error",
+            code: "D2T064",
+            message: `Parent cycle: ${cyc.join(" → ")}`,
+            line: p.line,
+            column: p.column,
+            offset: obj.offset,
+            length: obj.id.length,
+          });
+        }
+        continue;
+      }
+      const live = cow(build, parent);
+      obj.linkedParent = live.id;
+      obj.parentObj = live;
+      live.children.push(obj);
     }
-    obj.linkedParent = parent.id;
-    parent.children.push(obj);
   }
 
   const hoistedText: string[] = [];
+  let activeHoist = hoistedText;
   const links: CompiledLink[] = [];
 
   function pathIds(id: string): string[] {
@@ -2063,7 +2403,8 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
     return objAt(build, ep.text)?.id ?? null;
   }
 
-  const rootSeq = shapeFromItems(rootItems)?.name === "sequence-diagram";
+  let rootSeq = false;
+  let activeItems: Item[] = rootItems;
 
   function shapeOf(obj: Obj): { name: string; branched: boolean } | null {
     const chain: Obj[] = [];
@@ -2082,7 +2423,7 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
       if (found.branched) branched = true;
     };
     // `a.b.shape.branched` may be written in any ancestor, not only the parent.
-    take(externalShape(rootItems, chain.map((item) => item.leaf).join(".")));
+    take(externalShape(activeItems, chain.map((item) => item.leaf).join(".")));
     for (let i = 0; i < chain.length - 1; i++) {
       take(externalShape(chain[i].items, chain.slice(i + 1).map((item) => item.leaf).join(".")));
     }
@@ -2275,7 +2616,7 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
     for (const ep of edge.endpoints) {
       const id = boundId(ep);
       if (!id || !ep.segs[0] || ep.segs.length !== 1) continue;
-      build.uses.push({
+      pushUse(build, {
         symbol: id,
         role: "endpoint",
         offset: ep.segs[0].offset,
@@ -2320,6 +2661,7 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
     }
     if (edge.grouped) rendered = `(${rendered})${edge.groupSuffix.trim()}`;
     if (edge.hasLabel) rendered += `: ${edge.labelRaw}`;
+    else if (edge.blockRaw) rendered += ":";
     if (edge.blockRaw) {
       const block = projectBlock(edge.blockRaw, edge.column, "");
       rendered += ` ${block.trimStart()}`;
@@ -2333,6 +2675,7 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
       for (let a = 0; a < edge.arrows.length; a++) rendered += ` ${edge.arrows[a]} ${absolute[a + 1] ?? ""}`;
       if (edge.grouped) rendered = `(${rendered})${edge.groupSuffix.trim()}`;
       if (edge.hasLabel) rendered += `: ${edge.labelRaw}`;
+      else if (edge.blockRaw) rendered += ":";
       if (edge.blockRaw) rendered += ` ${projectBlock(edge.blockRaw, edge.column, "").trimStart()}`;
     }
     return { text: rendered, place: escape && container.length && !seq ? "root" : "here" };
@@ -2428,10 +2771,21 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
           .split("\n")
           .map((line) => (line.trim() ? indent + line : ""))
           .join("\n");
-        if (rendered.place === "root") hoistedText.push(rendered.text);
+        if (rendered.place === "root") activeHoist.push(rendered.text);
         else chunks.push(lined);
         continue;
       }
+      if (it.type === "boardgroup") {
+        const text = emitGroup(it, indent);
+        if (text.trim()) chunks.push(text);
+        continue;
+      }
+      if (it.type === "boarddotted") {
+        const text = emitDotted(it, indent);
+        if (text.trim()) chunks.push(text);
+        continue;
+      }
+      if (it.type !== "nested") continue;
       if (!it.extracted && !itemsNeedRebuild(it.items, build.index)) {
         chunks.push(projectBlock(it.raw, it.column, indent));
         continue;
@@ -2459,7 +2813,7 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
     const rel = relativeIds(decl.id, container);
     if (!rel && container.length) {
       const parked = emitDecl(decl, "", []);
-      if (parked.trim()) hoistedText.push(parked);
+      if (parked.trim()) activeHoist.push(parked);
       return "";
     }
     const key = (rel ?? scope).map(quoteId).join(".");
@@ -2489,7 +2843,179 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
     return chunks.join("\n");
   }
 
+  function projectSource(text: string, column: number, indent: string, comments: string): string {
+    const parts: string[] = [];
+    if (comments.trim()) parts.push(projectBlock(comments, 1, indent));
+    if (text.trim()) parts.push(projectBlock(text.trim(), column, indent));
+    return parts.join("\n");
+  }
+
+  function emitStmt(stmt: BoardStmt, indent: string): string {
+    if (!stmtNeeds(stmt)) return projectSource(stmt.sourceFull, stmt.column, indent, stmt.comments);
+    const savedScope = captureScope(build);
+    const savedHoist = activeHoist;
+    if (stmt.scope) installScope(build, stmt.scope);
+    const local: string[] = [];
+    activeHoist = local;
+    let inner: string[] = [];
+    try {
+      inner = emitItems(stmt.items, `${indent}  `, []).filter((line) => line.trim());
+    } finally {
+      activeHoist = savedHoist;
+      installScope(build, savedScope);
+    }
+    for (const text of local) {
+      inner.push(
+        text
+          .split("\n")
+          .map((line) => (line.trim() ? `${indent}  ${line}` : ""))
+          .join("\n"),
+      );
+    }
+    const parts: string[] = [];
+    if (stmt.comments.trim()) parts.push(projectBlock(stmt.comments, 1, indent));
+    const head = projectBlock(stmt.header.trim(), stmt.column, indent);
+    if (!inner.length) {
+      parts.push(head);
+      return parts.join("\n");
+    }
+    parts.push(`${head} {`);
+    parts.push(inner.join("\n"));
+    parts.push(`${indent}}`);
+    return parts.join("\n");
+  }
+
+  function emitKid(kid: BoardEmit, indent: string): string {
+    if (kid.type === "literal") return projectSource(kid.text, kid.column, indent, kid.comments);
+    return emitStmt(kid.stmt, indent);
+  }
+
+  function emitGroup(group: Extract<Item, { type: "boardgroup" }>, indent: string): string {
+    if (!groupNeeds(group.kids)) return projectSource(group.sourceFull, group.column, indent, group.comments);
+    const inner = group.kids.map((kid) => emitKid(kid, `${indent}  `)).filter((line) => line.trim());
+    const parts: string[] = [];
+    if (group.comments.trim()) parts.push(projectBlock(group.comments, 1, indent));
+    const head = projectBlock(group.header.trim(), group.column, indent);
+    if (!inner.length) {
+      parts.push(head);
+      return parts.join("\n");
+    }
+    parts.push(`${head} {`);
+    parts.push(inner.join("\n"));
+    parts.push(`${indent}}`);
+    return parts.join("\n");
+  }
+
+  function emitDotted(item: Extract<Item, { type: "boarddotted" }>, indent: string): string {
+    if (!dottedNeeds(item)) return projectSource(item.sourceFull, item.column, indent, item.comments);
+    const parts: string[] = [];
+    if (item.comments.trim()) parts.push(projectBlock(item.comments, 1, indent));
+    const head = projectBlock(item.header.trim(), item.column, indent);
+    const inner: string[] = [];
+    if (item.stmt) {
+      const savedScope = captureScope(build);
+      const savedHoist = activeHoist;
+      if (item.stmt.scope) installScope(build, item.stmt.scope);
+      const local: string[] = [];
+      activeHoist = local;
+      try {
+        inner.push(...emitItems(item.stmt.items, `${indent}  `, []).filter((line) => line.trim()));
+      } finally {
+        activeHoist = savedHoist;
+        installScope(build, savedScope);
+      }
+      for (const text of local) {
+        inner.push(
+          text
+            .split("\n")
+            .map((line) => (line.trim() ? `${indent}  ${line}` : ""))
+            .join("\n"),
+        );
+      }
+    }
+    if (item.kids) inner.push(...item.kids.map((kid) => emitKid(kid, `${indent}  `)).filter((line) => line.trim()));
+    if (!inner.length) {
+      parts.push(head);
+      return parts.join("\n");
+    }
+    parts.push(`${head} {`);
+    parts.push(inner.join("\n"));
+    parts.push(`${indent}}`);
+    return parts.join("\n");
+  }
+
+  function resolveBoard(node: BoardNode, scope: Scope) {
+    const savedPath = build.boardPath;
+    const savedSeq = rootSeq;
+    const savedItems = activeItems;
+    const savedScope = captureScope(build);
+    build.boardPath = boardPathOf(node);
+    installScope(build, scope);
+    node.scope = scope;
+    try {
+      const allItems: Item[] = [];
+      for (const stmt of node.stmts) {
+        stmt.scope = scope;
+        if (stmt.pending) {
+          consume(stmt.pending, build, stmt.items, null, true, node);
+          stmt.pending = null;
+        }
+        allItems.push(...stmt.items);
+      }
+      linkDeclared();
+      activeItems = allItems;
+      rootSeq = shapeFromItems(allItems)?.name === "sequence-diagram";
+      ensureEdges(allItems, null);
+      resolveChildren(node);
+    } finally {
+      build.boardPath = savedPath;
+      rootSeq = savedSeq;
+      activeItems = savedItems;
+      installScope(build, savedScope);
+    }
+  }
+
+  function resolveChildren(node: BoardNode) {
+    const parentScope = node.scope;
+    if (!parentScope) return;
+    for (const kid of node.kids) {
+      if (kid.kind === "layer") resolveBoard(kid, blankScope());
+    }
+    for (const kid of node.kids) {
+      if (kid.kind === "scenario") resolveBoard(kid, cloneScope(parentScope));
+    }
+    let prev = parentScope;
+    for (const kid of node.kids) {
+      if (kid.kind !== "step") continue;
+      resolveBoard(kid, cloneScope(prev));
+      prev = kid.scope ?? prev;
+    }
+  }
+
+  linkDeclared();
+  rootSeq = shapeFromItems(rootItems)?.name === "sequence-diagram";
   ensureEdges(rootItems, null);
+  resolveChildren(rootBoard);
+  installScope(build, rootBoard.scope ?? captureScope(build));
+
+  if (build.allDeclared.length === 0) {
+    const diagnostics = allDiags();
+    const changed = expansion.text !== normalized;
+    let d2 = unmaskJsonText(changed ? expansion.text : source);
+    if (changed && d2.length && !d2.endsWith("\n")) d2 += "\n";
+    return withCalc({
+      ok: !diagnostics.some((d) => d.severity === "error"),
+      passthrough: !changed,
+      d2,
+      diagnostics,
+      objects: [],
+      links: [],
+      symbols: mapUses(pathSymbols(entries)),
+      imports: linked.imports,
+      dependencies: [...json.files, ...linked.imports],
+      templateOnly: linked.templateOnly,
+    });
+  }
 
   const sections: string[] = [];
   if (options.banner) {
@@ -2503,12 +3029,20 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
   let d2 = unmaskJsonText(sections.join("\n\n"));
   if (d2.length && !d2.endsWith("\n")) d2 += "\n";
 
-  const objects: CompiledObject[] = build.objects.map((obj) => {
+  const objects: CompiledObject[] = build.allDeclared.map((obj) => {
     const p = locate(normalized, json.mapOffset(linked.mapOffset(expansion.mapOffset(obj.offset))));
+    const segs: string[] = [];
+    const seen = new Set<Obj>();
+    let cur: Obj | null = obj;
+    while (cur && !seen.has(cur)) {
+      seen.add(cur);
+      segs.push(cur.leaf);
+      cur = cur.parentObj;
+    }
     return {
       id: obj.id,
       parent: obj.linkedParent ?? "",
-      path: pathOf(obj.id),
+      path: segs.reverse().map(quoteId).join("."),
       label: obj.hasLabel ? obj.labelRaw : null,
       line: p.line,
       column: p.column,
@@ -2518,12 +3052,10 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
 
   const diagnostics = allDiags();
   const symbols = mapUses(
-    build.uses
-      .map((use) => {
-        const obj = objAt(build, use.symbol);
-        return obj ? { ...use, symbol: obj.id } : use;
-      })
-      .filter((use) => hasId(build, use.symbol)),
+    build.uses.flatMap((use, i) => {
+      const obj = build.useScopes[i]?.get(idFold(use.symbol));
+      return obj ? [{ ...use, symbol: obj.uid }] : [];
+    }),
   );
   return withCalc({
     ok: !diagnostics.some((d) => d.severity === "error"),
@@ -2589,7 +3121,10 @@ function walkPaths(entries: Entry[], prefix: string[], uses: SymbolUse[]) {
     if (e.kind !== "kv") continue;
     const head = e.key.segs[0];
     if (!head) continue;
-    if (SHAPE_FIELDS.has(head.text) && !splitStable(head.raw, head.raw.startsWith('"') || head.raw.startsWith("'"))) {
+    if (
+      (SHAPE_FIELDS.has(head.text) || boardKeyword(head) !== null) &&
+      !splitStable(head.raw, head.raw.startsWith('"') || head.raw.startsWith("'"))
+    ) {
       if (head.text === "near" && e.hasLabel) {
         const raw = e.labelRaw.trim();
         if (/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(raw) && !raw.includes("..") && e.labelStart >= 0) {

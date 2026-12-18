@@ -282,6 +282,8 @@ child -> other
 
 D2 treats node ids as case-insensitive, including quoted ids: `MyApp-api` and `MyApp-Api` are the same node. d2t matches the same way for a bare id, a parent after the comma, and each segment of a dotted path, and it writes the casing from the declaration (`Apps.MyApp.MyApp-api`). `foo` and `Foo` in two different containers stay two shapes, and a bare `foo` is ambiguous. A `vars` name, a template name, a loop variable, and a parameter name stay case-sensitive.
 
+`scenarios`, `steps`, and `layers` use the same ids. A scenario sees its parent board. A step sees the previous step, and the first step sees the parent. A layer sees only what it declares. That applies to a block (`scenarios: { down: { ... } }`) and to a dotted board (`scenarios.down:`, `scenarios.down.steps.1:`), including a board nested inside another board. The same words inside a shape are shapes, not boards. A quoted name and a glob such as `scenarios.*` are not boards.
+
 Here is a small diagram:
 
 ```d2
@@ -347,7 +349,10 @@ What the compiler does with the awkward cases:
 | Connection endpoint that is not an id yet | Created where the connection is written. |
 | Root connection matching several shapes | Uses the first shape and warns. |
 | Extra comma components | Warning. |
-| `vars`, `classes`, `layers`, `scenarios`, `steps` | Copied through and not scanned. |
+| `vars` and `classes` | Copied through and not scanned. |
+| `scenarios` | Each scenario inherits the parent board's ids, including ids written after the scenario. A shape declared in one scenario is not added to a sibling scenario or to the parent. |
+| `steps` | The first step inherits the parent board. Each later step inherits the previous step, in the order the steps are written. Two blocks with the same step name are one step. |
+| `layers` | A layer starts with no ids. Ids declared in that layer resolve there, and they are not added to the parent board. |
 
 `near: <stable id>` inside an object is rewritten to a path. dagre and elk will not *render* a `near` that points at another object, though the text is still emitted.
 
