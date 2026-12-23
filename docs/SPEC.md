@@ -59,6 +59,12 @@ calc-block = ( "|" | "||" ) , "calc" , calc , ( "|" | "||" ) ;
 
 `vars: @file.json` replaces that import with the object’s fields. `key: @file.json` replaces it with one value. D2 would read `@team.json` as `team.d2`, so d2t loads the JSON first (`json-vars.ts:2`). `...@file.d2t` inserts that file and merges its templates (this file wins on a name clash). `...@file.d2`, `key: @file.d2`, and extensionless `@file` stay in the output for D2 (`imports.ts:47`).
 
+## Boards
+
+`scenarios`, `steps`, and `layers` are boards. Both forms are boards: `scenarios: { down: { ... } }` and `scenarios.down: { ... }`, including a chain such as `scenarios.down.steps.1:` or `steps.s1.scenarios: { s2: { ... } }`. A nested board follows the same rules from the board it is written in. A board keyword inside a shape is that shape, not a new board. A quoted keyword and a glob (`scenarios.*`) are not boards. `vars` and `classes` are not scanned for ids.
+
+A scenario inherits the ids of its parent board, including ids written after the scenario. Shapes declared in one scenario are not visible to a sibling scenario or to the parent. The first step inherits the parent board. Each later step inherits the previous step in source order. Two statements with the same step name are one step. A layer starts with no ids. Comparison of ids inside a board ignores ASCII case, the same way it does on the root board.
+
 ## Names
 
 Bare `[[name]]` with no arguments (`templates.ts:825`):
