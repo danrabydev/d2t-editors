@@ -1824,14 +1824,30 @@ function normShape(name: string): string {
   return name.toLowerCase().replace(/_/g, "-");
 }
 
+function layoutValue(text: string): string {
+  const named = /^\s*layout\s*:\s*(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_-]+))/i.exec(text);
+  return (named?.[1] ?? named?.[2] ?? named?.[3] ?? "").toLowerCase();
+}
+
 function layoutFromItems(items: Item[]): string {
   let name = "";
   for (const it of items) {
     const text = it.type === "raw" ? it.text : it.type === "nested" ? it.header : "";
-    const named = /^\s*layout\s*:\s*([A-Za-z0-9_-]+)/i.exec(text);
-    if (named?.[1]) name = named[1].toLowerCase();
+    const named = layoutValue(text);
+    if (named) name = named;
   }
   return name;
+}
+
+function entryShapeName(entry: KvEntry): string {
+  if (!entry.block) return "";
+  for (const child of entry.block) {
+    if (child.kind !== "kv" || child.key.segs.length !== 1 || child.key.segs[0].text.toLowerCase() !== "shape") continue;
+    const raw = child.labelRaw.trim();
+    const quoted = /^["']([^"']+)["']$/.exec(raw);
+    return normShape(quoted?.[1] ?? raw);
+  }
+  return "";
 }
 
 function isSequenceItems(items: Item[]): boolean {
@@ -2319,7 +2335,10 @@ function consume(
     }
     if (shaped && leaf) {
       extracted = true;
-      const parentId = stable ? stable.parent : inherit ? lexicalParent! : "";
+      let parentId = stable ? stable.parent : inherit ? lexicalParent! : "";
+      // A port is only valid inside a shape. `place,:` still names a root in
+      // other diagrams, but a port written inside a parent stays in that parent.
+      if (stable && !parentId && lexicalParent && entryShapeName(e) === "port") parentId = lexicalParent;
       const sameScope = scopeFind(build.scope, parentId, leaf);
       const rootOwner = !stable && atRoot ? objAt(build, leaf) : undefined;
       let prev = stable ? objAt(build, leaf) : (sameScope ?? rootOwner);
@@ -2881,7 +2900,7 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
     const parentItems = obj.parentId ? objAt(build, obj.parentId)?.items : activeItems;
     if (!parentItems) return false;
     const escaped = obj.leaf.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const layoutRe = new RegExp(`^\\s*${escaped}\\.layout\\s*:\\s*sequence\\b`, "i");
+    const layoutRe = new RegExp(`^\\s*${escaped}\\.layout\\s*:\\s*(?:"sequence"|'sequence'|sequence)\\b`, "i");
     return parentItems.some((it) => layoutRe.test(it.type === "raw" ? it.text : it.type === "nested" ? it.header : ""));
   }
 
@@ -2993,37 +3012,38 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
       const seq = sequenceMessageScope(containerId);
       if (seq !== null) it.edge.seqDiagram = seq;
       const warned = new Set<string>();
-      const bindEnd = (ep: Endpoint) => {
+      const bindEnd = (ep: Endpoint, scopeId: string | null = containerId) => {
         if (ep.conn) {
-          for (const inner of ep.conn.endpoints) bindEnd(inner);
           if (ep.segs.length > 1) {
-            const found = resolveChain(build, ep.segs.map((seg) => seg.text), containerId);
+            const found = resolveChain(build, ep.segs.map((seg) => seg.text), scopeId);
             if (found) ep.resolved = found.id;
           } else if (ep.segs.length === 1) {
-            const host = objAt(build, ep.segs[0].text) ?? scopeFind(build.scope, containerId ?? "", ep.segs[0].text);
+            const host = objAt(build, ep.segs[0].text) ?? scopeFind(build.scope, scopeId ?? "", ep.segs[0].text);
             if (host) ep.resolved = host.id;
           }
+          const innerScope = ep.resolved ?? scopeId;
+          for (const inner of ep.conn.endpoints) bindEnd(inner, innerScope);
           return;
         }
         if (ep.glob) return;
         if (!ep.single) {
-          const found = ep.segs.length > 1 ? resolveChain(build, ep.segs.map((seg) => seg.text), containerId) : null;
+          const found = ep.segs.length > 1 ? resolveChain(build, ep.segs.map((seg) => seg.text), scopeId) : null;
           if (found) ep.resolved = found.id;
           return;
         }
-        bindShape(ep);
+        bindShape(ep, scopeId);
       };
-      const bindShape = (ep: Endpoint) => {
+      const bindShape = (ep: Endpoint, scopeId: string | null) => {
         if (seq !== null) {
           let actor = findSequenceActor(seq, ep.text);
           if (!actor) actor = createImplicit(build, ep.text, seq, it.edge.offset) ?? undefined;
           if (actor) ep.resolved = actor.id;
           return;
         }
-        const local = containerId ? scopeFind(build.scope, containerId, ep.text) : undefined;
+        const local = scopeId ? scopeFind(build.scope, scopeId, ep.text) : undefined;
         let obj = local ?? objAt(build, ep.text);
         const several = leafObjects(build.scope, ep.text).length > 1;
-        if (obj && !containerId && several && !warned.has(idFold(ep.text))) {
+        if (obj && !scopeId && several && !warned.has(idFold(ep.text))) {
           warned.add(idFold(ep.text));
           const p = parser.pos(it.edge.offset);
           const first = objAt(build, ep.text) ?? obj;
@@ -3038,7 +3058,7 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
           });
           obj = first;
         }
-        if (!obj) obj = createImplicit(build, ep.text, containerId ?? "", it.edge.offset) ?? undefined;
+        if (!obj) obj = createImplicit(build, ep.text, scopeId ?? "", it.edge.offset) ?? undefined;
         if (obj) ep.resolved = obj.id;
       };
       for (const ep of it.edge.endpoints) bindEnd(ep);
@@ -3096,10 +3116,15 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
     const seq = diagram !== undefined;
     const base = diagram === undefined ? container : diagram === "" ? [] : pathIds(diagram);
     let escape = false;
-    const renderEnd = (ep: Endpoint, absolute: boolean): string => {
+    const renderEnd = (ep: Endpoint, absolute: boolean, within?: string[]): string => {
       if (ep.conn) {
-        const host = ep.segs.length ? `${ep.segs.map((seg) => emitIdent(seg.text)).join(".")}.` : "";
-        const inner = ep.conn.endpoints.map((item, i) => `${i ? ` ${ep.conn!.arrows[i - 1]} ` : ""}${renderEnd(item, absolute)}`).join("");
+        const hostId = ep.resolved ?? "";
+        const hostLeaves = hostId ? pathIds(hostId) : ep.segs.map((seg) => seg.text);
+        const host = hostLeaves.length ? `${hostLeaves.map((leaf) => emitIdent(leaf)).join(".")}.` : "";
+        const innerBase = hostId ? pathIds(hostId) : (within ?? base);
+        const inner = ep.conn.endpoints
+          .map((item, i) => `${i ? ` ${ep.conn!.arrows[i - 1]} ` : ""}${renderEnd(item, false, innerBase)}`)
+          .join("");
         return `${host}(${inner})${ep.conn.suffix.trim()}`;
       }
       const id = boundId(ep);
@@ -3107,7 +3132,8 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
       const keep = endpointKeepsReserved(ep);
       if (seq && ep.single && !ep.glob) return emitIdent(ep.text, keep);
       if (absolute) return pathObjects(id).map((obj) => emitIdent(obj.leaf, keep && obj.leaf === ep.text)).join(".");
-      const rel = base.length ? relativeIds(id, base) : pathIds(id);
+      const scope = within ?? base;
+      const rel = scope.length ? relativeIds(id, scope) : pathIds(id);
       if (!rel) {
         if (!seq) escape = true;
         return pathObjects(id).map((obj) => emitIdent(obj.leaf, keep && obj.leaf === ep.text)).join(".");

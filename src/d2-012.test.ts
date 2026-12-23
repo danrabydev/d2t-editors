@@ -92,6 +92,29 @@ f: {
   assert.equal(conn.ok, true, JSON.stringify(conn.diagnostics));
   assert.match(conn.d2, /\(packed -> shipped\)\[0\] -> track/);
   if (bin) validate(bin, conn.d2, "conn-on-conn.d2");
+
+  const hosted = compile(`talk: {\n  a: A\n  b: B\n  a -> b: hi\n}\nc: C\ntalk.(a -> b)[0] -> c\n`, { banner: false });
+  assert.equal(hosted.ok, true, JSON.stringify(hosted.diagnostics));
+  assert.match(hosted.d2, /talk\.\(a -> b\)\[0\] -> c/);
+  assert.equal(hosted.d2.includes("talk.a -> talk.b"), false);
+  if (bin) validate(bin, hosted.d2, "hosted-conn.d2");
+
+  const hostedIds = compile(`talk,: Talk {\n  aa,talk: A\n  bb,talk: B\n  aa -> bb: hi\n}\ncc,: C\ntalk.(aa -> bb)[0] -> cc\n`, { banner: false });
+  assert.equal(hostedIds.ok, true, JSON.stringify(hostedIds.diagnostics));
+  assert.match(hostedIds.d2, /talk\.\(aa -> bb\)\[0\] -> cc/);
+  if (bin) validate(bin, hostedIds.d2, "hosted-conn-ids.d2");
+
+  const quotedLayout = compile(`layout: "sequence"\nusr,: User\napi,: API\nf: {\n  shape: edge-group { branched: true }\n  yes: { usr -> api: Yes }\n  no: { usr -> api: No }\n}\n`, { banner: false });
+  assert.equal(quotedLayout.ok, true, JSON.stringify(quotedLayout.diagnostics));
+  assert.match(quotedLayout.d2, /yes: \{\n\s+usr -> api: Yes\n\s+\}/);
+  assert.match(quotedLayout.d2, /no: \{\n\s+usr -> api: No\n\s+\}/);
+  if (bin) validate(bin, quotedLayout.d2, "quoted-layout-sequence.d2");
+
+  const port = compile(`orders,: Orders {\n  place,: Place { shape: port }\n}\nstore,: Store\nstore -> orders.place\n`, { banner: false });
+  assert.equal(port.ok, true, JSON.stringify(port.diagnostics));
+  assert.match(port.d2, /orders: Orders \{\n\s+place: Place \{\n\s+shape: port/);
+  assert.equal(/^place:/m.test(port.d2), false);
+  if (bin) validate(bin, port.d2, "stable-port.d2");
 });
 
 test("quoted layout and grid-map names stay quoted after a stable-id rewrite", () => {
