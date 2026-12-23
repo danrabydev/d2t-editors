@@ -1,5 +1,5 @@
 /**
- * Run d2t against D2 v0.11.0's own test inputs.
+ * Run d2t against D2 v0.12.0's own test inputs.
  *
  * The D2 tree is checked out at the tag (it is MPL and is not committed).
  * The pinned d2 binary is the oracle: a diagram it rejects must still be
@@ -22,7 +22,7 @@ import { createNodeHost } from "../../src/host-node.ts";
 import type { ReadFile } from "../../src/imports.ts";
 import { extractGoTest, type CorpusCase, type SkippedInput } from "./extract.ts";
 
-const TAG = "v0.11.0";
+const TAG = "v0.12.0";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "../..");
 const cacheRoot = path.join(repoRoot, ".cache", "d2-corpus");
@@ -865,7 +865,7 @@ function renderSummary(input: {
   stale: string[];
 }): string {
   const lines = [
-    "## D2 v0.11.0 corpus",
+    "## D2 v0.12.0 corpus",
     "",
     "| Phase | Time |",
     "| --- | --- |",

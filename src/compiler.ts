@@ -142,9 +142,46 @@ const SHAPE_FIELDS = new Set([
   "grid-rows",
   "grid-columns",
   "grid-gap",
+  "grid-map",
   "vertical-gap",
   "horizontal-gap",
+  "layout",
+  "annotation",
+  "elk-layer-constraint",
+  "source-arrowhead",
+  "target-arrowhead",
   "vars",
+]);
+
+/** Unquoted reserved keys D2 0.12 rejects as object names or connection ends. */
+const RESERVED_IDS = new Set([
+  "annotation",
+  "class",
+  "classes",
+  "constraint",
+  "direction",
+  "elk-layer-constraint",
+  "grid-columns",
+  "grid-gap",
+  "grid-map",
+  "grid-rows",
+  "height",
+  "horizontal-gap",
+  "icon",
+  "label",
+  "layout",
+  "left",
+  "link",
+  "near",
+  "shape",
+  "source-arrowhead",
+  "style",
+  "target-arrowhead",
+  "tooltip",
+  "top",
+  "vars",
+  "vertical-gap",
+  "width",
 ]);
 
 interface Seg {
@@ -166,6 +203,8 @@ interface Endpoint {
   segs: Seg[];
   /** Object id this endpoint was bound to, when it names a shape. */
   resolved?: string;
+  /** Set when this end names another connection, such as `(a -> b)[0]`. */
+  conn?: { endpoints: Endpoint[]; arrows: string[]; suffix: string };
 }
 
 interface EdgeRec {
@@ -749,6 +788,74 @@ class Parser {
     return { segs, raw: this.s.slice(start, this.i).trim() };
   }
 
+  /** A shape path, a connection reference, or `host.(a -> b)[0]`. */
+  readEndpoint(): Endpoint | null {
+    const start = this.i;
+    if (this.ch() === "(") {
+      const conn = this.readConnEndpoint(null, start);
+      if (!conn) this.i = start;
+      return conn;
+    }
+    const key = this.readKeyPath();
+    if (!key) return null;
+    return this.readEndpointFromKey(key);
+  }
+
+  readEndpointFromKey(key: KeyPath): Endpoint {
+    const start = key.segs[0]?.offset ?? this.i;
+    const save = this.i;
+    this.hspace();
+    if (this.ch() === ".") {
+      this.i++;
+      this.hspace();
+      if (this.ch() === "(") {
+        const conn = this.readConnEndpoint(key, start);
+        if (conn) return conn;
+      }
+    }
+    this.i = save;
+    return toEndpoint(key);
+  }
+
+  private readConnEndpoint(host: KeyPath | null, start: number): Endpoint | null {
+    if (this.ch() !== "(") return null;
+    this.i++;
+    this.hspace();
+    const first = this.readEndpoint();
+    this.hspace();
+    const arrow = this.matchArrow(true);
+    if (!first || !arrow) return null;
+    const endpoints: Endpoint[] = [first];
+    const arrows = [arrow];
+    this.i += arrow.length;
+    for (;;) {
+      this.hspace();
+      const next = this.readEndpoint();
+      if (!next) break;
+      endpoints.push(next);
+      this.hspace();
+      if (this.ch() === ")") break;
+      const op = this.matchArrow(true);
+      if (!op) break;
+      arrows.push(op);
+      this.i += op.length;
+    }
+    this.hspace();
+    if (this.ch() === ")") this.i++;
+    const suffixStart = this.i;
+    if (this.ch() === "[") this.readBalanced("[", "]");
+    const suffix = this.s.slice(suffixStart, this.i);
+    const raw = this.s.slice(start, this.i);
+    return {
+      single: false,
+      text: raw.trim(),
+      raw: raw.trim(),
+      glob: endpoints.some((ep) => ep.glob),
+      segs: host?.segs ?? [],
+      conn: { endpoints, arrows, suffix },
+    };
+  }
+
   /**
    * `$` then `{` on the same line is a D2 substitution (`${n.m}`, `$ { n.m }`),
    * not the end of a scalar. The braces stay in the value for d2. A `{` that
@@ -887,24 +994,24 @@ class Parser {
     if (this.ch() !== "(") return null;
     this.i++;
     this.hspace();
-    const first = this.readKeyPath();
+    const first = this.readEndpoint();
     this.hspace();
     const arrow = this.matchArrow(true);
     if (!first || !arrow) {
       this.i = save;
       return null;
     }
-    const endpoints: Endpoint[] = [toEndpoint(first)];
+    const endpoints: Endpoint[] = [first];
     const arrows = [arrow];
     this.i += arrow.length;
     for (;;) {
       this.hspace();
-      const key = this.readKeyPath();
-      if (!key) {
+      const nextEnd = this.readEndpoint();
+      if (!nextEnd) {
         this.diag(this.i, 1, "error", "Expected a connection endpoint", "D2T026");
         break;
       }
-      endpoints.push(toEndpoint(key));
+      endpoints.push(nextEnd);
       this.hspace();
       if (this.ch() === ")") break;
       const next = this.matchArrow(true);
@@ -931,6 +1038,17 @@ class Parser {
       }
     }
     const groupSuffix = this.s.slice(suffixStart, this.i);
+    const groupedEnd: Endpoint = {
+      single: false,
+      text: this.s.slice(start, this.i).trim(),
+      raw: this.s.slice(start, suffixStart).trim() + groupSuffix,
+      glob: endpoints.some((ep) => ep.glob),
+      segs: [],
+      conn: { endpoints, arrows, suffix: groupSuffix },
+    };
+    this.hspace();
+    const outer = this.matchArrow(true);
+    if (outer) return this.tryEdgeChain(start, column, trivia, groupedEnd);
     const asg = this.readAssignment();
     this.finishTail();
     const edge: EdgeRec = {
@@ -963,21 +1081,21 @@ class Parser {
     return open;
   }
 
-  tryEdgeChain(start: number, column: number, trivia: string, first: KeyPath): EdgeEntry | null {
+  tryEdgeChain(start: number, column: number, trivia: string, first: KeyPath | Endpoint): EdgeEntry | null {
     this.hspace();
     const arrow = this.matchArrow(true);
     if (!arrow) return null;
-    const endpoints = [toEndpoint(first)];
+    const endpoints = ["single" in first ? first : toEndpoint(first)];
     const arrows = [arrow];
     this.i += arrow.length;
     for (;;) {
       this.hspace();
-      const key = this.readKeyPath();
-      if (!key) {
+      const nextEnd = this.readEndpoint();
+      if (!nextEnd) {
         this.diag(this.i, 1, "error", "Expected a connection endpoint", "D2T026");
         break;
       }
-      endpoints.push(toEndpoint(key));
+      endpoints.push(nextEnd);
       const save = this.i;
       this.hspace();
       const next = this.matchArrow(true);
@@ -1043,9 +1161,11 @@ class Parser {
       };
     }
 
-    // `scenarios.*.(a -> b)[0].style.stroke` is one key. `(` is not a key segment,
-    // so the path would otherwise split and the `.` would start the next line.
-    if (this.edgeRefContinuation()) {
+    const hosted = this.edgeRefContinuation() ? this.readEndpointFromKey(key) : toEndpoint(key);
+    const edge = this.tryEdgeChain(start, column, trivia, hosted);
+    if (edge) return edge;
+    if (hosted.conn) {
+      this.i = start;
       this.readRawStatement();
       this.finishTail();
       return {
@@ -1057,9 +1177,6 @@ class Parser {
         full: this.s.slice(start, this.i),
       };
     }
-
-    const edge = this.tryEdgeChain(start, column, trivia, key);
-    if (edge) return edge;
 
     const opaque =
       key.segs.length === 1 && OPAQUE_KEYS.has(key.segs[0].text) && !splitStable(key.segs[0].raw, key.segs[0].raw.startsWith('"') || key.segs[0].raw.startsWith("'"));
@@ -1422,7 +1539,17 @@ function forceQuote(id: string): string {
 function formatLeaf(obj: Obj, atBoardRoot: boolean): string {
   const board = isBoardWord(obj.leaf);
   if (board && (obj.quoted || atBoardRoot)) return forceQuote(obj.leaf);
+  if (obj.quoted && RESERVED_IDS.has(obj.leaf.toLowerCase())) return forceQuote(obj.leaf);
   return quoteId(obj.leaf);
+}
+
+function emitIdent(id: string, keepUnquotedReserved = false): string {
+  if (!keepUnquotedReserved && RESERVED_IDS.has(id.toLowerCase())) return forceQuote(id);
+  return quoteId(id);
+}
+
+function endpointKeepsReserved(ep: Endpoint): boolean {
+  return ep.single && !ep.glob && !/^\s*["']/.test(ep.raw) && RESERVED_IDS.has(ep.text.toLowerCase());
 }
 
 function quoteId(id: string): string {
@@ -1695,6 +1822,21 @@ function allocateId(build: Build, leaf: string, parentId: string, offset: number
 
 function normShape(name: string): string {
   return name.toLowerCase().replace(/_/g, "-");
+}
+
+function layoutFromItems(items: Item[]): string {
+  let name = "";
+  for (const it of items) {
+    const text = it.type === "raw" ? it.text : it.type === "nested" ? it.header : "";
+    const named = /^\s*layout\s*:\s*([A-Za-z0-9_-]+)/i.exec(text);
+    if (named?.[1]) name = named[1].toLowerCase();
+  }
+  return name;
+}
+
+function isSequenceItems(items: Item[]): boolean {
+  const shape = shapeFromItems(items)?.name;
+  return shape === "sequence-diagram" || layoutFromItems(items) === "sequence";
 }
 
 function shapeFromItems(items: Item[]): { name: string; branched: boolean } | null {
@@ -2212,6 +2354,8 @@ function consume(
         "layers",
         "scenarios",
         "steps",
+        "layout",
+        "grid-map",
       ]);
       if (stable && reserved.has(leaf)) {
         const p = build.pos(e.start);
@@ -2361,11 +2505,12 @@ function dottedNeeds(item: Extract<Item, { type: "boarddotted" }>): boolean {
 
 function edgeRefs(edge: EdgeRec, scope: Scope | null): boolean {
   if (!scope) return false;
-  for (const ep of edge.endpoints) {
-    if (!ep.single || ep.glob) continue;
-    if ((ep.resolved && scopeGet(scope, ep.resolved)) || scopeGet(scope, ep.text)) return true;
-  }
-  return false;
+  const walk = (ep: Endpoint): boolean => {
+    if (ep.conn) return ep.conn.endpoints.some(walk);
+    if (!ep.single || ep.glob) return false;
+    return !!((ep.resolved && scopeGet(scope, ep.resolved)) || scopeGet(scope, ep.text));
+  };
+  return edge.endpoints.some(walk);
 }
 
 /** A connection uses an existing id when one matches. Otherwise the missing shape is created. */
@@ -2731,7 +2876,13 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
   }
 
   function isSequenceDiagramObj(obj: Obj): boolean {
-    return shapeOf(obj)?.name === "sequence-diagram";
+    if (shapeOf(obj)?.name === "sequence-diagram") return true;
+    if (layoutFromItems(obj.items) === "sequence") return true;
+    const parentItems = obj.parentId ? objAt(build, obj.parentId)?.items : activeItems;
+    if (!parentItems) return false;
+    const escaped = obj.leaf.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const layoutRe = new RegExp(`^\\s*${escaped}\\.layout\\s*:\\s*sequence\\b`, "i");
+    return parentItems.some((it) => layoutRe.test(it.type === "raw" ? it.text : it.type === "nested" ? it.header : ""));
   }
 
   function isBranch(obj: Obj): boolean {
@@ -2746,6 +2897,7 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
       name === "actor-group" ||
       name === "sequence-diagram" ||
       name === "sequence-diagram-checkpoint" ||
+      layoutFromItems(obj.items) === "sequence" ||
       name === "page" ||
       isBranch(obj)
     ) {
@@ -2841,18 +2993,32 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
       const seq = sequenceMessageScope(containerId);
       if (seq !== null) it.edge.seqDiagram = seq;
       const warned = new Set<string>();
-      for (const ep of it.edge.endpoints) {
-        if (ep.glob) continue;
+      const bindEnd = (ep: Endpoint) => {
+        if (ep.conn) {
+          for (const inner of ep.conn.endpoints) bindEnd(inner);
+          if (ep.segs.length > 1) {
+            const found = resolveChain(build, ep.segs.map((seg) => seg.text), containerId);
+            if (found) ep.resolved = found.id;
+          } else if (ep.segs.length === 1) {
+            const host = objAt(build, ep.segs[0].text) ?? scopeFind(build.scope, containerId ?? "", ep.segs[0].text);
+            if (host) ep.resolved = host.id;
+          }
+          return;
+        }
+        if (ep.glob) return;
         if (!ep.single) {
           const found = ep.segs.length > 1 ? resolveChain(build, ep.segs.map((seg) => seg.text), containerId) : null;
           if (found) ep.resolved = found.id;
-          continue;
+          return;
         }
+        bindShape(ep);
+      };
+      const bindShape = (ep: Endpoint) => {
         if (seq !== null) {
           let actor = findSequenceActor(seq, ep.text);
           if (!actor) actor = createImplicit(build, ep.text, seq, it.edge.offset) ?? undefined;
           if (actor) ep.resolved = actor.id;
-          continue;
+          return;
         }
         const local = containerId ? scopeFind(build.scope, containerId, ep.text) : undefined;
         let obj = local ?? objAt(build, ep.text);
@@ -2874,7 +3040,8 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
         }
         if (!obj) obj = createImplicit(build, ep.text, containerId ?? "", it.edge.offset) ?? undefined;
         if (obj) ep.resolved = obj.id;
-      }
+      };
+      for (const ep of it.edge.endpoints) bindEnd(ep);
     }
   }
 
@@ -2929,17 +3096,25 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
     const seq = diagram !== undefined;
     const base = diagram === undefined ? container : diagram === "" ? [] : pathIds(diagram);
     let escape = false;
-    const ends = edge.endpoints.map((ep) => {
+    const renderEnd = (ep: Endpoint, absolute: boolean): string => {
+      if (ep.conn) {
+        const host = ep.segs.length ? `${ep.segs.map((seg) => emitIdent(seg.text)).join(".")}.` : "";
+        const inner = ep.conn.endpoints.map((item, i) => `${i ? ` ${ep.conn!.arrows[i - 1]} ` : ""}${renderEnd(item, absolute)}`).join("");
+        return `${host}(${inner})${ep.conn.suffix.trim()}`;
+      }
       const id = boundId(ep);
       if (!id) return ep.raw;
-      if (seq && ep.single && !ep.glob) return quoteId(ep.text);
+      const keep = endpointKeepsReserved(ep);
+      if (seq && ep.single && !ep.glob) return emitIdent(ep.text, keep);
+      if (absolute) return pathObjects(id).map((obj) => emitIdent(obj.leaf, keep && obj.leaf === ep.text)).join(".");
       const rel = base.length ? relativeIds(id, base) : pathIds(id);
       if (!rel) {
         if (!seq) escape = true;
-        return pathOf(id);
+        return pathObjects(id).map((obj) => emitIdent(obj.leaf, keep && obj.leaf === ep.text)).join(".");
       }
-      return rel.map(quoteId).join(".");
-    });
+      return rel.map((leaf) => emitIdent(leaf, keep && leaf === ep.text)).join(".");
+    };
+    const ends = edge.endpoints.map((ep) => renderEnd(ep, false));
     let rendered = ends[0] ?? "";
     for (let a = 0; a < edge.arrows.length; a++) {
       rendered += ` ${edge.arrows[a]} ${ends[a + 1] ?? ""}`;
@@ -2964,10 +3139,7 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
       rendered += ` ${block.trimStart()}`;
     }
     if (escape && container.length && !seq) {
-      const absolute = edge.endpoints.map((ep) => {
-        const id = boundId(ep);
-        return id ? pathOf(id) : ep.raw;
-      });
+      const absolute = edge.endpoints.map((ep) => renderEnd(ep, true));
       rendered = absolute[0] ?? "";
       for (let a = 0; a < edge.arrows.length; a++) rendered += ` ${edge.arrows[a]} ${absolute[a + 1] ?? ""}`;
       if (edge.grouped) rendered = `(${rendered})${edge.groupSuffix.trim()}`;
@@ -2997,6 +3169,8 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
     "grid-rows",
     "grid-columns",
     "grid-gap",
+    "grid-map",
+    "layout",
   ]);
 
   /**
@@ -3262,7 +3436,7 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
       }
       linkDeclared();
       activeItems = allItems;
-      rootSeq = shapeFromItems(allItems)?.name === "sequence-diagram";
+      rootSeq = isSequenceItems(allItems);
       ensureEdges(allItems, null);
       resolveChildren(node);
     } finally {
@@ -3291,7 +3465,7 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
   }
 
   linkDeclared();
-  rootSeq = shapeFromItems(rootItems)?.name === "sequence-diagram";
+  rootSeq = isSequenceItems(rootItems);
   ensureEdges(rootItems, null);
   resolveChildren(rootBoard);
   installScope(build, rootBoard.scope ?? captureScope(build));
@@ -3340,7 +3514,7 @@ function compileInner(source: string, options: CompileOptions = {}): CompileResu
     return {
       id: obj.id,
       parent: obj.linkedParent ?? "",
-      path: segs.reverse().map(quoteId).join("."),
+      path: segs.reverse().map((leaf) => emitIdent(leaf)).join("."),
       label: obj.hasLabel ? obj.labelRaw : null,
       line: p.line,
       column: p.column,
@@ -3413,7 +3587,14 @@ function addPathSegs(segs: Seg[], role: SymbolUse["role"], uses: SymbolUse[]) {
 function walkPaths(entries: Entry[], prefix: string[], uses: SymbolUse[]) {
   for (const e of entries) {
     if (e.kind === "edge") {
-      for (const ep of e.edge.endpoints) addPathSegs(ep.segs, "endpoint", uses);
+      const walkEnd = (ep: Endpoint) => {
+        if (ep.conn) {
+          for (const inner of ep.conn.endpoints) walkEnd(inner);
+          return;
+        }
+        addPathSegs(ep.segs, "endpoint", uses);
+      };
+      for (const ep of e.edge.endpoints) walkEnd(ep);
       continue;
     }
     if (e.kind !== "kv") continue;

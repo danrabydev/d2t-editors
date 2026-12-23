@@ -243,8 +243,10 @@ const RESERVED = new Set([
   "grid-rows",
   "grid-columns",
   "grid-gap",
+  "grid-map",
   "vertical-gap",
   "horizontal-gap",
+  "layout",
 ]);
 
 const KEYWORDS = new Set(["vars", "classes", "layers", "scenarios", "steps"]);
@@ -626,7 +628,8 @@ class Scan {
         this.finishTail();
         continue;
       }
-      if (this.parseEdgeChain(board, node, key, start)) continue;
+      const endpoint = this.attachBoardConn(key);
+      if (this.parseEdgeChain(board, node, endpoint, start)) continue;
       const head = key.length === 1 ? key[0].text : "";
       const headKey = head.toLowerCase();
       const headBoard = headKey === "layers" || headKey === "scenarios" || headKey === "steps";
@@ -1011,7 +1014,7 @@ class Scan {
     const save = this.i;
     this.i++;
     this.hspace();
-    const first = this.readKeyPath();
+    const first = this.readBoardEndpoint();
     this.hspace();
     const arrow = this.matchArrow(true);
     if (!first || !arrow) {
@@ -1023,7 +1026,7 @@ class Scan {
     this.i += arrow.length;
     for (;;) {
       this.hspace();
-      const next = this.readKeyPath();
+      const next = this.readBoardEndpoint();
       if (!next) break;
       endpoints.push(next);
       this.hspace();
@@ -1054,6 +1057,13 @@ class Scan {
       if (!extra) break;
       field = field ? `${field}.${extra.map((seg) => seg.text).join(".")}` : extra.map((seg) => seg.text).join(".");
     }
+    const groupEnd = this.i;
+    this.hspace();
+    if (this.matchArrow(true)) {
+      this.i = groupEnd;
+      return this.parseEdgeChain(board, node, [{ text: this.s.slice(start, groupEnd).trim() }], start);
+    }
+    this.i = groupEnd;
     const tail = this.readTail();
     const globbed = endpoints.some((ep) => ep.some((seg) => seg.text.includes("*")));
     if (globbed) {
@@ -1130,7 +1140,7 @@ class Scan {
     this.i += arrow.length;
     for (;;) {
       this.hspace();
-      const next = this.readKeyPath();
+      const next = this.readBoardEndpoint();
       if (!next) break;
       endpoints.push(next);
       const mark = this.i;
@@ -1586,6 +1596,54 @@ class Scan {
       segs.push(seg);
     }
     return segs;
+  }
+
+  private readBoardEndpoint(): Seg[] | null {
+    const start = this.i;
+    if (this.ch() === "(") {
+      const raw = this.readConnRef();
+      if (!raw) {
+        this.i = start;
+        return null;
+      }
+      return [{ text: raw }];
+    }
+    const key = this.readKeyPath();
+    if (!key) return null;
+    return this.attachBoardConn(key);
+  }
+
+  private attachBoardConn(key: Seg[]): Seg[] {
+    const save = this.i;
+    this.hspace();
+    if (this.ch() !== ".") return key;
+    this.i++;
+    this.hspace();
+    if (this.ch() !== "(") {
+      this.i = save;
+      return key;
+    }
+    const raw = this.readConnRef();
+    if (!raw) {
+      this.i = save;
+      return key;
+    }
+    return [{ text: `${key.map((seg) => seg.text).join(".")}.${raw}` }];
+  }
+
+  private readConnRef(): string | null {
+    const start = this.i;
+    if (this.ch() !== "(") return null;
+    this.i++;
+    let depth = 1;
+    while (this.i < this.n && depth > 0) {
+      const c = this.ch();
+      if (c === "(") depth++;
+      else if (c === ")") depth--;
+      this.i++;
+    }
+    if (this.ch() === "[") this.readBracket();
+    return this.s.slice(start, this.i).trim();
   }
 
   private readScalar(): string {

@@ -353,7 +353,7 @@ A child names its parent after that comma. Declare the parent first.
 
 ## Preview
 
-The preview compiles the open `.d2t` in memory and renders it. Nothing is written. It uses the installed `d2` when that program can be started, and otherwise the bundled SVG renderer (D2 v0.11.0). It refreshes as you type, when an imported `.d2t` or `.d2` changes, and when a sibling or imported `.d2css` changes. Saving that `.d2css` refreshes the preview. You do not have to edit the `.d2t` first.
+The preview compiles the open `.d2t` in memory and renders it. Nothing is written. It uses the installed `d2` when that program can be started, and otherwise the bundled SVG renderer (D2 v0.12.0). It refreshes as you type, when an imported `.d2t` or `.d2` changes, and when a sibling or imported `.d2css` changes. Saving that `.d2css` refreshes the preview. You do not have to edit the `.d2t` first.
 
 ![The VS Code preview shows Fit, zoom, Refresh, and Save SVG beside the source and the rendered diagram.](../../docs/images/editor-preview.png)
 
@@ -363,7 +363,7 @@ Zoom from the toolbar, with Ctrl/Cmd and the wheel (at the pointer), or with Ctr
 
 **d2t: Save Preview as SVG...** writes the SVG the preview rendered. The dialog starts at `<name>.svg` next to the `.d2t`. The command stays disabled until a render succeeds.
 
-`vars: { d2-config: { ... } }` in the file, or in a `...@file.d2t` import, chooses the theme, layout, padding, sketch, and center. The preview does not override those with its own settings. When `dark-theme-id` is set, a dark VS Code theme (including high contrast) uses the dark theme, and the preview follows a theme change. A saved SVG keeps d2's own light and dark behavior. An installed D2 0.11.0 `d2` includes TALA, and so does the bundled preview, including VS Code for the Web, so `layout-engine: tala` is rendered with TALA. Newer `d2` prefers `theme` and `dark-theme` over the `-id` names.
+`vars: { d2-config: { ... } }` in the file, or in a `...@file.d2t` import, chooses the theme, layout, padding, sketch, and center. The preview does not override those with its own settings. When `dark-theme-id` is set, a dark VS Code theme (including high contrast) uses the dark theme, and the preview follows a theme change. A saved SVG keeps d2's own light and dark behavior. An installed D2 0.12.0 `d2` includes TALA, and so does the bundled preview, including VS Code for the Web, so `layout-engine: tala` is rendered with TALA. Newer `d2` prefers `theme` and `dark-theme` over the `-id` names.
 
 <!-- example: preview -->
 ```d2t

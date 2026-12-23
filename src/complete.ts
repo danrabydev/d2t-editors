@@ -34,7 +34,10 @@ const SHAPES = [
   "image",
   "sequence_diagram",
   "hierarchy",
+  "port",
 ];
+
+const LAYOUTS = ["auto", "hierarchical", "orthogonal", "grid", "cycle", "sequence"];
 
 const DIRECTIONS = ["up", "down", "left", "right"];
 const PATTERNS = ["none", "dots", "lines", "grain"];
@@ -76,6 +79,7 @@ const KEYWORDS = [
   ["width", "width"],
   ["height", "height"],
   ["constraint", "constraint"],
+  ["layout", "layout"],
 ];
 
 /** Suggestions for the cursor at `offset`. Empty inside comments and strings. */
@@ -100,6 +104,8 @@ export function suggest(source: string, offset: number, options: CompileOptions 
 
   const shape = /shape:\s*([A-Za-z_][A-Za-z0-9_-]*)?$/.exec(head);
   if (shape) return values(offset, shape[1] ?? "", SHAPES, "shape");
+  const layout = /layout:\s*([A-Za-z_][A-Za-z0-9_-]*)?$/.exec(head);
+  if (layout) return values(offset, layout[1] ?? "", LAYOUTS, "layout");
   const direction = /direction:\s*([A-Za-z_][A-Za-z0-9_-]*)?$/.exec(head);
   if (direction) return values(offset, direction[1] ?? "", DIRECTIONS, "direction");
   const pattern = /style\.fill-pattern:\s*([A-Za-z_][A-Za-z0-9_-]*)?$/.exec(head);
