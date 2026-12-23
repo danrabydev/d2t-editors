@@ -3,6 +3,12 @@
 # editors/vscode/CHANGELOG.md is generated from this file.
 # Edit this file, then run: node --experimental-strip-types editors/vscode/scripts/changelog.ts
 releases:
+  - version: "1.8.0"
+    changes:
+      - kind: added
+        text: "Support D2 0.12.0 (#93)"
+      - kind: changed
+        text: "Resolve stable ids inside scenarios, steps, and layers (#92)"
   - version: "1.7.0"
     changes:
       - kind: fixed
