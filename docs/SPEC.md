@@ -65,6 +65,8 @@ calc-block = ( "|" | "||" ) , "calc" , calc , ( "|" | "||" ) ;
 
 A scenario inherits the ids of its parent board, including ids written after the scenario. Shapes declared in one scenario are not visible to a sibling scenario or to the parent. The first step inherits the parent board. Each later step inherits the previous step in source order. Two statements with the same step name are one step. A layer starts with no ids. Comparison of ids inside a board ignores ASCII case, the same way it does on the root board.
 
+A board or container is a sequence diagram when it sets `layout: sequence`, including the quoted value `layout: "sequence"`, or the older `shape: sequence-diagram` (D2 0.12 still accepts the shape, with a deprecation warning). Messages inside `edge-group`, notes, and spans stay on that diagram's actors. Quoted keys named `"layout"` or `"grid-map"` stay quoted in the generated `.d2`. A connection end may name another connection, as in `(a -> b)[0] -> c` or `talk.(a -> b)[0] -> c`. The names inside that reference stay relative to the host. A `shape: port` written inside a parent stays inside that parent when stable ids are rewritten.
+
 ## Names
 
 Bare `[[name]]` with no arguments (`templates.ts:825`):

@@ -66,8 +66,10 @@ const FIELD_ROOT = new Set([
   "grid-rows",
   "grid-columns",
   "grid-gap",
+  "grid-map",
   "vertical-gap",
   "horizontal-gap",
+  "layout",
 ]);
 
 function writableField(property: string): boolean {

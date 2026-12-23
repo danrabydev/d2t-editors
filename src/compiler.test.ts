@@ -11,7 +11,7 @@ import { REQUIRE_D2, TEST_D2 } from "./d2-bin.test-util.ts";
 import { formatWithD2 } from "./lint.ts";
 import { templateCallSpans, templateSites } from "./templates.ts";
 
-/** d2 v0.11.0 SVG with the default dagre layout. Null when d2 writes no file. */
+/** d2 v0.12.0 SVG with the default dagre layout. Null when d2 writes no file. */
 function dagreSvg(source: string): string | null {
   const bin = TEST_D2;
   if (!bin) {
@@ -1057,6 +1057,10 @@ shape: hex
   const hierarchyAt = src.indexOf("shape: hex");
   const hierarchySrc = `${src.slice(0, hierarchyAt)}shape: h`;
   assert.ok(suggest(hierarchySrc, hierarchySrc.length).some((item) => item.label === "hierarchy"));
+  const layoutSrc = "layout: s";
+  assert.ok(suggest(layoutSrc, layoutSrc.length).some((item) => item.label === "sequence"));
+  const portSrc = "shape: p";
+  assert.ok(suggest(portSrc, portSrc.length).some((item) => item.label === "port"));
   const colorSrc = "style.fill-pattern.c";
   assert.deepEqual(
     suggest(colorSrc, colorSrc.length).map((item) => item.label),

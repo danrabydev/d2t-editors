@@ -115,7 +115,7 @@ Colors can be hex, a CSS color name, `rgb()`, `rgba()`, `hsl()`, `lighten(c, pct
 
 Durations are `ms` and `s`, and the result keeps the left operand's unit (`1s + 200ms` is `1.2s`). `/s` is a rate (`2/s`), and a rate and a duration cannot be mixed.
 
-An expression can be at most 1000 characters and 32 levels deep. Division by zero is an error. A whole number is written as an integer (`4 / 2` is `2`, not `2.0`). [examples/calc.d2t](examples/calc.d2t) compiles to a diagram D2 0.11.0 accepts, including `icon.style.animated` values `2/s` and `1200ms`.
+An expression can be at most 1000 characters and 32 levels deep. Division by zero is an error. A whole number is written as an integer (`4 / 2` is `2`, not `2.0`). [examples/calc.d2t](examples/calc.d2t) compiles to a diagram D2 0.12.0 accepts, including `icon.style.animated` values `2/s` and `1200ms`.
 
 ## JSON vars
 
@@ -409,7 +409,7 @@ Install **d2t** from the Extensions view on the [Visual Studio Marketplace](http
 
 ![The VS Code preview shows Fit, zoom, Refresh, and Save SVG beside the source and the rendered diagram.](https://raw.githubusercontent.com/danrabydev/d2t-editors/main/docs/images/editor-preview.png)
 
-The preview has zoom (toolbar, Ctrl/Cmd with the wheel or `+` `-` `0`, Fit, 100%), pan (drag, scrollbars, arrow keys), a Refresh button and command (**d2t: Refresh Preview**), and **Save SVG**. A board list sits beside the diagram. Click a board, or a board link in the picture, to render that board. **Back** returns to the previous board. Clicking the picture itself, away from a board link, toggles Fit and 100%. Zoom and pan stay put across refreshes. It honors `vars: { d2-config: { ... } }` (theme, dark theme, layout engine, pad, sketch, center) from the file or its imports, and picks the light or dark theme to match VS Code. An installed D2 0.11.0 `d2` includes TALA, and so does the bundled preview, so `layout-engine: tala` is rendered with TALA. The preview needs a trusted workspace.
+The preview has zoom (toolbar, Ctrl/Cmd with the wheel or `+` `-` `0`, Fit, 100%), pan (drag, scrollbars, arrow keys), a Refresh button and command (**d2t: Refresh Preview**), and **Save SVG**. A board list sits beside the diagram. Click a board, or a board link in the picture, to render that board. **Back** returns to the previous board. Clicking the picture itself, away from a board link, toggles Fit and 100%. Zoom and pan stay put across refreshes. It honors `vars: { d2-config: { ... } }` (theme, dark theme, layout engine, pad, sketch, center) from the file or its imports, and picks the light or dark theme to match VS Code. An installed D2 0.12.0 `d2` includes TALA, and so does the bundled preview, so `layout-engine: tala` is rendered with TALA. The preview needs a trusted workspace.
 
 ### Compile and `d2`
 

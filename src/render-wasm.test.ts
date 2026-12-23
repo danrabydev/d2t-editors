@@ -293,7 +293,7 @@ test("info does not call the loader, and a second renderer reuses it", async () 
   assert.equal(seen.calls, 1);
 });
 
-test("the installed @d2lang/d2 module reports D2 0.11.0 and renders SVG", async (t) => {
+test("the installed @d2lang/d2 module reports D2 0.12.0 and renders SVG", async (t) => {
   const entry = fileURLToPath(new URL("../editors/vscode/node_modules/@d2lang/d2/dist/node-esm/index.js", import.meta.url));
   if (!existsSync(entry)) {
     t.skip("@d2lang/d2 is not installed");
@@ -338,6 +338,11 @@ test("the installed @d2lang/d2 module reports D2 0.11.0 and renders SVG", async 
     assert.equal(hierarchyTala.ok, true, hierarchyTala.ok ? "" : hierarchyTala.message);
     assert.equal(hierarchyDagre.ok, true, hierarchyDagre.ok ? "" : hierarchyDagre.message);
     assert.notEqual(hierarchyTala.ok && hierarchyTala.output, hierarchyDagre.ok && hierarchyDagre.output);
+    const modern = "org: {\n  layout: hierarchical {\n    orthogonal: false\n  }\n  a -> b -> c\n}\n";
+    const modernTala = await renderWith(host, { format: "svg", source: modern, cwd: dir, layout: "tala" });
+    assert.equal(modernTala.ok, true, modernTala.ok ? "" : modernTala.message);
+    const sequence = await renderWith(host, { format: "svg", source: "layout: sequence\na -> b: hi\n", cwd: dir });
+    assert.equal(sequence.ok, true, sequence.ok ? "" : sequence.message);
   } finally {
     await d2.dispose();
   }
