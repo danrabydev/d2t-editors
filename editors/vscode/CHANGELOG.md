@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8.0
+### Added
+- Support D2 0.12.0 (#93)
+
+### Changed
+- Resolve stable ids inside scenarios, steps, and layers (#92)
+
 ## 1.7.0
 ### Fixed
 - Release renderer and preview memory (#90)
