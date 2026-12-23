@@ -52,12 +52,6 @@
     "reason": "d2 accepts this edge group or parenthesized column. d2t rebuilds it so d2 reports that the edge group must contain a connection."
   },
   {
-    "id": "d2compiler/compile_test.go:4751#TestCompile/sequence-diagram-icons",
-    "phase": "passthrough",
-    "reason": "d2t rewrites the diagram. Both renders fail while fetching the same remote image, so there is no SVG to compare.",
-    "upstream": true
-  },
-  {
     "id": "d2compiler/compile_test.go:5091#testSeqDiagrams/sequence_diagram_edge_between_edge_groups",
     "phase": "passthrough",
     "reason": "d2t rewrites this diagram instead of copying it through, and the SVG is not byte-identical to native d2."
